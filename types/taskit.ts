@@ -238,6 +238,7 @@ import type { StudySessionState } from "@/types/study";
 import type { JourneyWorkspaceState } from "@/types/journey";
 export * from "@/types/study";
 export * from "@/types/journey";
+export * from "@/types/mail";
 
 export interface WorkspaceConfig {
   workspaceTitle: string;
@@ -266,7 +267,14 @@ export interface WorkspaceConfig {
 
 export type NavPosition = "left" | "top";
 
-export type WorkspaceTab = "chat" | "tasks" | "my_day" | "journey" | "stats" | "study";
+export type WorkspaceTab =
+  | "chat"
+  | "tasks"
+  | "my_day"
+  | "journey"
+  | "mail"
+  | "stats"
+  | "study";
 
 export type AIModelChoice = "flash" | "pro";
 

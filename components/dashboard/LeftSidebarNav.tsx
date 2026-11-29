@@ -19,6 +19,7 @@ import {
   GraduationCap,
   LogIn,
   LogOut,
+  Mail,
   Menu,
   Palette,
   PanelLeftClose,
@@ -59,6 +60,7 @@ const TAB_LABELS: Record<WorkspaceTab, string> = {
   tasks: "my tasks",
   my_day: "my day",
   journey: "my journey",
+  mail: "my mail",
   stats: "my stats",
   study: "my flo",
 };
@@ -343,6 +345,32 @@ export const LeftSidebarNav: React.FC<LeftSidebarNavProps> = React.memo(
                         {myDayCount}
                       </span>
                     )}
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => handleNavSelect("mail")}
+                    title={isCompact ? "my mail" : undefined}
+                    className={`w-full flex items-center ${
+                      isCompact
+                        ? "justify-center px-0 py-2.5"
+                        : "justify-between px-2.5 py-2"
+                    } rounded-xl text-[13px] font-medium transition-colors ${
+                      activeTab === "mail"
+                        ? "bg-white/[0.13] text-white font-semibold border border-white/[0.14]"
+                        : "text-white/70 hover:text-white hover:bg-white/[0.06] border border-transparent"
+                    }`}
+                  >
+                    <span className="flex items-center gap-2.5 min-w-0">
+                      <Mail
+                        className={`w-4 h-4 shrink-0 ${
+                          activeTab === "mail"
+                            ? "text-primary"
+                            : "text-white/50"
+                        }`}
+                      />
+                      {!isCompact && <span className="truncate">my mail</span>}
+                    </span>
                   </button>
                 </div>
 

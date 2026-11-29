@@ -72,6 +72,11 @@ const MyStatsView = dynamic(
   { ssr: false, loading: TabLoader }
 );
 
+const MyMailView = dynamic(
+  () => import("@/components/mail/MyMailView").then((m) => m.MyMailView),
+  { ssr: false, loading: TabLoader }
+);
+
 const StudyModeView = dynamic(
   () =>
     import("@/components/study/StudyModeView").then((m) => m.StudyModeView),
@@ -363,8 +368,30 @@ export default function KiteWorkspacePage() {
     if (typeof window !== "undefined") {
       const urlParams = new URLSearchParams(window.location.search);
       const authError = urlParams.get("auth_error");
+      const tabParam = urlParams.get("tab");
+      const mailConnected = urlParams.get("mail_connected");
+      const mailError = urlParams.get("mail_error");
+      let shouldCleanUrl = false;
+
       if (authError) {
         showToast(`Sign in error: ${authError}`);
+        shouldCleanUrl = true;
+      }
+      if (tabParam === "mail") {
+        setActiveTab("mail");
+        shouldCleanUrl = true;
+      }
+      if (mailConnected) {
+        showToast(`Connected mail account: ${mailConnected.replace(":", " — ")}`);
+        setActiveTab("mail");
+        shouldCleanUrl = true;
+      }
+      if (mailError) {
+        showToast(`Mail connect error: ${mailError}`);
+        setActiveTab("mail");
+        shouldCleanUrl = true;
+      }
+      if (shouldCleanUrl) {
         window.history.replaceState(
           {},
           document.title,
@@ -2251,6 +2278,24 @@ export default function KiteWorkspacePage() {
                   onOpenApiKeySetup={handleOpenApiKeySetup}
                   onShowToast={showToast}
                   onPushMilestoneToTasks={handlePushMilestoneToTasks}
+                />
+              ) : effectiveTab === "mail" ? (
+                /* my mail: Unified Gmail & Hotmail Inbox + Read-Only AI Mail Sifter */
+                <MyMailView
+                  profile={profile}
+                  workspaceConfig={workspaceConfig}
+                  hasApiKey={hasGeminiApiKey}
+                  effectiveApiKey={effectiveApiKey}
+                  onOpenApiKeySetup={handleOpenApiKeySetup}
+                  onShowToast={showToast}
+                  onAddTaskFromMail={handleCreateTask}
+                  onLaunchDailyBrief={() => {
+                    setActiveTab("chat");
+                    setQueuedChatPrompt({
+                      nonce: Date.now(),
+                      text: "Give me my full daily brief across my tasks, my day, my journey, and my mail",
+                    });
+                  }}
                 />
               ) : effectiveTab === "stats" ? (
                 /* my stats: Full Progress, Growth & Productivity Intelligence Dashboard */

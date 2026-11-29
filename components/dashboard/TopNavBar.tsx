@@ -19,6 +19,7 @@ import {
   GraduationCap,
   LogIn,
   LogOut,
+  Mail,
   Palette,
   RefreshCw,
   Settings,
@@ -211,6 +212,25 @@ export const TopNavBar: React.FC<TopNavBarProps> = React.memo(({
                   {workspaceConfig.myDaySchedule?.blocks.length}
                 </span>
               )}
+            </button>
+
+            <button
+              type="button"
+              role="tab"
+              aria-selected={activeTab === "mail"}
+              onClick={() => onSelectTab("mail")}
+              className={`inline-flex items-center gap-1 sm:gap-1.5 rounded-full px-2.5 sm:px-3.5 py-1 text-xs font-semibold transition-colors ${
+                activeTab === "mail"
+                  ? "bg-white/15 text-white shadow-sm border border-white/15"
+                  : "text-white/60 hover:text-white border border-transparent"
+              }`}
+            >
+              <Mail
+                className={`w-3.5 h-3.5 ${
+                  activeTab === "mail" ? "text-primary" : "text-white/50"
+                }`}
+              />
+              <span className="whitespace-nowrap">my mail</span>
             </button>
 
             {(() => {
