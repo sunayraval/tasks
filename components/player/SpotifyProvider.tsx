@@ -90,6 +90,8 @@ interface SpotifyContextValue {
   voiceSupported: boolean;
   voiceStatus: "idle" | "passive" | "awake" | "processing";
   voiceTranscript: string;
+  voiceHeardPreview: string;
+  triggerVoiceListen: () => Promise<void>;
   // Actions
   connectWithClientId: (clientId: string) => Promise<void>;
   disconnect: () => void;
@@ -332,6 +334,14 @@ export const SpotifyProvider: React.FC<SpotifyProviderProps> = ({
               album?: { name?: string; images?: Array<{ url?: string }> };
               duration_ms?: number;
             };
+            next_tracks?: Array<{
+              id?: string;
+              uri?: string;
+              name?: string;
+              artists?: Array<{ name?: string }>;
+              album?: { name?: string; images?: Array<{ url?: string }> };
+              duration_ms?: number;
+            }>;
           };
         } | null;
 
@@ -350,6 +360,26 @@ export const SpotifyProvider: React.FC<SpotifyProviderProps> = ({
               durationMs: ct.duration_ms || state.duration || 0,
             }
           : null;
+
+        const nextRaw = state.track_window?.next_tracks || [];
+        if (nextRaw.length > 0) {
+          const nextMapped: SpotifyTrack[] = nextRaw
+            .filter((nt) => Boolean(nt?.uri))
+            .map((nt) => ({
+              id: nt.id || nt.uri || "",
+              uri: nt.uri || "",
+              name: nt.name || "Unknown Track",
+              artists: (nt.artists || [])
+                .map((a) => a.name || "")
+                .filter(Boolean),
+              albumName: nt.album?.name || "",
+              albumArt: nt.album?.images?.[0]?.url || "",
+              durationMs: nt.duration_ms || 0,
+            }));
+          if (nextMapped.length > 0) {
+            setQueue(nextMapped);
+          }
+        }
 
         const repeatState: "off" | "track" | "context" =
           state.repeat_mode === 2
@@ -481,10 +511,31 @@ export const SpotifyProvider: React.FC<SpotifyProviderProps> = ({
       const devId = getTargetDeviceId();
       const ok = await queueSpotifyTrack(token, track.uri, devId);
       if (ok) {
+        setQueue((prev) => [...prev, track]);
         onShowToast(`Queued "${track.name}"`);
-        setTimeout(() => refreshLibraryAndQueue(), 600);
+        setTimeout(() => refreshLibraryAndQueue(), 900);
+        return;
+      }
+      // If Spotify returned 404 (no active playback session yet), activate device & play it immediately!
+      if (devId) {
+        await transferSpotifyPlayback(token, devId, false);
+      }
+      const started = await playSpotify(token, {
+        deviceId: devId,
+        uris: [track.uri],
+      });
+      if (started) {
+        setPlayback((prev) => ({
+          ...prev,
+          isPlaying: true,
+          track,
+          positionMs: 0,
+          durationMs: track.durationMs,
+        }));
+        onShowToast(`Started playing "${track.name}"`);
+        setTimeout(() => refreshLibraryAndQueue(), 900);
       } else {
-        onShowToast("Start playback on a Spotify device first to queue tracks.");
+        onShowToast("Open Spotify or click play on any track to activate playback first.");
       }
     },
     [getValidAccessToken, getTargetDeviceId, onShowToast, refreshLibraryAndQueue]
@@ -696,9 +747,6 @@ export const SpotifyProvider: React.FC<SpotifyProviderProps> = ({
       setDjBusy(true);
       try {
         const devId = getTargetDeviceId();
-        if (devId && devId === sdkDeviceIdRef.current) {
-          await transferSpotifyPlayback(token, devId, false);
-        }
         const res = await fetch("/api/spotify/dj", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
@@ -713,12 +761,30 @@ export const SpotifyProvider: React.FC<SpotifyProviderProps> = ({
           }),
         });
         const data: SpotifyDJResponse = await res.json();
+        if (data.success) {
+          if (data.nowPlaying) {
+            setPlayback((prev) => ({
+              ...prev,
+              isPlaying: true,
+              track: data.nowPlaying || prev.track,
+              positionMs: 0,
+              durationMs: data.nowPlaying?.durationMs || prev.durationMs,
+            }));
+          }
+          if (Array.isArray(data.tracksQueued) && data.tracksQueued.length > 0) {
+            if (data.action === "play_tracks") {
+              setQueue(data.tracksQueued);
+            } else {
+              setQueue((prev) => [...prev, ...(data.tracksQueued || [])]);
+            }
+          }
+        }
         setLastDjMessage(data.message);
         onShowToast(data.message);
         if (voiceReplyEnabled && data.message) {
           speakShortDJReply(data.message);
         }
-        setTimeout(() => refreshLibraryAndQueue(), 800);
+        setTimeout(() => refreshLibraryAndQueue(), 1100);
         return data;
       } catch (err) {
         const msg =
@@ -745,11 +811,13 @@ export const SpotifyProvider: React.FC<SpotifyProviderProps> = ({
     ]
   );
 
-  // Hands-free wake-word listener ("Hey Kite" / "Kite") with volume ducking
+  // Hands-free wake-word listener ("Hey Kite" / "Kite") + Push-to-Talk with volume ducking
   const {
     isSupported: voiceSupported,
     status: voiceStatus,
     liveTranscript: voiceTranscript,
+    heardPreview: voiceHeardPreview,
+    triggerManualListen: triggerVoiceListen,
   } = useKiteVoiceDJ({
     enabled: handsFreeEnabled && Boolean(auth?.accessToken),
     onWakeDetected: () => {
@@ -795,6 +863,8 @@ export const SpotifyProvider: React.FC<SpotifyProviderProps> = ({
         voiceSupported,
         voiceStatus,
         voiceTranscript,
+        voiceHeardPreview,
+        triggerVoiceListen,
         connectWithClientId,
         disconnect,
         getValidAccessToken,

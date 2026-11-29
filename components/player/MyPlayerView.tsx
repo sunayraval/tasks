@@ -73,6 +73,8 @@ export const MyPlayerView: React.FC<MyPlayerViewProps> = React.memo(
       voiceSupported,
       voiceStatus,
       voiceTranscript,
+      voiceHeardPreview,
+      triggerVoiceListen,
       connectWithClientId,
       disconnect,
       getValidAccessToken,
@@ -348,31 +350,44 @@ export const MyPlayerView: React.FC<MyPlayerViewProps> = React.memo(
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
+            {/* 1-Click Push-to-Talk ("Speak to DJ") */}
+            {voiceSupported && (
+              <button
+                type="button"
+                onClick={() => triggerVoiceListen()}
+                className={`inline-flex items-center gap-1.5 rounded-xl border px-3 py-1.5 text-xs font-semibold transition-all ${
+                  voiceStatus === "awake"
+                    ? "border-emerald-400 bg-emerald-500/25 text-emerald-100 animate-pulse"
+                    : "border-primary/40 bg-primary/15 text-highlight hover:bg-primary/25"
+                }`}
+                title="Click and speak a DJ command immediately (no wake word needed)"
+              >
+                <Mic className="w-3.5 h-3.5" />
+                <span>{voiceStatus === "awake" ? "Listening…" : "Talk to DJ"}</span>
+              </button>
+            )}
+
             {/* Hands-Free Wake-Word Toggle ("Hey Kite") */}
             {voiceSupported && (
               <button
                 type="button"
                 onClick={() => setHandsFreeEnabled(!handsFreeEnabled)}
                 className={`inline-flex items-center gap-2 rounded-xl border px-3 py-1.5 text-xs font-semibold transition-all ${
-                  voiceStatus === "awake"
-                    ? "border-emerald-400 bg-emerald-500/25 text-emerald-100 animate-pulse"
-                    : voiceStatus === "processing"
+                  voiceStatus === "processing"
                     ? "border-primary bg-primary/25 text-highlight"
                     : handsFreeEnabled
-                    ? "border-primary/50 bg-primary/15 text-highlight"
+                    ? "border-emerald-400/50 bg-emerald-500/15 text-emerald-200"
                     : "border-white/15 bg-white/[0.05] text-white/75 hover:text-white"
                 }`}
-                title='Say "Hey Kite, queue Drake" or "Kite, skip" hands-free'
+                title='Keep mic listening for "Hey Kite, queue Drake" or "Kite, skip"'
               >
                 {handsFreeEnabled ? (
-                  <Mic className="w-3.5 h-3.5 text-primary" />
+                  <Mic className="w-3.5 h-3.5 text-emerald-300" />
                 ) : (
                   <MicOff className="w-3.5 h-3.5 text-white/50" />
                 )}
                 <span>
-                  {voiceStatus === "awake"
-                    ? "Listening…"
-                    : voiceStatus === "processing"
+                  {voiceStatus === "processing"
                     ? "DJ Working…"
                     : handsFreeEnabled
                     ? 'Hands-Free ON ("Kite")'
@@ -446,16 +461,28 @@ export const MyPlayerView: React.FC<MyPlayerViewProps> = React.memo(
           </div>
         </div>
 
-        {/* Live Wake-Word Transcript Banner (only while Hands-Free DJ hears something) */}
-        {(voiceTranscript || lastDjMessage) && handsFreeEnabled && (
-          <div className="rounded-xl border border-primary/30 bg-primary/10 px-4 py-2 flex items-center justify-between gap-2 text-xs">
+        {/* Live Voice Status & Heard Transcript Banner */}
+        {(handsFreeEnabled || voiceStatus === "awake" || voiceStatus === "processing") && (
+          <div
+            className={`rounded-xl border px-4 py-2 flex items-center justify-between gap-2 text-xs transition-colors ${
+              voiceStatus === "awake"
+                ? "border-emerald-400/50 bg-emerald-500/15"
+                : "border-primary/30 bg-primary/10"
+            }`}
+          >
             <span className="text-highlight font-medium truncate">
-              {voiceTranscript
-                ? `🎙 "${voiceTranscript}"`
-                : `🎧 Kite DJ: ${lastDjMessage}`}
+              {voiceStatus === "awake"
+                ? `🎙 ${voiceTranscript || "Listening… speak your DJ request now"}`
+                : voiceStatus === "processing"
+                ? `⚡ DJ Working: "${voiceTranscript}"`
+                : voiceHeardPreview
+                ? `🎙 Mic hears: "${voiceHeardPreview}"`
+                : lastDjMessage
+                ? `🎧 Kite DJ: ${lastDjMessage}`
+                : '🎙 Mic active — say "Hey Kite, play…" or click Talk to DJ'}
             </span>
-            <span className="text-[10px] font-mono text-white/50 shrink-0">
-              Say &ldquo;Hey Kite…&rdquo;
+            <span className="text-[10px] font-mono text-white/55 shrink-0">
+              {voiceStatus === "awake" ? "AWAKE" : 'Say "Hey Kite…"'}
             </span>
           </div>
         )}

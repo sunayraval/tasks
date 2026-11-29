@@ -167,6 +167,20 @@ export async function getSpotifyDevices(
   return Array.isArray(data?.devices) ? data.devices : [];
 }
 
+export function getTrackDedupeKey(track: Pick<SpotifyTrack, "name" | "artists">): string {
+  const cleanName = track.name
+    .toLowerCase()
+    .replace(/\s*\([^)]*(?:remaster|deluxe|edition|version|feat\.|ft\.|explicit|clean|bonus|radio edit)[^)]*\)/gi, "")
+    .replace(/\s*-\s*(?:remaster|deluxe|single|radio edit|explicit|clean).*$/gi, "")
+    .replace(/[^a-z0-9]+/g, " ")
+    .trim();
+  const primaryArtist = (track.artists[0] || "")
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, " ")
+    .trim();
+  return `${cleanName}::${primaryArtist}`;
+}
+
 export async function getSpotifyQueue(
   accessToken: string
 ): Promise<{ current: SpotifyTrack | null; queue: SpotifyTrack[] }> {
@@ -179,11 +193,23 @@ export async function getSpotifyQueue(
   const rawQueue: RawSpotifyTrack[] = Array.isArray(data?.queue)
     ? data.queue
     : [];
-  const queue = rawQueue
-    .slice(0, 20)
+  const normalized = rawQueue
+    .slice(0, 25)
     .map(normalizeSpotifyTrack)
     .filter((t): t is SpotifyTrack => t !== null);
-  return { current, queue };
+
+  // Spotify pads the queue array with copies of the same track when repeat is on
+  // or when only 1 track is in context — collapse consecutive duplicates cleanly.
+  const deduped: SpotifyTrack[] = [];
+  for (const t of normalized) {
+    const prev = deduped[deduped.length - 1];
+    if (prev && (prev.uri === t.uri || getTrackDedupeKey(prev) === getTrackDedupeKey(t))) {
+      continue;
+    }
+    deduped.push(t);
+    if (deduped.length >= 20) break;
+  }
+  return { current, queue: deduped };
 }
 
 export async function transferSpotifyPlayback(

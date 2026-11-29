@@ -3,8 +3,13 @@ import { generateText } from "ai";
 import { createOpenAI } from "@ai-sdk/openai";
 import { createGoogleGenerativeAI } from "@ai-sdk/google";
 import { DEFAULT_NVIDIA_MODEL } from "@/types/taskit";
-import type { SpotifyDJResponse, SpotifyPlaylist, SpotifyTrack } from "@/types/spotify";
+import type {
+  SpotifyDJResponse,
+  SpotifyPlaylist,
+  SpotifyTrack,
+} from "@/types/spotify";
 import {
+  getTrackDedupeKey,
   nextSpotifyTrack,
   pauseSpotify,
   playSpotify,
@@ -14,12 +19,14 @@ import {
   setSpotifyRepeat,
   setSpotifyShuffle,
   setSpotifyVolume,
+  transferSpotifyPlayback,
 } from "@/utils/spotify/api";
 
-export const maxDuration = 45;
+export const maxDuration = 30;
 
 function extractJson(raw: string): Record<string, unknown> | null {
-  const cleaned = raw
+  const withoutThink = raw.replace(/<think>[\s\S]*?<\/think>/gi, "").trim();
+  const cleaned = withoutThink
     .replace(/^```(?:json)?\s*/i, "")
     .replace(/\s*```$/i, "")
     .trim();
@@ -31,6 +38,66 @@ function extractJson(raw: string): Record<string, unknown> | null {
   } catch {
     return null;
   }
+}
+
+async function runFastDJLLM(opts: {
+  aiProvider: "nvidia" | "gemini";
+  apiKey: string;
+  nvidiaModel: string;
+  systemPrompt: string;
+  userPrompt: string;
+}): Promise<Record<string, unknown> | null> {
+  const { aiProvider, apiKey, nvidiaModel, systemPrompt, userPrompt } = opts;
+
+  if (aiProvider === "gemini") {
+    try {
+      const google = createGoogleGenerativeAI({ apiKey });
+      const res = await generateText({
+        model: google("gemini-2.0-flash"),
+        system: systemPrompt,
+        prompt: userPrompt,
+        temperature: 0.45,
+        maxTokens: 360,
+        abortSignal: AbortSignal.timeout(7000),
+      });
+      return extractJson(res.text || "");
+    } catch {
+      return null;
+    }
+  }
+
+  // NVIDIA NIM: prefer ultra-fast non-reasoning 8B model first (~400-800ms), fallback to user's model
+  const nvidia = createOpenAI({
+    baseURL: "https://integrate.api.nvidia.com/v1",
+    apiKey,
+    compatibility: "compatible",
+  });
+
+  const candidates = [
+    "meta/llama-3.1-8b-instruct",
+    "meta/llama-3.3-70b-instruct",
+    nvidiaModel || DEFAULT_NVIDIA_MODEL,
+  ].filter((m, idx, arr) => Boolean(m) && arr.indexOf(m) === idx);
+
+  for (const modelId of candidates) {
+    try {
+      const res = await generateText({
+        model: nvidia(modelId),
+        system: systemPrompt,
+        prompt: userPrompt,
+        temperature: 0.45,
+        maxTokens: 360,
+        abortSignal: AbortSignal.timeout(6500),
+      });
+      const parsed = extractJson(res.text || "");
+      if (parsed && typeof parsed.action === "string") {
+        return parsed;
+      }
+    } catch {
+      // Try next fast candidate
+    }
+  }
+  return null;
 }
 
 export async function POST(request: Request) {
@@ -63,77 +130,58 @@ export async function POST(request: Request) {
     }
 
     const envNvidia = process.env.NVIDIA_API_KEY || "";
-    const envGemini = process.env.GEMINI_API_KEY || "";
+    const envGemini =
+      process.env.GOOGLE_GENERATIVE_AI_API_KEY ||
+      process.env.GEMINI_API_KEY ||
+      "";
     const effectiveKey =
       customApiKey || (aiProvider === "nvidia" ? envNvidia : envGemini);
 
     const playlistListStr =
       playlists.length > 0
         ? playlists
-            .slice(0, 20)
-            .map((p) => `- "${p.name}" (uri: ${p.uri})`)
+            .slice(0, 18)
+            .map((p) => `- "${p.name}" (${p.uri})`)
             .join("\n")
-        : "(No playlists loaded)";
+        : "(none)";
 
     let plan: Record<string, unknown> | null = null;
 
     if (effectiveKey && effectiveKey.length >= 15) {
-      const systemPrompt = `You are Kite DJ, an expert hands-free Spotify DJ assistant.
-Convert the user's request into a single JSON action plan. Return ONLY valid JSON (no markdown fences, no commentary).
+      const systemPrompt = `You are Kite DJ, a fast Spotify DJ. Return ONLY valid JSON (no markdown, no explanation).
 
-User's Spotify playlists:
+User playlists:
 ${playlistListStr}
 
-Allowed JSON schema:
+Schema:
 {
-  "action": "play_tracks" | "queue_tracks" | "play_playlist" | "pause" | "resume" | "next" | "previous" | "volume" | "shuffle" | "repeat",
-  "queries": ["Exact Song Name Artist", ...], // 1 to 6 real, well-known Spotify search queries when action is play_tracks or queue_tracks
-  "playlistUri": "spotify:playlist:...", // when action is play_playlist
-  "volume": 50, // 0-100 when action is volume
-  "shuffle": true, // boolean when action is shuffle
-  "repeat": "off" | "track" | "context", // when action is repeat
-  "djMessage": "Short, energetic 1-sentence DJ confirmation (e.g. 'Queued 4 chill Frank Ocean tracks for late-night focus.')"
+  "action": "play_tracks"|"queue_tracks"|"play_playlist"|"pause"|"resume"|"next"|"previous"|"volume"|"shuffle"|"repeat",
+  "queries": ["Song Title Artist", ...],
+  "playlistUri": "spotify:playlist:...",
+  "volume": 50,
+  "shuffle": true,
+  "repeat": "off"|"track"|"context",
+  "djMessage": "Short 1-sentence DJ confirmation"
 }
 
-Rules:
-- If user says "queue ..." or "add ... to queue", use "queue_tracks" (never interrupt currently playing song!).
-- If user says "play ..." or "put on ...", use "play_tracks" (plays first track immediately and queues the rest) OR "play_playlist" if they named one of their playlists.
-- If user asks for a vibe/mood (e.g. "late night study lo-fi", "hype gym rap", "chill R&B"), pick 4–6 real, great matching "Song Title Artist" queries!`;
+STRICT RULES:
+1. "queue ..." / "add ... to queue" -> action "queue_tracks".
+2. "play ..." / "put on ..." -> action "play_tracks" (or "play_playlist" if matching a user playlist name).
+3. VARIETY IS MANDATORY: For play_tracks or queue_tracks, return 5 to 6 DIFFERENT, real, specific "Song Title Artist" queries. NEVER repeat the same song, remix, or generic query!
+4. If the user asks for ONE specific song (e.g. "play Nights by Frank Ocean"):
+   - For "queue_tracks": return just that 1 song unless they asked for multiple/vibe.
+   - For "play_tracks": put that exact song FIRST, followed by 4-5 different complementary songs with a matching vibe so the Up Next queue has great variety.`;
 
-      try {
-        let rawText = "";
-        if (aiProvider === "nvidia") {
-          const nvidia = createOpenAI({
-            baseURL: "https://integrate.api.nvidia.com/v1",
-            apiKey: effectiveKey,
-            compatibility: "compatible",
-          });
-          const res = await generateText({
-            model: nvidia(nvidiaModel),
-            system: systemPrompt,
-            prompt: `User DJ request: "${prompt}"`,
-            temperature: 0.3,
-            maxTokens: 600,
-          });
-          rawText = res.text || "";
-        } else {
-          const google = createGoogleGenerativeAI({ apiKey: effectiveKey });
-          const res = await generateText({
-            model: google("gemini-2.0-flash"),
-            system: systemPrompt,
-            prompt: `User DJ request: "${prompt}"`,
-            temperature: 0.3,
-            maxTokens: 600,
-          });
-          rawText = res.text || "";
-        }
-        plan = extractJson(rawText);
-      } catch (err) {
-        console.warn("[Kite DJ] LLM planning fallback:", err);
-      }
+      plan = await runFastDJLLM({
+        aiProvider,
+        apiKey: effectiveKey,
+        nvidiaModel,
+        systemPrompt,
+        userPrompt: `DJ request: "${prompt}"`,
+      });
     }
 
-    // Fallback heuristic if no AI key or LLM failed
+    // Fast heuristic fallback if no AI key or LLM timed out
     if (!plan) {
       const wantsQueue = /\b(queue|add to queue|up next)\b/i.test(prompt);
       const cleaned = prompt
@@ -141,7 +189,7 @@ Rules:
           /^(?:please\s+)?(?:play|put on|queue(?:\s+up)?|add|spin|listen to)\s+/i,
           ""
         )
-        .replace(/\b(?:to (?:my |the )?queue|on spotify)\b/gi, "")
+        .replace(/\b(?:to (?:my |the )?queue|on spotify|some|a few|songs? by|music by)\b/gi, "")
         .trim();
       plan = {
         action: wantsQueue ? "queue_tracks" : "play_tracks",
@@ -239,20 +287,56 @@ Rules:
       } satisfies SpotifyDJResponse);
     }
 
-    // play_tracks or queue_tracks
+    // play_tracks or queue_tracks — PARALLEL Spotify searches + strict dedupe
     const rawQueries = Array.isArray(plan.queries)
-      ? plan.queries.map((q) => String(q).trim()).filter(Boolean)
+      ? Array.from(
+          new Set(
+            plan.queries
+              .map((q) => String(q).trim())
+              .filter(Boolean)
+              .map((q) => q.replace(/\s+/g, " "))
+          )
+        ).slice(0, 6)
       : [prompt];
+
+    const isSingleQuery = rawQueries.length === 1;
+    const searchLimit = isSingleQuery ? 12 : 5;
+
+    const searchBuckets = await Promise.all(
+      rawQueries.map((q) =>
+        searchSpotifyTracks(spotifyAccessToken, q, searchLimit)
+      )
+    );
 
     const resolvedTracks: SpotifyTrack[] = [];
     const seenUris = new Set<string>();
+    const seenKeys = new Set<string>();
 
-    for (const q of rawQueries.slice(0, 6)) {
-      const found = await searchSpotifyTracks(spotifyAccessToken, q, 3);
-      const pick = found.find((t) => !seenUris.has(t.uri));
-      if (pick) {
-        seenUris.add(pick.uri);
-        resolvedTracks.push(pick);
+    const tryAddTrack = (track: SpotifyTrack): boolean => {
+      const key = getTrackDedupeKey(track);
+      if (seenUris.has(track.uri) || seenKeys.has(key)) return false;
+      seenUris.add(track.uri);
+      seenKeys.add(key);
+      resolvedTracks.push(track);
+      return true;
+    };
+
+    if (isSingleQuery) {
+      // Pull up to 6 genuinely distinct tracks (different titles) for variety
+      const bucket = searchBuckets[0] || [];
+      const wantsOnlyOne =
+        action === "queue_tracks" &&
+        !/\b(some|mix|vibe|songs|tracks|playlist|queue up some)\b/i.test(prompt);
+      const maxCount = wantsOnlyOne ? 1 : 6;
+      for (const candidate of bucket) {
+        tryAddTrack(candidate);
+        if (resolvedTracks.length >= maxCount) break;
+      }
+    } else {
+      for (const bucket of searchBuckets) {
+        for (const candidate of bucket) {
+          if (tryAddTrack(candidate)) break;
+        }
       }
     }
 
@@ -266,9 +350,44 @@ Rules:
     }
 
     if (action === "queue_tracks") {
-      for (const track of resolvedTracks) {
-        await queueSpotifyTrack(spotifyAccessToken, track.uri, deviceId);
+      // Queue first track and check whether an active playback session exists
+      const firstOk = await queueSpotifyTrack(
+        spotifyAccessToken,
+        resolvedTracks[0].uri,
+        deviceId
+      );
+
+      if (!firstOk) {
+        // No active playback session yet — activate device and start playing the tracks!
+        if (deviceId) {
+          await transferSpotifyPlayback(spotifyAccessToken, deviceId, false);
+        }
+        await playSpotify(spotifyAccessToken, {
+          deviceId,
+          uris: resolvedTracks.map((t) => t.uri),
+        });
+        return NextResponse.json({
+          success: true,
+          action: "play_tracks",
+          nowPlaying: resolvedTracks[0],
+          tracksQueued: resolvedTracks.slice(1),
+          message: `Started "${resolvedTracks[0].name}"${
+            resolvedTracks.length > 1
+              ? ` and queued ${resolvedTracks.length - 1} more.`
+              : "."
+          }`,
+        } satisfies SpotifyDJResponse);
       }
+
+      // Queue remaining tracks in order
+      for (let i = 1; i < resolvedTracks.length; i++) {
+        await queueSpotifyTrack(
+          spotifyAccessToken,
+          resolvedTracks[i].uri,
+          deviceId
+        );
+      }
+
       return NextResponse.json({
         success: true,
         action,
@@ -283,11 +402,19 @@ Rules:
       } satisfies SpotifyDJResponse);
     }
 
-    // play_tracks: play all resolved tracks in order (starts first immediately)
-    await playSpotify(spotifyAccessToken, {
+    // play_tracks: play all distinct resolved tracks in order
+    const played = await playSpotify(spotifyAccessToken, {
       deviceId,
       uris: resolvedTracks.map((t) => t.uri),
     });
+
+    if (!played && deviceId) {
+      await transferSpotifyPlayback(spotifyAccessToken, deviceId, false);
+      await playSpotify(spotifyAccessToken, {
+        deviceId,
+        uris: resolvedTracks.map((t) => t.uri),
+      });
+    }
 
     return NextResponse.json({
       success: true,
@@ -297,9 +424,9 @@ Rules:
       message:
         resolvedTracks.length === 1
           ? `Now playing "${resolvedTracks[0].name}" by ${resolvedTracks[0].artists.join(", ")}.`
-          : `Now playing "${resolvedTracks[0].name}" and queued ${
+          : `Now playing "${resolvedTracks[0].name}" + ${
               resolvedTracks.length - 1
-            } more.`,
+            } up next.`,
     } satisfies SpotifyDJResponse);
   } catch (err: unknown) {
     return NextResponse.json(

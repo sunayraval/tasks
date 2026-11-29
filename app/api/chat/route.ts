@@ -36,6 +36,7 @@ import {
 } from "@/utils/mail/providers";
 import { loadMailConnectionsFromCookies } from "@/utils/mail/storage";
 import {
+  getTrackDedupeKey,
   nextSpotifyTrack,
   pauseSpotify,
   playSpotify,
@@ -3802,7 +3803,9 @@ ${serializedBoard || "(No tasks currently on the board)"}${qaSubmissionDirective
               return { success: true, action: "volume", volume: pct };
             }
 
-            const qList = (queries || []).map((q) => q.trim()).filter(Boolean).slice(0, 8);
+            const qList = Array.from(
+              new Set((queries || []).map((q) => q.trim()).filter(Boolean))
+            ).slice(0, 8);
             if (qList.length === 0) {
               return {
                 success: false,
@@ -3810,18 +3813,31 @@ ${serializedBoard || "(No tasks currently on the board)"}${qaSubmissionDirective
               };
             }
 
+            const buckets = await Promise.all(
+              qList.map((q) =>
+                searchSpotifyTracks(
+                  spotifyAccessToken,
+                  q,
+                  qList.length === 1 ? 10 : 5
+                )
+              )
+            );
+
             const resolved: { name: string; artists: string; uri: string }[] = [];
             const seenUris = new Set<string>();
-            for (const q of qList) {
-              const matches = await searchSpotifyTracks(spotifyAccessToken, q, 3);
-              const pick = matches.find((m) => !seenUris.has(m.uri)) || matches[0];
-              if (pick) {
-                seenUris.add(pick.uri);
+            const seenKeys = new Set<string>();
+            for (const matches of buckets) {
+              for (const m of matches) {
+                const key = getTrackDedupeKey(m);
+                if (seenUris.has(m.uri) || seenKeys.has(key)) continue;
+                seenUris.add(m.uri);
+                seenKeys.add(key);
                 resolved.push({
-                  name: pick.name,
-                  artists: pick.artists.join(", "),
-                  uri: pick.uri,
+                  name: m.name,
+                  artists: m.artists.join(", "),
+                  uri: m.uri,
                 });
+                if (qList.length > 1 || resolved.length >= 6) break;
               }
             }
 
@@ -3833,17 +3849,17 @@ ${serializedBoard || "(No tasks currently on the board)"}${qaSubmissionDirective
             }
 
             if (action === "play_tracks") {
-              if (dev) {
-                try {
-                  await transferSpotifyPlayback(spotifyAccessToken, dev, false);
-                } catch {
-                  // Ignore if already active
-                }
-              }
-              await playSpotify(spotifyAccessToken, {
+              const played = await playSpotify(spotifyAccessToken, {
                 deviceId: dev,
                 uris: resolved.map((t) => t.uri),
               });
+              if (!played && dev) {
+                await transferSpotifyPlayback(spotifyAccessToken, dev, false);
+                await playSpotify(spotifyAccessToken, {
+                  deviceId: dev,
+                  uris: resolved.map((t) => t.uri),
+                });
+              }
               recordAction(
                 "schedule",
                 `Playing ${resolved[0].name} — ${resolved[0].artists}`,
@@ -3858,9 +3874,35 @@ ${serializedBoard || "(No tasks currently on the board)"}${qaSubmissionDirective
               };
             }
 
-            // queue_tracks
-            for (const t of resolved) {
-              await queueSpotifyTrack(spotifyAccessToken, t.uri, dev);
+            // queue_tracks — fallback to play if no active playback exists yet
+            const firstOk = await queueSpotifyTrack(
+              spotifyAccessToken,
+              resolved[0].uri,
+              dev
+            );
+            if (!firstOk) {
+              if (dev) {
+                await transferSpotifyPlayback(spotifyAccessToken, dev, false);
+              }
+              await playSpotify(spotifyAccessToken, {
+                deviceId: dev,
+                uris: resolved.map((t) => t.uri),
+              });
+              recordAction(
+                "schedule",
+                `Started ${resolved[0].name} — ${resolved[0].artists}`,
+                resolved.length > 1
+                  ? `+ ${resolved.length - 1} queued`
+                  : undefined
+              );
+              return {
+                success: true,
+                action: "play_tracks",
+                tracks: resolved,
+              };
+            }
+            for (let i = 1; i < resolved.length; i++) {
+              await queueSpotifyTrack(spotifyAccessToken, resolved[i].uri, dev);
             }
             recordAction(
               "schedule",
