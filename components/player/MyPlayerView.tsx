@@ -1,7 +1,12 @@
 "use client";
 
 import React, { useCallback, useEffect, useState } from "react";
-import { SpotifyPlaylist, SpotifyTrack, WorkspaceConfig } from "@/types/taskit";
+import {
+  SpotifyDJVoice,
+  SpotifyPlaylist,
+  SpotifyTrack,
+  WorkspaceConfig,
+} from "@/types/taskit";
 import { useSpotify } from "@/components/player/SpotifyProvider";
 import { getSpotifyRedirectUri } from "@/utils/spotify/auth";
 import {
@@ -65,7 +70,10 @@ export const MyPlayerView: React.FC<MyPlayerViewProps> = React.memo(
       playlists,
       queue,
       djBusy,
+      djSpeaking,
       lastDjMessage,
+      djVoice,
+      setDjVoice,
       handsFreeEnabled,
       setHandsFreeEnabled,
       voiceReplyEnabled,
@@ -400,20 +408,22 @@ export const MyPlayerView: React.FC<MyPlayerViewProps> = React.memo(
               </button>
             )}
 
-            {/* Toggle Voice Reply */}
-            {handsFreeEnabled && (
+            {/* DJ Voice Mode Toggle (Streamed NVIDIA NIM Magpie-TTS before track transition) */}
+            <div className="inline-flex items-center gap-1 rounded-xl border border-white/12 bg-black/35 p-0.5">
               <button
                 type="button"
                 onClick={() => setVoiceReplyEnabled(!voiceReplyEnabled)}
-                className={`rounded-xl border px-2.5 py-1.5 text-xs transition-colors ${
-                  voiceReplyEnabled
-                    ? "border-primary/40 bg-primary/15 text-highlight"
-                    : "border-white/12 bg-white/[0.04] text-white/55 hover:text-white"
+                className={`inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1 text-xs font-semibold transition-all ${
+                  djSpeaking
+                    ? "bg-primary/30 text-highlight animate-pulse"
+                    : voiceReplyEnabled
+                    ? "bg-primary/20 text-highlight"
+                    : "text-white/55 hover:text-white"
                 }`}
                 title={
                   voiceReplyEnabled
-                    ? "Spoken DJ confirmation ON"
-                    : "Spoken DJ confirmation OFF (chime + toast only)"
+                    ? "DJ Voice Mode ON: streams NVIDIA NIM TTS intro before transitioning tracks"
+                    : "DJ Voice Mode OFF: silent transitions"
                 }
               >
                 {voiceReplyEnabled ? (
@@ -421,8 +431,31 @@ export const MyPlayerView: React.FC<MyPlayerViewProps> = React.memo(
                 ) : (
                   <VolumeX className="w-3.5 h-3.5" />
                 )}
+                <span>
+                  {djSpeaking
+                    ? "DJ Speaking…"
+                    : voiceReplyEnabled
+                    ? "DJ Voice"
+                    : "Voice Off"}
+                </span>
               </button>
-            )}
+
+              {voiceReplyEnabled && (
+                <select
+                  value={djVoice}
+                  onChange={(e) => setDjVoice(e.target.value as SpotifyDJVoice)}
+                  className="bg-transparent text-[11px] text-white/80 pr-1.5 py-1 focus:outline-none cursor-pointer"
+                  aria-label="NVIDIA NIM DJ voice"
+                  title="NVIDIA NIM Magpie-TTS voice"
+                >
+                  <option value="Magpie-Multilingual.EN-US.Leo">Leo</option>
+                  <option value="Magpie-Multilingual.EN-US.Aria">Aria</option>
+                  <option value="Magpie-Multilingual.EN-US.Mia">Mia</option>
+                  <option value="Magpie-Multilingual.EN-US.Jason">Jason</option>
+                  <option value="Magpie-Multilingual.EN-US.Sofia">Sofia</option>
+                </select>
+              )}
+            </div>
 
             {/* Device Picker */}
             {devices.length > 0 && (
@@ -465,8 +498,9 @@ export const MyPlayerView: React.FC<MyPlayerViewProps> = React.memo(
           </div>
         </div>
 
-        {/* Live Voice Status, Errors & Heard Transcript Banner */}
-        {(voiceError ||
+        {/* Live Voice Status, DJ Speaking (NIM TTS), Errors & Heard Transcript Banner */}
+        {(djSpeaking ||
+          voiceError ||
           handsFreeEnabled ||
           voiceStatus === "awake" ||
           voiceStatus === "processing") && (
@@ -474,6 +508,8 @@ export const MyPlayerView: React.FC<MyPlayerViewProps> = React.memo(
             className={`rounded-xl border px-4 py-2 space-y-1 text-xs transition-colors ${
               voiceError
                 ? "border-rose-400/45 bg-rose-500/15 text-rose-100"
+                : djSpeaking
+                ? "border-primary/60 bg-primary/20"
                 : voiceStatus === "awake"
                 ? "border-emerald-400/50 bg-emerald-500/15"
                 : "border-primary/30 bg-primary/10"
@@ -481,12 +517,18 @@ export const MyPlayerView: React.FC<MyPlayerViewProps> = React.memo(
           >
             <div className="flex items-center justify-between gap-2">
               <span className="font-medium truncate flex items-center gap-2">
-                {voiceMicActive && !voiceError && (
-                  <span className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse shrink-0" />
+                {(djSpeaking || (voiceMicActive && !voiceError)) && (
+                  <span
+                    className={`w-2 h-2 rounded-full animate-pulse shrink-0 ${
+                      djSpeaking ? "bg-primary" : "bg-emerald-400"
+                    }`}
+                  />
                 )}
                 <span className={voiceError ? "text-rose-100" : "text-highlight"}>
                   {voiceError
                     ? `⚠️ ${voiceError}`
+                    : djSpeaking
+                    ? `🔊 Kite DJ (NIM TTS): ${lastDjMessage || "Introducing next tracks…"}`
                     : voiceStatus === "awake"
                     ? `🎙 ${voiceTranscript || "Listening… speak your DJ request now"}`
                     : voiceStatus === "processing"
@@ -503,6 +545,8 @@ export const MyPlayerView: React.FC<MyPlayerViewProps> = React.memo(
               <span className="text-[10px] font-mono text-white/55 shrink-0">
                 {voiceError
                   ? "VOICE"
+                  : djSpeaking
+                  ? "NIM TTS"
                   : voiceStatus === "awake"
                   ? "AWAKE"
                   : voiceMicActive
@@ -510,7 +554,7 @@ export const MyPlayerView: React.FC<MyPlayerViewProps> = React.memo(
                   : "STARTING"}
               </span>
             </div>
-            {handsFreeEnabled && !voiceError && (
+            {handsFreeEnabled && !voiceError && !djSpeaking && (
               <p className="text-[11px] text-white/55">
                 Tip: If Bluetooth headphones sound muffled while Hands-Free is ON, macOS switches Bluetooth mics to call-quality audio — set your Mac&apos;s built-in mic as Input in System Settings → Sound, or turn Hands-Free OFF and press <span className="font-mono text-white/80">⌥ Space</span> for full HD stereo.
               </p>

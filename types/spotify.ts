@@ -62,11 +62,25 @@ export interface SpotifyPlaybackSnapshot {
   updatedAt: number;
 }
 
+export interface SpotifyPendingTransition {
+  type: "play_tracks" | "play_playlist";
+  uris?: string[];
+  contextUri?: string;
+}
+
+export type SpotifyDJVoice =
+  | "Magpie-Multilingual.EN-US.Leo"
+  | "Magpie-Multilingual.EN-US.Aria"
+  | "Magpie-Multilingual.EN-US.Mia"
+  | "Magpie-Multilingual.EN-US.Jason"
+  | "Magpie-Multilingual.EN-US.Sofia";
+
 export interface SpotifyDJResponse {
   success: boolean;
   action: string;
   message: string;
   tracksQueued?: SpotifyTrack[];
   nowPlaying?: SpotifyTrack | null;
+  pendingTransition?: SpotifyPendingTransition | null;
   error?: string;
 }

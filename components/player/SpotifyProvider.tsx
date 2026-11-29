@@ -13,6 +13,7 @@ import {
   SpotifyAuthState,
   SpotifyDevice,
   SpotifyDJResponse,
+  SpotifyDJVoice,
   SpotifyPlaybackSnapshot,
   SpotifyPlaylist,
   SpotifyTrack,
@@ -81,7 +82,10 @@ interface SpotifyContextValue {
   playlists: SpotifyPlaylist[];
   queue: SpotifyTrack[];
   djBusy: boolean;
+  djSpeaking: boolean;
   lastDjMessage: string | null;
+  djVoice: SpotifyDJVoice;
+  setDjVoice: (v: SpotifyDJVoice) => void;
   // Hands-free wake-word DJ
   handsFreeEnabled: boolean;
   setHandsFreeEnabled: (v: boolean) => void;
@@ -163,13 +167,18 @@ export const SpotifyProvider: React.FC<SpotifyProviderProps> = ({
   const [playlists, setPlaylists] = useState<SpotifyPlaylist[]>([]);
   const [queue, setQueue] = useState<SpotifyTrack[]>([]);
   const [djBusy, setDjBusy] = useState(false);
+  const [djSpeaking, setDjSpeaking] = useState(false);
   const [lastDjMessage, setLastDjMessage] = useState<string | null>(null);
   const [handsFreeEnabled, setHandsFreeEnabled] = useState(false);
-  const [voiceReplyEnabled, setVoiceReplyEnabled] = useState(false);
+  const [voiceReplyEnabled, setVoiceReplyEnabled] = useState(true);
+  const [djVoice, setDjVoice] = useState<SpotifyDJVoice>(
+    "Magpie-Multilingual.EN-US.Leo"
+  );
 
   const authRef = useRef<SpotifyAuthState | null>(null);
   authRef.current = auth;
   const playerRef = useRef<SpotifySDKPlayer | null>(null);
+  const ttsAudioRef = useRef<HTMLAudioElement | null>(null);
   const preDuckVolumeRef = useRef<number | null>(null);
   const playbackRef = useRef(playback);
   playbackRef.current = playback;
@@ -745,7 +754,113 @@ export const SpotifyProvider: React.FC<SpotifyProviderProps> = ({
         return { success: true, action: "volume", message: msg };
       }
 
-      // 2) Full AI DJ path via /api/spotify/dj
+      // Helper: stream NVIDIA NIM Magpie-TTS voiceover (with Web Speech fallback) while ducking music
+      const streamNimTtsAndWait = async (text: string): Promise<void> => {
+        const clean = text.trim();
+        if (!clean) return;
+
+        const savedVol = playbackRef.current.volumePercent;
+        const shouldDuck = Boolean(
+          playerRef.current && playbackRef.current.isPlaying
+        );
+        if (shouldDuck && playerRef.current) {
+          playerRef.current.setVolume(0.18).catch(() => {});
+        }
+
+        // Stop any previous DJ voiceover
+        if (ttsAudioRef.current) {
+          try {
+            ttsAudioRef.current.pause();
+            ttsAudioRef.current.src = "";
+          } catch {}
+          ttsAudioRef.current = null;
+        }
+
+        setDjSpeaking(true);
+        try {
+          const nvKey =
+            workspaceConfig.nvidiaApiKey ||
+            (effectiveApiKey.startsWith("nvapi-") ? effectiveApiKey : "");
+
+          const ttsRes = await fetch("/api/spotify/tts", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+              text: clean,
+              voice: djVoice,
+              nvidiaApiKey: nvKey,
+            }),
+          });
+
+          if (ttsRes.ok) {
+            const blob = await ttsRes.blob();
+            if (blob.size > 200) {
+              const url = URL.createObjectURL(blob);
+              await new Promise<void>((resolve) => {
+                const audio = new Audio(url);
+                ttsAudioRef.current = audio;
+                let done = false;
+                const finish = () => {
+                  if (done) return;
+                  done = true;
+                  URL.revokeObjectURL(url);
+                  if (ttsAudioRef.current === audio) {
+                    ttsAudioRef.current = null;
+                  }
+                  resolve();
+                };
+                const safetyTimer = setTimeout(finish, 15000);
+                audio.onended = () => {
+                  clearTimeout(safetyTimer);
+                  finish();
+                };
+                audio.onerror = () => {
+                  clearTimeout(safetyTimer);
+                  finish();
+                };
+                audio.play().catch(() => {
+                  clearTimeout(safetyTimer);
+                  finish();
+                });
+              });
+              return;
+            }
+          }
+
+          // Graceful fallback to browser SpeechSynthesis if NVIDIA NIM TTS is unavailable
+          await new Promise<void>((resolve) => {
+            if (typeof window === "undefined" || !("speechSynthesis" in window)) {
+              resolve();
+              return;
+            }
+            try {
+              window.speechSynthesis.cancel();
+              const utter = new SpeechSynthesisUtterance(clean);
+              utter.rate = 1.05;
+              utter.volume = 0.9;
+              const safety = setTimeout(resolve, 10000);
+              utter.onend = () => {
+                clearTimeout(safety);
+                resolve();
+              };
+              utter.onerror = () => {
+                clearTimeout(safety);
+                resolve();
+              };
+              window.speechSynthesis.speak(utter);
+            } catch {
+              resolve();
+            }
+          });
+        } finally {
+          setDjSpeaking(false);
+          if (shouldDuck && playerRef.current) {
+            playerRef.current.setVolume(savedVol / 100).catch(() => {});
+          }
+        }
+      };
+
+      // 2) Full AI DJ Agent path via /api/spotify/dj
       setDjBusy(true);
       try {
         const devId = getTargetDeviceId();
@@ -760,6 +875,7 @@ export const SpotifyProvider: React.FC<SpotifyProviderProps> = ({
             currentTrackName: playbackRef.current.track
               ? `${playbackRef.current.track.name} by ${playbackRef.current.track.artists.join(", ")}`
               : "",
+            deferPlayback: voiceReplyEnabled,
             playlists: playlistsRef.current,
             customApiKey: effectiveApiKey,
             aiProvider: workspaceConfig.aiProvider || "nvidia",
@@ -767,6 +883,41 @@ export const SpotifyProvider: React.FC<SpotifyProviderProps> = ({
           }),
         });
         const data: SpotifyDJResponse = await res.json();
+        setLastDjMessage(data.message);
+        onShowToast(data.message);
+
+        // Stream NVIDIA NIM TTS DJ intro BEFORE executing track/playlist transition!
+        if (voiceReplyEnabled && data.message) {
+          await streamNimTtsAndWait(data.message);
+        }
+
+        // Execute deferred transition right after DJ finishes speaking (radio-style drop!)
+        if (data.success && data.pendingTransition) {
+          const pt = data.pendingTransition;
+          if (pt.type === "play_tracks" && pt.uris && pt.uris.length > 0) {
+            let ok = await playSpotify(token, {
+              deviceId: devId,
+              uris: pt.uris,
+            });
+            if (!ok && devId) {
+              await transferSpotifyPlayback(token, devId, false);
+              await playSpotify(token, { deviceId: devId, uris: pt.uris });
+            }
+          } else if (pt.type === "play_playlist" && pt.contextUri) {
+            let ok = await playSpotify(token, {
+              deviceId: devId,
+              contextUri: pt.contextUri,
+            });
+            if (!ok && devId) {
+              await transferSpotifyPlayback(token, devId, false);
+              await playSpotify(token, {
+                deviceId: devId,
+                contextUri: pt.contextUri,
+              });
+            }
+          }
+        }
+
         if (data.success) {
           if (data.nowPlaying) {
             setPlayback((prev) => ({
@@ -785,11 +936,7 @@ export const SpotifyProvider: React.FC<SpotifyProviderProps> = ({
             }
           }
         }
-        setLastDjMessage(data.message);
-        onShowToast(data.message);
-        if (voiceReplyEnabled && data.message) {
-          speakShortDJReply(data.message);
-        }
+
         setTimeout(() => refreshLibraryAndQueue(), 1100);
         return data;
       } catch (err) {
@@ -811,7 +958,9 @@ export const SpotifyProvider: React.FC<SpotifyProviderProps> = ({
       effectiveApiKey,
       workspaceConfig.aiProvider,
       workspaceConfig.nvidiaModel,
+      workspaceConfig.nvidiaApiKey,
       voiceReplyEnabled,
+      djVoice,
       onShowToast,
       refreshLibraryAndQueue,
     ]
@@ -883,7 +1032,10 @@ export const SpotifyProvider: React.FC<SpotifyProviderProps> = ({
         playlists,
         queue,
         djBusy,
+        djSpeaking,
         lastDjMessage,
+        djVoice,
+        setDjVoice,
         handsFreeEnabled,
         setHandsFreeEnabled,
         voiceReplyEnabled,

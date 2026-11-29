@@ -6,6 +6,7 @@ import { z } from "zod";
 import { DEFAULT_NVIDIA_MODEL } from "@/types/taskit";
 import type {
   SpotifyDJResponse,
+  SpotifyPendingTransition,
   SpotifyPlaylist,
   SpotifyTrack,
 } from "@/types/spotify";
@@ -38,6 +39,7 @@ export async function POST(request: Request) {
     const deviceId = body.deviceId ? String(body.deviceId) : null;
     const isCurrentlyPlaying = Boolean(body.isPlaying);
     const currentTrackName = String(body.currentTrackName || "").trim();
+    const deferPlayback = Boolean(body.deferPlayback);
     const playlists: SpotifyPlaylist[] = Array.isArray(body.playlists)
       ? body.playlists
       : [];
@@ -92,6 +94,7 @@ export async function POST(request: Request) {
 
     let lastAction = "none";
     let nowPlayingTrack: SpotifyTrack | undefined;
+    let pendingTransition: SpotifyPendingTransition | null = null;
     const queuedTracksList: SpotifyTrack[] = [];
 
     const dedupeUris = (uris: string[]): SpotifyTrack[] => {
@@ -273,6 +276,22 @@ export async function POST(request: Request) {
                 "None of those URIs were found in your tool results. Call search_spotify_tracks first and use exact URIs from its output.",
             };
           }
+          if (deferPlayback) {
+            lastAction = "play_tracks";
+            nowPlayingTrack = tracks[0];
+            queuedTracksList.length = 0;
+            queuedTracksList.push(...tracks.slice(1));
+            pendingTransition = {
+              type: "play_tracks",
+              uris: tracks.map((t) => t.uri),
+            };
+            return {
+              success: true,
+              deferred_for_dj_intro: true,
+              now_playing: `${tracks[0].name} — ${tracks[0].artists.join(", ")}`,
+              up_next_count: tracks.length - 1,
+            };
+          }
           let played = await playSpotify(spotifyAccessToken, {
             deviceId,
             uris: tracks.map((t) => t.uri),
@@ -323,6 +342,22 @@ export async function POST(request: Request) {
             deviceId
           );
           if (!firstOk) {
+            if (deferPlayback) {
+              lastAction = "play_tracks";
+              nowPlayingTrack = tracks[0];
+              queuedTracksList.length = 0;
+              queuedTracksList.push(...tracks.slice(1));
+              pendingTransition = {
+                type: "play_tracks",
+                uris: tracks.map((t) => t.uri),
+              };
+              return {
+                success: true,
+                deferred_for_dj_intro: true,
+                now_playing: `${tracks[0].name} — ${tracks[0].artists.join(", ")}`,
+                queued_count: tracks.length - 1,
+              };
+            }
             // No active playback session yet — activate device & play the curated set
             if (deviceId) {
               await transferSpotifyPlayback(spotifyAccessToken, deviceId, false);
@@ -370,6 +405,18 @@ export async function POST(request: Request) {
           playlist_name: z.string().optional(),
         }),
         execute: async ({ playlist_uri, playlist_name }) => {
+          if (deferPlayback) {
+            lastAction = "play_playlist";
+            pendingTransition = {
+              type: "play_playlist",
+              contextUri: playlist_uri,
+            };
+            return {
+              success: true,
+              deferred_for_dj_intro: true,
+              playlist: playlist_name || playlist_uri,
+            };
+          }
           let played = await playSpotify(spotifyAccessToken, {
             deviceId,
             contextUri: playlist_uri,
@@ -561,6 +608,7 @@ HOW YOU WORK AS A REAL DJ AGENT:
       action: lastAction,
       nowPlaying: nowPlayingTrack,
       tracksQueued: queuedTracksList.length > 0 ? queuedTracksList : undefined,
+      pendingTransition,
       message: finalMessage || fallbackSummary,
     } satisfies SpotifyDJResponse);
   } catch (err: unknown) {
