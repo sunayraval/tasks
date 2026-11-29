@@ -928,7 +928,7 @@ ${taskLines}`;
         }))
         .sort((a, b) => (a.order_index ?? 0) - (b.order_index ?? 0)),
       {
-        filterPastDue: true,
+        filterPastDue: false,
         hideCompleted: !workingConfig.showCompletedTasks,
         startOfTodayMs: clientStartOfTodayMs,
         defaultSectionGroup: workingConfig.sections[0]?.id || "TODAY",
@@ -1029,7 +1029,7 @@ ${taskLines}`;
       // marking a task "Done" removes it from workingTasks before modifiedTasks is
       // serialized and persisted to Supabase! TaskTable handles hiding completed rows visually.
       workingTasks = syncTasksWithHeadersAndFilter(workingTasks, {
-        filterPastDue: true,
+        filterPastDue: false,
         hideCompleted: false,
         startOfTodayMs: clientStartOfTodayMs,
         defaultSectionGroup: workingConfig.sections[0]?.id || "TODAY",

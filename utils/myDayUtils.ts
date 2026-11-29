@@ -559,7 +559,7 @@ export function syncTasksWithHeadersAndFilter(
     defaultSectionGroup?: string;
   }
 ): TaskItem[] {
-  const filterPastDue = options?.filterPastDue ?? true;
+  const filterPastDue = options?.filterPastDue ?? false;
   const hideCompleted = options?.hideCompleted ?? false;
   const now = new Date();
   const startOfTodayMs =

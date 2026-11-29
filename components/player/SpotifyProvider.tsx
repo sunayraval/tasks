@@ -89,6 +89,8 @@ interface SpotifyContextValue {
   setVoiceReplyEnabled: (v: boolean) => void;
   voiceSupported: boolean;
   voiceStatus: "idle" | "passive" | "awake" | "processing";
+  voiceMicActive: boolean;
+  voiceError: string | null;
   voiceTranscript: string;
   voiceHeardPreview: string;
   triggerVoiceListen: () => Promise<void>;
@@ -754,6 +756,10 @@ export const SpotifyProvider: React.FC<SpotifyProviderProps> = ({
             prompt,
             spotifyAccessToken: token,
             deviceId: devId,
+            isPlaying: playbackRef.current.isPlaying,
+            currentTrackName: playbackRef.current.track
+              ? `${playbackRef.current.track.name} by ${playbackRef.current.track.artists.join(", ")}`
+              : "",
             playlists: playlistsRef.current,
             customApiKey: effectiveApiKey,
             aiProvider: workspaceConfig.aiProvider || "nvidia",
@@ -812,14 +818,21 @@ export const SpotifyProvider: React.FC<SpotifyProviderProps> = ({
   );
 
   // Hands-free wake-word listener ("Hey Kite" / "Kite") + Push-to-Talk with volume ducking
+  const geminiKeyForVoice =
+    workspaceConfig.geminiApiKey ||
+    (effectiveApiKey.startsWith("AIza") ? effectiveApiKey : "");
+
   const {
     isSupported: voiceSupported,
     status: voiceStatus,
+    micActive: voiceMicActive,
+    voiceError,
     liveTranscript: voiceTranscript,
     heardPreview: voiceHeardPreview,
     triggerManualListen: triggerVoiceListen,
   } = useKiteVoiceDJ({
     enabled: handsFreeEnabled && Boolean(auth?.accessToken),
+    geminiApiKey: geminiKeyForVoice,
     onWakeDetected: () => {
       if (playerRef.current && playbackRef.current.isPlaying) {
         preDuckVolumeRef.current = playbackRef.current.volumePercent;
@@ -862,6 +875,8 @@ export const SpotifyProvider: React.FC<SpotifyProviderProps> = ({
         setVoiceReplyEnabled,
         voiceSupported,
         voiceStatus,
+        voiceMicActive,
+        voiceError,
         voiceTranscript,
         voiceHeardPreview,
         triggerVoiceListen,

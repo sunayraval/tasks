@@ -55,16 +55,23 @@ async function spotifyFetch(
 export async function searchSpotifyTracks(
   accessToken: string,
   query: string,
-  limit = 12
+  limit = 10,
+  offset = 0
 ): Promise<SpotifyTrack[]> {
   if (!query.trim()) return [];
+  // Spotify Dev Mode Web API enforces limit <= 10 on GET /v1/search
+  const safeLimit = Math.min(10, Math.max(1, Math.round(limit)));
   const params = new URLSearchParams({
     q: query.trim(),
     type: "track",
-    limit: String(Math.min(25, Math.max(1, limit))),
+    limit: String(safeLimit),
   });
+  if (offset > 0) params.set("offset", String(Math.round(offset)));
   const res = await spotifyFetch(accessToken, `/search?${params.toString()}`);
-  if (!res.ok) return [];
+  if (!res.ok) {
+    console.warn(`[Spotify] /search failed (${res.status}) for "${query}"`);
+    return [];
+  }
   const data = await res.json();
   const items: RawSpotifyTrack[] = data?.tracks?.items || [];
   return items

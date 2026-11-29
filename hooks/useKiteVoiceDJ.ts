@@ -2,12 +2,19 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 
+interface SpeechRecognitionAlternativeLike {
+  transcript: string;
+}
+
+interface SpeechRecognitionResultLike {
+  isFinal: boolean;
+  length: number;
+  [index: number]: SpeechRecognitionAlternativeLike;
+}
+
 interface SpeechRecognitionEventLike {
   resultIndex: number;
-  results: ArrayLike<{
-    isFinal: boolean;
-    0: { transcript: string };
-  }>;
+  results: ArrayLike<SpeechRecognitionResultLike>;
 }
 
 interface SpeechRecognitionLike {
@@ -16,6 +23,9 @@ interface SpeechRecognitionLike {
   maxAlternatives?: number;
   lang: string;
   onstart: (() => void) | null;
+  onaudiostart?: (() => void) | null;
+  onspeechstart?: (() => void) | null;
+  onspeechend?: (() => void) | null;
   onend: (() => void) | null;
   onerror: ((event: { error?: string }) => void) | null;
   onresult: ((event: SpeechRecognitionEventLike) => void) | null;
@@ -24,12 +34,12 @@ interface SpeechRecognitionLike {
   abort?: () => void;
 }
 
-// Matches "Kite" directly, OR "Hey/Yo/OK/DJ + common Chrome phonetic mis-transcriptions of Kite"
+// Matches "Kite" directly, OR "Hey/Yo/OK/DJ + common phonetic mis-transcriptions of Kite"
 const WAKE_WORD_RE =
-  /\b(?:(?:hey|yo|ok|okay|hi|dj)\s+(?:kite|kites|kate|kayte|kyte|kight|kyle|guy|cat|height|quite|tight)|(?:kite|kites|kyte|kight))\b[,.:!?\s]*(.*)$/i;
+  /\b(?:(?:hey|yo|ok|okay|hi|dj)\s+(?:kite|kites|kate|kayte|kyte|kight|kyle|guy|cat|height|quite|tight|type)|(?:kite|kites|kyte|kight))\b[,.:!?\s]*(.*)$/i;
 
 const LEADING_WAKE_STRIP_RE =
-  /^(?:(?:hey|yo|ok|okay|hi|dj)\s+)?(?:kite|kites|kate|kayte|kyte|kight|kyle|guy|cat|height|quite|tight)[,.:!?\s]*/i;
+  /^(?:(?:hey|yo|ok|okay|hi|dj)\s+)?(?:kite|kites|kate|kayte|kyte|kight|kyle|guy|cat|height|quite|tight|type)[,.:!?\s]*/i;
 
 function getSpeechRecognitionCtor(): (new () => SpeechRecognitionLike) | null {
   if (typeof window === "undefined") return null;
@@ -78,6 +88,7 @@ export function speakShortDJReply(text: string) {
 
 export interface UseKiteVoiceDJOptions {
   enabled: boolean;
+  geminiApiKey?: string;
   onWakeDetected?: () => void;
   onCommandCaptured: (command: string) => Promise<void> | void;
   onEndListeningWindow?: () => void;
@@ -86,6 +97,7 @@ export interface UseKiteVoiceDJOptions {
 
 export function useKiteVoiceDJ({
   enabled,
+  geminiApiKey,
   onWakeDetected,
   onCommandCaptured,
   onEndListeningWindow,
@@ -97,11 +109,18 @@ export function useKiteVoiceDJ({
   >("idle");
   const [liveTranscript, setLiveTranscript] = useState("");
   const [heardPreview, setHeardPreview] = useState("");
+  const [voiceError, setVoiceError] = useState<string | null>(null);
+  const [micActive, setMicActive] = useState(false);
   const [lastCommand, setLastCommand] = useState("");
 
   const recognitionRef = useRef<SpeechRecognitionLike | null>(null);
+  const mediaRecorderRef = useRef<MediaRecorder | null>(null);
+  const webSpeechBrokenRef = useRef(false);
   const enabledRef = useRef(enabled);
   enabledRef.current = enabled;
+
+  const geminiKeyRef = useRef(geminiApiKey || "");
+  geminiKeyRef.current = geminiApiKey || "";
 
   const awakeRef = useRef(false);
   const manualSessionRef = useRef(false);
@@ -152,6 +171,7 @@ export function useKiteVoiceDJ({
         recognitionRef.current.stop();
       } catch {}
       recognitionRef.current = null;
+      setMicActive(false);
     }
 
     setStatus(enabledRef.current ? "passive" : "idle");
@@ -171,6 +191,7 @@ export function useKiteVoiceDJ({
       pendingCommandRef.current = "";
       awakeRef.current = false;
       processingRef.current = true;
+      setVoiceError(null);
 
       const wasManual = manualSessionRef.current;
       manualSessionRef.current = false;
@@ -181,6 +202,7 @@ export function useKiteVoiceDJ({
           recognitionRef.current.stop();
         } catch {}
         recognitionRef.current = null;
+        setMicActive(false);
       }
 
       setLastCommand(cleaned);
@@ -198,6 +220,126 @@ export function useKiteVoiceDJ({
     [clearTimers, resetAwakeWindow]
   );
 
+  // Universal MediaRecorder audio clip fallback (works in Brave, Arc, Safari, Firefox, etc.)
+  const recordAudioFallback = useCallback(async () => {
+    if (
+      typeof window === "undefined" ||
+      !navigator.mediaDevices?.getUserMedia ||
+      typeof MediaRecorder === "undefined"
+    ) {
+      const msg = "Microphone recording is not supported in this browser.";
+      setVoiceError(msg);
+      callbacksRef.current.onError?.(msg);
+      return;
+    }
+
+    // If already recording, stop early and transcribe now!
+    if (mediaRecorderRef.current && mediaRecorderRef.current.state === "recording") {
+      mediaRecorderRef.current.stop();
+      return;
+    }
+
+    try {
+      setVoiceError(null);
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      const chunks: Blob[] = [];
+      const mimeType = MediaRecorder.isTypeSupported("audio/webm;codecs=opus")
+        ? "audio/webm;codecs=opus"
+        : MediaRecorder.isTypeSupported("audio/webm")
+        ? "audio/webm"
+        : "audio/mp4";
+
+      const recorder = new MediaRecorder(stream, { mimeType });
+      mediaRecorderRef.current = recorder;
+
+      awakeRef.current = true;
+      manualSessionRef.current = true;
+      setMicActive(true);
+      setStatus("awake");
+      setLiveTranscript("Recording voice command… click Talk to DJ again when done");
+      playSoftWakeChime();
+      callbacksRef.current.onWakeDetected?.();
+
+      recorder.ondataavailable = (ev) => {
+        if (ev.data && ev.data.size > 0) chunks.push(ev.data);
+      };
+
+      recorder.onstop = async () => {
+        stream.getTracks().forEach((t) => t.stop());
+        mediaRecorderRef.current = null;
+        setMicActive(false);
+        clearTimers();
+
+        if (chunks.length === 0) {
+          resetAwakeWindow();
+          return;
+        }
+
+        const blob = new Blob(chunks, { type: mimeType });
+        setStatus("processing");
+        setLiveTranscript("Transcribing voice command…");
+
+        try {
+          const base64 = await new Promise<string>((resolve, reject) => {
+            const reader = new FileReader();
+            reader.onloadend = () => {
+              const res = String(reader.result || "");
+              const idx = res.indexOf(",");
+              resolve(idx >= 0 ? res.slice(idx + 1) : res);
+            };
+            reader.onerror = reject;
+            reader.readAsDataURL(blob);
+          });
+
+          const res = await fetch("/api/spotify/transcribe", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+              audioBase64: base64,
+              mimeType,
+              customApiKey: geminiKeyRef.current,
+            }),
+          });
+          const data = await res.json();
+          if (!res.ok || !data.success) {
+            const errMsg = data.error || "Could not transcribe audio.";
+            setVoiceError(errMsg);
+            callbacksRef.current.onError?.(errMsg);
+            resetAwakeWindow();
+            return;
+          }
+          const transcript = String(data.transcript || "").trim();
+          if (!transcript) {
+            setVoiceError("Didn't catch any speech. Try speaking closer to the mic.");
+            resetAwakeWindow();
+            return;
+          }
+          await dispatchCommand(transcript);
+        } catch (err) {
+          const msg =
+            err instanceof Error ? err.message : "Voice transcription failed.";
+          setVoiceError(msg);
+          callbacksRef.current.onError?.(msg);
+          resetAwakeWindow();
+        }
+      };
+
+      recorder.start();
+      // Auto-stop after 5 seconds if user doesn't click again
+      awakeTimeoutRef.current = setTimeout(() => {
+        if (recorder.state === "recording") {
+          recorder.stop();
+        }
+      }, 5000);
+    } catch {
+      const msg =
+        "Microphone blocked. Click the lock/mic icon in your browser bar to allow mic access.";
+      setVoiceError(msg);
+      callbacksRef.current.onError?.(msg);
+      resetAwakeWindow();
+    }
+  }, [clearTimers, dispatchCommand, resetAwakeWindow]);
+
   const attachHandlers = useCallback(
     (rec: SpeechRecognitionLike, isContinuous: boolean, onRestart?: () => void) => {
       rec.continuous = isContinuous;
@@ -206,9 +348,15 @@ export function useKiteVoiceDJ({
       rec.lang = "en-US";
 
       rec.onstart = () => {
+        setVoiceError(null);
+        setMicActive(true);
         if (!awakeRef.current && !processingRef.current) {
           setStatus(manualSessionRef.current ? "awake" : "passive");
         }
+      };
+
+      rec.onaudiostart = () => {
+        setMicActive(true);
       };
 
       rec.onerror = (ev) => {
@@ -217,32 +365,40 @@ export function useKiteVoiceDJ({
           return;
         }
         if (err === "not-allowed" || err === "service-not-allowed") {
-          callbacksRef.current.onError?.(
-            "Microphone blocked. Allow microphone permission in your browser address bar to use Voice DJ."
-          );
+          const msg =
+            "Microphone blocked. Allow mic permission in your browser bar to use Voice DJ.";
+          setVoiceError(msg);
+          setMicActive(false);
+          callbacksRef.current.onError?.(msg);
           resetAwakeWindow();
           setStatus("idle");
           return;
         }
         if (err === "audio-capture") {
-          callbacksRef.current.onError?.(
-            "No microphone found. Check your system audio input device."
-          );
+          const msg = "No microphone detected. Check your system input device.";
+          setVoiceError(msg);
+          setMicActive(false);
+          callbacksRef.current.onError?.(msg);
           resetAwakeWindow();
           setStatus("idle");
           return;
         }
         if (err === "network") {
-          callbacksRef.current.onError?.(
-            "Speech recognition network error. Chrome/Edge required (Brave blocks Web Speech servers)."
-          );
+          webSpeechBrokenRef.current = true;
+          setMicActive(false);
+          const msg =
+            "Browser Speech API blocked (common on Brave/Arc). Click 'Talk to DJ' to use direct audio recording instead!";
+          setVoiceError(msg);
+          callbacksRef.current.onError?.(msg);
           resetAwakeWindow();
           setStatus("idle");
+          return;
         }
+        setVoiceError(`Voice error: ${err}`);
       };
 
       rec.onend = () => {
-        // If we captured a pending interim command before Chrome ended the session, dispatch it!
+        setMicActive(false);
         if (awakeRef.current && pendingCommandRef.current.trim().length >= 2) {
           dispatchCommand(pendingCommandRef.current.trim());
         } else if (manualSessionRef.current && !enabledRef.current) {
@@ -256,17 +412,24 @@ export function useKiteVoiceDJ({
 
         let interim = "";
         let finalText = "";
+        const allAlts: string[] = [];
+
         for (let i = event.resultIndex; i < event.results.length; i++) {
           const res = event.results[i];
-          const text = res[0]?.transcript || "";
-          if (res.isFinal) finalText += text + " ";
-          else interim += text + " ";
+          const primary = res[0]?.transcript || "";
+          if (res.isFinal) finalText += primary + " ";
+          else interim += primary + " ";
+
+          for (let a = 0; a < (res.length || 1); a++) {
+            const alt = res[a]?.transcript?.trim();
+            if (alt) allAlts.push(alt);
+          }
         }
 
         const combined = (finalText || interim).trim();
         if (!combined) return;
 
-        // Show subtle live heard preview so user always knows the mic is hearing them
+        setVoiceError(null);
         setHeardPreview(combined);
         if (heardClearRef.current) clearTimeout(heardClearRef.current);
         heardClearRef.current = setTimeout(() => setHeardPreview(""), 3200);
@@ -283,21 +446,29 @@ export function useKiteVoiceDJ({
             return;
           }
 
-          // Fallback: if user finishes speaking and Chrome delays isFinal (common when music is playing),
-          // auto-dispatch after 1.35s of silence!
           if (silenceDispatchRef.current) clearTimeout(silenceDispatchRef.current);
           if (candidate.length >= 2) {
             silenceDispatchRef.current = setTimeout(() => {
               if (awakeRef.current && pendingCommandRef.current.trim().length >= 2) {
                 dispatchCommand(pendingCommandRef.current.trim());
               }
-            }, 1350);
+            }, 1300);
           }
           return;
         }
 
-        // Case 2: Passive listening — detect wake word ("Kite" / "Hey Kite")
-        const wakeMatch = WAKE_WORD_RE.exec(combined);
+        // Case 2: Passive listening — check ALL alternatives for wake word ("Kite" / "Hey Kite")
+        let wakeMatch: RegExpExecArray | null = WAKE_WORD_RE.exec(combined);
+        if (!wakeMatch) {
+          for (const alt of allAlts) {
+            const m = WAKE_WORD_RE.exec(alt);
+            if (m) {
+              wakeMatch = m;
+              break;
+            }
+          }
+        }
+
         if (wakeMatch) {
           const afterWake = (wakeMatch[1] || "").trim();
           awakeRef.current = true;
@@ -312,14 +483,13 @@ export function useKiteVoiceDJ({
             return;
           }
 
-          // If user said "Hey Kite play Drake" in interim and then paused
           if (afterWake.length >= 2) {
             if (silenceDispatchRef.current) clearTimeout(silenceDispatchRef.current);
             silenceDispatchRef.current = setTimeout(() => {
               if (awakeRef.current && pendingCommandRef.current.trim().length >= 2) {
                 dispatchCommand(pendingCommandRef.current.trim());
               }
-            }, 1450);
+            }, 1400);
           }
 
           if (awakeTimeoutRef.current) clearTimeout(awakeTimeoutRef.current);
@@ -336,31 +506,25 @@ export function useKiteVoiceDJ({
     [dispatchCommand, resetAwakeWindow]
   );
 
-  // One-click Push-to-Talk ("Speak to DJ" — works even if Hands-Free wake word is OFF)
+  // One-click Push-to-Talk ("Talk to DJ") — calls SpeechRecognition.start() synchronously (no CoreAudio race!),
+  // and falls back to MediaRecorder audio capture if Web Speech is unavailable or blocked!
   const triggerManualListen = useCallback(async () => {
+    // If currently recording via MediaRecorder fallback, clicking again stops & submits immediately
+    if (mediaRecorderRef.current && mediaRecorderRef.current.state === "recording") {
+      mediaRecorderRef.current.stop();
+      return;
+    }
+
     const SpeechRecognitionCtor = getSpeechRecognitionCtor();
-    if (!SpeechRecognitionCtor) {
-      callbacksRef.current.onError?.(
-        "Voice recognition is not supported in this browser. Try Chrome or Edge."
-      );
+    if (!SpeechRecognitionCtor || webSpeechBrokenRef.current) {
+      await recordAudioFallback();
       return;
     }
 
-    // Request mic permission explicitly so browser prompts immediately
-    try {
-      if (navigator.mediaDevices?.getUserMedia) {
-        const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
-        stream.getTracks().forEach((t) => t.stop());
-      }
-    } catch {
-      callbacksRef.current.onError?.(
-        "Microphone access denied. Allow mic permission in your browser to talk to Kite DJ."
-      );
-      return;
-    }
+    setVoiceError(null);
 
-    // If continuous recognition is already running, just flip into awake mode immediately!
-    if (enabledRef.current && recognitionRef.current) {
+    // If continuous recognition is already running & mic is active, flip directly into awake mode
+    if (enabledRef.current && recognitionRef.current && micActive) {
       awakeRef.current = true;
       manualSessionRef.current = true;
       pendingCommandRef.current = "";
@@ -379,7 +543,7 @@ export function useKiteVoiceDJ({
       return;
     }
 
-    // Otherwise spin up a clean single-command recognition session
+    // Start a fresh SpeechRecognition synchronously inside the user click gesture (no getUserMedia collision!)
     if (recognitionRef.current) {
       try {
         recognitionRef.current.onend = null;
@@ -392,7 +556,7 @@ export function useKiteVoiceDJ({
     manualSessionRef.current = true;
     pendingCommandRef.current = "";
     setStatus("awake");
-    setLiveTranscript("Listening… say a song, artist, or command");
+    setLiveTranscript("Listening… speak your DJ request now");
     playSoftWakeChime();
     callbacksRef.current.onWakeDetected?.();
 
@@ -411,25 +575,34 @@ export function useKiteVoiceDJ({
     try {
       rec.start();
     } catch {
-      resetAwakeWindow();
+      // If SpeechRecognition refuses to start, fall back to direct audio recording
+      await recordAudioFallback();
     }
-  }, [attachHandlers, dispatchCommand, resetAwakeWindow]);
+  }, [
+    attachHandlers,
+    dispatchCommand,
+    micActive,
+    recordAudioFallback,
+    resetAwakeWindow,
+  ]);
 
   useEffect(() => {
     const SpeechRecognitionCtor = getSpeechRecognitionCtor();
-    if (!SpeechRecognitionCtor) {
-      setIsSupported(false);
-      return;
-    }
-    setIsSupported(true);
+    const hasMediaRec =
+      typeof window !== "undefined" &&
+      Boolean(navigator.mediaDevices?.getUserMedia) &&
+      typeof MediaRecorder !== "undefined";
 
-    if (!enabled) {
+    setIsSupported(Boolean(SpeechRecognitionCtor || hasMediaRec));
+
+    if (!SpeechRecognitionCtor || !enabled) {
       if (recognitionRef.current && !manualSessionRef.current) {
         try {
           recognitionRef.current.onend = null;
           recognitionRef.current.stop();
         } catch {}
         recognitionRef.current = null;
+        setMicActive(false);
       }
       if (!manualSessionRef.current) {
         resetAwakeWindow();
@@ -442,13 +615,13 @@ export function useKiteVoiceDJ({
     let stopped = false;
 
     const startInstance = () => {
-      if (stopped || !enabledRef.current) return;
+      if (stopped || !enabledRef.current || webSpeechBrokenRef.current) return;
       const rec = new SpeechRecognitionCtor();
       attachHandlers(rec, true, () => {
-        if (!stopped && enabledRef.current) {
+        if (!stopped && enabledRef.current && !webSpeechBrokenRef.current) {
           restartTimer = setTimeout(() => {
             startInstance();
-          }, 350);
+          }, 400);
         }
       });
 
@@ -458,32 +631,12 @@ export function useKiteVoiceDJ({
       } catch {
         restartTimer = setTimeout(() => {
           startInstance();
-        }, 600);
+        }, 700);
       }
     };
 
-    // Explicitly verify microphone permission before starting continuous recognition
-    const initWithMicPermission = async () => {
-      try {
-        if (navigator.mediaDevices?.getUserMedia) {
-          const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
-          stream.getTracks().forEach((t) => t.stop());
-        }
-      } catch {
-        if (!stopped) {
-          callbacksRef.current.onError?.(
-            "Microphone permission denied. Click the lock/mic icon in your browser bar to allow mic access."
-          );
-          setStatus("idle");
-        }
-        return;
-      }
-      if (!stopped && enabledRef.current) {
-        startInstance();
-      }
-    };
-
-    initWithMicPermission();
+    // Start directly without getUserMedia teardown collision
+    startInstance();
 
     return () => {
       stopped = true;
@@ -497,6 +650,7 @@ export function useKiteVoiceDJ({
         } catch {}
         recognitionRef.current = null;
       }
+      setMicActive(false);
       awakeRef.current = false;
       manualSessionRef.current = false;
     };
@@ -505,6 +659,8 @@ export function useKiteVoiceDJ({
   return {
     isSupported,
     status,
+    micActive,
+    voiceError,
     liveTranscript,
     heardPreview,
     lastCommand,

@@ -309,7 +309,7 @@ export default function KiteWorkspacePage() {
   const syncedTasks = useMemo(
     () =>
       syncTasksWithHeadersAndFilter(tasks, {
-        filterPastDue: true,
+        filterPastDue: false,
         hideCompleted: false,
         defaultSectionGroup: workspaceConfig.sections[0]?.id || "TODAY",
       }),
@@ -320,7 +320,7 @@ export default function KiteWorkspacePage() {
   const visibleBoardTasks = useMemo(
     () =>
       syncTasksWithHeadersAndFilter(tasks, {
-        filterPastDue: true,
+        filterPastDue: false,
         hideCompleted: !workspaceConfig.showCompletedTasks,
         defaultSectionGroup: workspaceConfig.sections[0]?.id || "TODAY",
       }),
@@ -559,43 +559,13 @@ export default function KiteWorkspacePage() {
               return true;
             });
 
-          const now = new Date();
-          const startOfTodayMs = new Date(
-            now.getFullYear(),
-            now.getMonth(),
-            now.getDate()
-          ).getTime();
-
-          // Identify stale past-due uncompleted tasks that TaskTable hides so we purge them cleanly
-          const stalePastIds: string[] = [];
-          for (const t of rawLoadedTasks) {
-            if (
-              !t.custom_properties?.is_header &&
-              !isTaskDoneStatus(t) &&
-              t.due_date
-            ) {
-              const dueTime = new Date(t.due_date).getTime();
-              if (!isNaN(dueTime) && dueTime < startOfTodayMs) {
-                stalePastIds.push(t.id);
-                deletedTaskIdsRef.current.add(t.id);
-              }
-            }
-          }
-          if (stalePastIds.length > 0) {
-            const uuidStale = stalePastIds.filter((id) => UUID_REGEX.test(id));
-            if (uuidStale.length > 0) {
-              supabase.from("tasks").delete().in("id", uuidStale).then();
-            }
-          }
-
           const activeSections =
             getWorkspaceConfig(dbProfile || DEFAULT_PROFILE).sections ||
             DEFAULT_WORKSPACE_CONFIG.sections;
 
           const loadedTasks = syncTasksWithHeadersAndFilter(rawLoadedTasks, {
-            filterPastDue: true,
+            filterPastDue: false,
             hideCompleted: false,
-            startOfTodayMs,
             defaultSectionGroup: activeSections[0]?.id || "TODAY",
           });
 
@@ -1045,7 +1015,7 @@ export default function KiteWorkspacePage() {
           copy.push(created);
         }
         insertedList = syncTasksWithHeadersAndFilter(copy, {
-          filterPastDue: true,
+          filterPastDue: false,
           hideCompleted: false,
           defaultSectionGroup: workspaceConfig.sections[0]?.id || "TODAY",
         });
@@ -1146,7 +1116,7 @@ export default function KiteWorkspacePage() {
       }
 
       const nextList = syncTasksWithHeadersAndFilter(rawCopy, {
-        filterPastDue: true,
+        filterPastDue: false,
         hideCompleted: false,
         defaultSectionGroup: workspaceConfig.sections[0]?.id || "TODAY",
       });
@@ -1238,7 +1208,7 @@ export default function KiteWorkspacePage() {
       }
 
       const nextList = syncTasksWithHeadersAndFilter(rawCopy, {
-        filterPastDue: true,
+        filterPastDue: false,
         hideCompleted: false,
         defaultSectionGroup: workspaceConfig.sections[0]?.id || "TODAY",
       });
@@ -1297,7 +1267,7 @@ export default function KiteWorkspacePage() {
           t.id === taskId ? { ...t, ...updates, updated_at: nowISO } : t
         );
         updatedSnapshot = syncTasksWithHeadersAndFilter(mapped, {
-          filterPastDue: true,
+          filterPastDue: false,
           hideCompleted: false,
           defaultSectionGroup: workspaceConfig.sections[0]?.id || "TODAY",
         });
@@ -1378,7 +1348,7 @@ export default function KiteWorkspacePage() {
       const remaining = syncTasksWithHeadersAndFilter(
         tasks.filter((t) => t.id !== taskId),
         {
-          filterPastDue: true,
+          filterPastDue: false,
           hideCompleted: false,
           defaultSectionGroup: workspaceConfig.sections[0]?.id || "TODAY",
         }
@@ -1460,7 +1430,7 @@ export default function KiteWorkspacePage() {
     (newTasks: TaskItem[]) => {
       const prevById = new Map(tasksRef.current.map((t) => [t.id, t]));
       const indexed = syncTasksWithHeadersAndFilter(newTasks, {
-        filterPastDue: true,
+        filterPastDue: false,
         hideCompleted: false,
         defaultSectionGroup: workspaceConfig.sections[0]?.id || "TODAY",
       });

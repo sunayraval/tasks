@@ -72,6 +72,8 @@ export const MyPlayerView: React.FC<MyPlayerViewProps> = React.memo(
       setVoiceReplyEnabled,
       voiceSupported,
       voiceStatus,
+      voiceMicActive,
+      voiceError,
       voiceTranscript,
       voiceHeardPreview,
       triggerVoiceListen,
@@ -167,7 +169,7 @@ export const MyPlayerView: React.FC<MyPlayerViewProps> = React.memo(
       setActivePlaylist(null);
       setLoadingTracks(true);
       try {
-        const list = await searchSpotifyTracks(token, searchQuery.trim(), 18);
+        const list = await searchSpotifyTracks(token, searchQuery.trim(), 10);
         setTracks(list);
       } finally {
         setLoadingTracks(false);
@@ -461,28 +463,48 @@ export const MyPlayerView: React.FC<MyPlayerViewProps> = React.memo(
           </div>
         </div>
 
-        {/* Live Voice Status & Heard Transcript Banner */}
-        {(handsFreeEnabled || voiceStatus === "awake" || voiceStatus === "processing") && (
+        {/* Live Voice Status, Errors & Heard Transcript Banner */}
+        {(voiceError ||
+          handsFreeEnabled ||
+          voiceStatus === "awake" ||
+          voiceStatus === "processing") && (
           <div
             className={`rounded-xl border px-4 py-2 flex items-center justify-between gap-2 text-xs transition-colors ${
-              voiceStatus === "awake"
+              voiceError
+                ? "border-rose-400/45 bg-rose-500/15 text-rose-100"
+                : voiceStatus === "awake"
                 ? "border-emerald-400/50 bg-emerald-500/15"
                 : "border-primary/30 bg-primary/10"
             }`}
           >
-            <span className="text-highlight font-medium truncate">
-              {voiceStatus === "awake"
-                ? `🎙 ${voiceTranscript || "Listening… speak your DJ request now"}`
-                : voiceStatus === "processing"
-                ? `⚡ DJ Working: "${voiceTranscript}"`
-                : voiceHeardPreview
-                ? `🎙 Mic hears: "${voiceHeardPreview}"`
-                : lastDjMessage
-                ? `🎧 Kite DJ: ${lastDjMessage}`
-                : '🎙 Mic active — say "Hey Kite, play…" or click Talk to DJ'}
+            <span className="font-medium truncate flex items-center gap-2">
+              {voiceMicActive && !voiceError && (
+                <span className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse shrink-0" />
+              )}
+              <span className={voiceError ? "text-rose-100" : "text-highlight"}>
+                {voiceError
+                  ? `⚠️ ${voiceError}`
+                  : voiceStatus === "awake"
+                  ? `🎙 ${voiceTranscript || "Listening… speak your DJ request now"}`
+                  : voiceStatus === "processing"
+                  ? `⚡ DJ Working: "${voiceTranscript}"`
+                  : voiceHeardPreview
+                  ? `🎙 Mic hears: "${voiceHeardPreview}"`
+                  : lastDjMessage
+                  ? `🎧 Kite DJ: ${lastDjMessage}`
+                  : voiceMicActive
+                  ? '🎙 Mic live — say "Hey Kite, find some John Summit" or click Talk to DJ'
+                  : "🎙 Connecting microphone…"}
+              </span>
             </span>
             <span className="text-[10px] font-mono text-white/55 shrink-0">
-              {voiceStatus === "awake" ? "AWAKE" : 'Say "Hey Kite…"'}
+              {voiceError
+                ? "VOICE"
+                : voiceStatus === "awake"
+                ? "AWAKE"
+                : voiceMicActive
+                ? 'MIC LIVE'
+                : "STARTING"}
             </span>
           </div>
         )}
