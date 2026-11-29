@@ -203,15 +203,13 @@ ${serializedEmails}
         notes: String(item.notes || "").trim(),
         sourceSubject: String(item.sourceSubject || "").trim(),
         sourceFrom: String(item.sourceFrom || "").trim(),
-        sourceProvider: (item.sourceProvider === "outlook"
-          ? "outlook"
-          : "gmail") as MailProvider,
+        sourceProvider: "gmail" as MailProvider,
       }));
 
     const highlights = rawHighlights
       .slice(0, 8)
       .map((h: Record<string, unknown>) => ({
-        provider: (h.provider === "outlook" ? "outlook" : "gmail") as MailProvider,
+        provider: "gmail" as MailProvider,
         from: String(h.from || "Unknown"),
         subject: String(h.subject || "(No subject)"),
         whyItMatters: String(h.whyItMatters || ""),

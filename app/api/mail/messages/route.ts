@@ -1,9 +1,7 @@
 import { NextResponse } from "next/server";
-import type { MailProvider } from "@/types/mail";
 import {
   fetchAllConnectedMail,
   fetchGmailMessageDetail,
-  fetchOutlookMessageDetail,
   refreshAccessTokenIfNeeded,
 } from "@/utils/mail/providers";
 import {
@@ -16,7 +14,9 @@ import {
 export async function POST(request: Request) {
   try {
     const body = await request.json().catch(() => ({}));
-    const connections = loadMailConnectionsFromCookies();
+    const connections = loadMailConnectionsFromCookies().filter(
+      (c) => c.provider === "gmail"
+    );
 
     if (connections.length === 0) {
       return NextResponse.json({
@@ -26,27 +26,25 @@ export async function POST(request: Request) {
       });
     }
 
-    // Read single message full plain-text body
-    if (body.action === "read" && body.messageId && body.provider) {
+    if (body.action === "read" && body.messageId) {
       const targetConn = connections.find(
         (c) =>
-          c.provider === body.provider &&
-          (!body.accountEmail ||
-            c.email.toLowerCase() === String(body.accountEmail).toLowerCase())
+          !body.accountEmail ||
+          c.email.toLowerCase() === String(body.accountEmail).toLowerCase()
       );
       if (!targetConn) {
         return NextResponse.json(
-          { error: "Matching mail account not connected" },
+          { error: "Matching Gmail account not connected" },
           { status: 404 }
         );
       }
 
       const { connection: freshConn, refreshed } =
         await refreshAccessTokenIfNeeded(targetConn);
-      const detail =
-        freshConn.provider === "gmail"
-          ? await fetchGmailMessageDetail(freshConn, String(body.messageId))
-          : await fetchOutlookMessageDetail(freshConn, String(body.messageId));
+      const detail = await fetchGmailMessageDetail(
+        freshConn,
+        String(body.messageId)
+      );
 
       const response = NextResponse.json({ message: detail });
       if (refreshed) {
@@ -62,11 +60,6 @@ export async function POST(request: Request) {
       return response;
     }
 
-    // List / search messages across connected providers
-    const provider: MailProvider | "all" =
-      body.provider === "gmail" || body.provider === "outlook"
-        ? body.provider
-        : "all";
     const daysBack = Math.min(30, Math.max(1, Number(body.daysBack) || 7));
     const maxPerAccount = Math.min(
       25,
@@ -77,7 +70,6 @@ export async function POST(request: Request) {
 
     const { messages, skippedSensitiveCount, updatedConnections, anyRefreshed } =
       await fetchAllConnectedMail(connections, {
-        provider,
         daysBack,
         maxPerAccount,
         query,

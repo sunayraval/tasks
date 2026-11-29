@@ -1,4 +1,4 @@
-export type MailProvider = "gmail" | "outlook";
+export type MailProvider = "gmail";
 
 export interface MailConnectionPublic {
   id: string;
@@ -67,5 +67,4 @@ export interface MailSiftResult {
 
 export interface MailProviderConfigStatus {
   gmailConfigured: boolean;
-  outlookConfigured: boolean;
 }

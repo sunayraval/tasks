@@ -7,7 +7,6 @@ import {
   MailExtractedActionItem,
   MailMessageDetail,
   MailMessageSummary,
-  MailProvider,
   MailProviderConfigStatus,
   MailSiftResult,
   TaskItem,
@@ -81,7 +80,6 @@ export const MyMailView: React.FC<MyMailViewProps> = React.memo(
     const [connections, setConnections] = useState<MailConnectionPublic[]>([]);
     const [configStatus, setConfigStatus] = useState<MailProviderConfigStatus>({
       gmailConfigured: false,
-      outlookConfigured: false,
     });
     const [loadingConns, setLoadingConns] = useState(true);
     const [showSetupGuide, setShowSetupGuide] = useState(false);
@@ -89,9 +87,6 @@ export const MyMailView: React.FC<MyMailViewProps> = React.memo(
     // Inbox list state
     const [messages, setMessages] = useState<MailMessageSummary[]>([]);
     const [loadingMessages, setLoadingMessages] = useState(false);
-    const [providerFilter, setProviderFilter] = useState<MailProvider | "all">(
-      "all"
-    );
     const [unreadOnly, setUnreadOnly] = useState(false);
     const [daysBack, setDaysBack] = useState<number>(7);
     const [searchDraft, setSearchDraft] = useState("");
@@ -144,7 +139,6 @@ export const MyMailView: React.FC<MyMailViewProps> = React.memo(
             method: "POST",
             headers: { "Content-Type": "application/json" },
             body: JSON.stringify({
-              provider: providerFilter,
               daysBack,
               unreadOnly,
               query: overrideQuery !== undefined ? overrideQuery : activeQuery,
@@ -162,7 +156,7 @@ export const MyMailView: React.FC<MyMailViewProps> = React.memo(
           setLoadingMessages(false);
         }
       },
-      [providerFilter, daysBack, unreadOnly, activeQuery]
+      [daysBack, unreadOnly, activeQuery]
     );
 
     useEffect(() => {
@@ -336,11 +330,11 @@ export const MyMailView: React.FC<MyMailViewProps> = React.memo(
                 </span>
               </div>
               <h1 className="text-xl sm:text-2xl font-bold tracking-tight text-white">
-                Unified Inbox &amp; AI Mail Sifter
+                Gmail Inbox &amp; AI Mail Sifter
               </h1>
               <p className="text-xs sm:text-sm text-white/60">
-                Attach Gmail &amp; Hotmail/Outlook so Kite can sift important
-                emails, extract tasks, and include mail in your Daily Brief.
+                Connect your Gmail so Kite can sift important emails, extract
+                tasks, and include your inbox in your Daily Brief.
               </p>
             </div>
 
@@ -351,13 +345,6 @@ export const MyMailView: React.FC<MyMailViewProps> = React.memo(
               >
                 <Plus className="w-3.5 h-3.5" />
                 <span>Connect Gmail</span>
-              </a>
-              <a
-                href="/api/mail/connect/outlook"
-                className="inline-flex items-center gap-1.5 rounded-xl border border-sky-400/35 bg-sky-500/15 hover:bg-sky-500/25 px-3.5 py-2 text-xs font-semibold text-sky-100 transition-colors"
-              >
-                <Plus className="w-3.5 h-3.5" />
-                <span>Connect Hotmail / Outlook</span>
               </a>
               <button
                 type="button"
@@ -376,12 +363,12 @@ export const MyMailView: React.FC<MyMailViewProps> = React.memo(
               {loadingConns ? (
                 <span className="inline-flex items-center gap-1.5 text-xs text-white/55">
                   <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                  Checking connected providers…
+                  Checking connected Gmail…
                 </span>
               ) : connections.length === 0 ? (
                 <span className="text-xs text-white/55">
-                  No mail providers attached yet. Connect Gmail or Hotmail above
-                  to get started.
+                  No Gmail accounts connected yet. Click Connect Gmail above to
+                  get started.
                 </span>
               ) : (
                 connections.map((conn) => (
@@ -389,16 +376,8 @@ export const MyMailView: React.FC<MyMailViewProps> = React.memo(
                     key={conn.id}
                     className="inline-flex items-center gap-2 rounded-full border border-white/15 bg-white/[0.06] pl-2.5 pr-1.5 py-1 text-xs"
                   >
-                    <span
-                      className={`h-2 w-2 rounded-full ${
-                        conn.provider === "gmail"
-                          ? "bg-rose-400"
-                          : "bg-sky-400"
-                      }`}
-                    />
-                    <span className="font-semibold text-white/90">
-                      {conn.provider === "gmail" ? "Gmail" : "Hotmail"}
-                    </span>
+                    <span className="h-2 w-2 rounded-full bg-rose-400" />
+                    <span className="font-semibold text-white/90">Gmail</span>
                     <span className="text-white/60 max-w-[180px] truncate">
                       {conn.email}
                     </span>
@@ -415,124 +394,60 @@ export const MyMailView: React.FC<MyMailViewProps> = React.memo(
               )}
             </div>
 
-            <button
-              type="button"
-              onClick={() => setShowSetupGuide((v) => !v)}
-              className="inline-flex items-center gap-1 text-xs font-medium text-white/60 hover:text-white transition-colors"
-            >
-              <span>OAuth Setup Guide</span>
-              {showSetupGuide ? (
-                <ChevronUp className="w-3.5 h-3.5" />
-              ) : (
-                <ChevronDown className="w-3.5 h-3.5" />
-              )}
-            </button>
+            {!configStatus.gmailConfigured && (
+              <button
+                type="button"
+                onClick={() => setShowSetupGuide((v) => !v)}
+                className="inline-flex items-center gap-1 text-xs font-medium text-white/60 hover:text-white transition-colors"
+              >
+                <span>Gmail Setup</span>
+                {showSetupGuide ? (
+                  <ChevronUp className="w-3.5 h-3.5" />
+                ) : (
+                  <ChevronDown className="w-3.5 h-3.5" />
+                )}
+              </button>
+            )}
           </div>
 
-          {/* Collapsible OAuth Setup Guide */}
+          {/* Collapsible OAuth Setup Guide (only shown if server Gmail OAuth env vars are missing) */}
           {(showSetupGuide ||
             (!loadingConns &&
               connections.length === 0 &&
-              !configStatus.gmailConfigured &&
-              !configStatus.outlookConfigured)) && (
-            <div className="rounded-2xl border border-white/12 bg-black/40 p-4 space-y-3 text-xs">
-              <div className="flex items-center gap-2 text-white font-semibold">
-                <AlertCircle className="w-4 h-4 text-primary shrink-0" />
-                <span>Provider OAuth Configuration (.env.local)</span>
+              !configStatus.gmailConfigured)) && (
+            <div className="rounded-2xl border border-white/12 bg-black/40 p-4 space-y-2.5 text-xs">
+              <div className="flex items-center justify-between gap-2">
+                <span className="font-bold text-rose-200 flex items-center gap-2">
+                  <AlertCircle className="w-4 h-4 text-primary shrink-0" />
+                  <span>Gmail OAuth Redirect URI</span>
+                </span>
+                <span className="rounded-full bg-amber-500/15 px-2 py-0.5 text-[10px] font-semibold text-amber-300">
+                  Env Needed
+                </span>
               </div>
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-                {/* Gmail Config */}
-                <div className="rounded-xl border border-white/10 bg-white/[0.03] p-3 space-y-2">
-                  <div className="flex items-center justify-between">
-                    <span className="font-bold text-rose-200">
-                      1. Gmail (Google Cloud Console)
-                    </span>
-                    <span
-                      className={`rounded-full px-2 py-0.5 text-[10px] font-semibold ${
-                        configStatus.gmailConfigured
-                          ? "bg-emerald-500/15 text-emerald-300"
-                          : "bg-amber-500/15 text-amber-300"
-                      }`}
-                    >
-                      {configStatus.gmailConfigured ? "Ready" : "Env Needed"}
-                    </span>
-                  </div>
-                  <p className="text-[11px] text-white/60 leading-relaxed">
-                    Enable <strong>Gmail API</strong>, add your Gmail as a Test
-                    User on OAuth consent screen, and add this Redirect URI:
-                  </p>
-                  <div className="flex items-center gap-1.5 rounded-lg bg-black/50 border border-white/10 px-2.5 py-1.5 font-mono text-[10px] text-highlight">
-                    <span className="truncate flex-1">
-                      {origin}/api/mail/callback/gmail
-                    </span>
-                    <button
-                      type="button"
-                      onClick={() =>
-                        handleCopy(
-                          "gmail-uri",
-                          `${origin}/api/mail/callback/gmail`
-                        )
-                      }
-                      className="text-white/60 hover:text-white shrink-0"
-                    >
-                      {copiedKey === "gmail-uri" ? (
-                        <Check className="w-3.5 h-3.5 text-emerald-400" />
-                      ) : (
-                        <Copy className="w-3.5 h-3.5" />
-                      )}
-                    </button>
-                  </div>
-                  <code className="block text-[10px] text-white/55">
-                    GOOGLE_MAIL_CLIENT_ID &amp; GOOGLE_MAIL_CLIENT_SECRET
-                  </code>
-                </div>
-
-                {/* Hotmail / Outlook Config */}
-                <div className="rounded-xl border border-white/10 bg-white/[0.03] p-3 space-y-2">
-                  <div className="flex items-center justify-between">
-                    <span className="font-bold text-sky-200">
-                      2. Hotmail / Outlook (Azure Entra ID)
-                    </span>
-                    <span
-                      className={`rounded-full px-2 py-0.5 text-[10px] font-semibold ${
-                        configStatus.outlookConfigured
-                          ? "bg-emerald-500/15 text-emerald-300"
-                          : "bg-amber-500/15 text-amber-300"
-                      }`}
-                    >
-                      {configStatus.outlookConfigured ? "Ready" : "Env Needed"}
-                    </span>
-                  </div>
-                  <p className="text-[11px] text-white/60 leading-relaxed">
-                    Create a free App Registration with{" "}
-                    <strong>Personal Microsoft accounts</strong> enabled and add
-                    this Web Redirect URI:
-                  </p>
-                  <div className="flex items-center gap-1.5 rounded-lg bg-black/50 border border-white/10 px-2.5 py-1.5 font-mono text-[10px] text-highlight">
-                    <span className="truncate flex-1">
-                      {origin}/api/mail/callback/outlook
-                    </span>
-                    <button
-                      type="button"
-                      onClick={() =>
-                        handleCopy(
-                          "outlook-uri",
-                          `${origin}/api/mail/callback/outlook`
-                        )
-                      }
-                      className="text-white/60 hover:text-white shrink-0"
-                    >
-                      {copiedKey === "outlook-uri" ? (
-                        <Check className="w-3.5 h-3.5 text-emerald-400" />
-                      ) : (
-                        <Copy className="w-3.5 h-3.5" />
-                      )}
-                    </button>
-                  </div>
-                  <code className="block text-[10px] text-white/55">
-                    MICROSOFT_MAIL_CLIENT_ID &amp; MICROSOFT_MAIL_CLIENT_SECRET
-                  </code>
-                </div>
+              <p className="text-[11px] text-white/60 leading-relaxed">
+                Add this Authorized Redirect URI in Google Cloud Console and set{" "}
+                <code className="text-white/80">GOOGLE_MAIL_CLIENT_ID</code> &amp;{" "}
+                <code className="text-white/80">GOOGLE_MAIL_CLIENT_SECRET</code>{" "}
+                in your environment variables:
+              </p>
+              <div className="flex items-center gap-1.5 rounded-lg bg-black/50 border border-white/10 px-2.5 py-1.5 font-mono text-[10px] text-highlight">
+                <span className="truncate flex-1">
+                  {origin}/api/mail/callback/gmail
+                </span>
+                <button
+                  type="button"
+                  onClick={() =>
+                    handleCopy("gmail-uri", `${origin}/api/mail/callback/gmail`)
+                  }
+                  className="text-white/60 hover:text-white shrink-0"
+                >
+                  {copiedKey === "gmail-uri" ? (
+                    <Check className="w-3.5 h-3.5 text-emerald-400" />
+                  ) : (
+                    <Copy className="w-3.5 h-3.5" />
+                  )}
+                </button>
               </div>
             </div>
           )}
@@ -712,34 +627,24 @@ export const MyMailView: React.FC<MyMailViewProps> = React.memo(
           {/* Toolbar */}
           <div className="flex flex-wrap items-center justify-between gap-2.5 px-4 sm:px-5 py-3.5 border-b border-white/10 theme-header-bg">
             <div className="flex flex-wrap items-center gap-1.5">
-              {(
-                [
-                  { id: "all", label: "All Inboxes" },
-                  { id: "gmail", label: "Gmail" },
-                  { id: "outlook", label: "Hotmail / Outlook" },
-                ] as Array<{ id: MailProvider | "all"; label: string }>
-              ).map((tab) => (
-                <button
-                  key={tab.id}
-                  type="button"
-                  onClick={() => setProviderFilter(tab.id)}
-                  className={`rounded-full px-3 py-1 text-xs font-semibold transition-colors ${
-                    providerFilter === tab.id
-                      ? "bg-primary text-black"
-                      : "bg-white/[0.06] text-white/70 hover:text-white"
-                  }`}
-                >
-                  {tab.label}
-                </button>
-              ))}
-
               <button
                 type="button"
-                onClick={() => setUnreadOnly((u) => !u)}
-                className={`rounded-full px-3 py-1 text-xs font-semibold border transition-colors ${
+                onClick={() => setUnreadOnly(false)}
+                className={`rounded-full px-3 py-1 text-xs font-semibold transition-colors ${
+                  !unreadOnly
+                    ? "bg-primary text-black"
+                    : "bg-white/[0.06] text-white/70 hover:text-white"
+                }`}
+              >
+                All Mail
+              </button>
+              <button
+                type="button"
+                onClick={() => setUnreadOnly(true)}
+                className={`rounded-full px-3 py-1 text-xs font-semibold transition-colors ${
                   unreadOnly
-                    ? "border-primary/50 bg-primary/20 text-highlight"
-                    : "border-white/12 bg-white/[0.04] text-white/65 hover:text-white"
+                    ? "bg-primary text-black"
+                    : "bg-white/[0.06] text-white/70 hover:text-white"
                 }`}
               >
                 Unread Only

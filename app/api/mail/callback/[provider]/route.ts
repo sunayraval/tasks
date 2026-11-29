@@ -1,8 +1,8 @@
 import { NextResponse } from "next/server";
 import { cookies } from "next/headers";
 import crypto from "crypto";
-import type { MailConnectionRecord, MailProvider } from "@/types/mail";
-import { exchangeOAuthCode } from "@/utils/mail/providers";
+import type { MailConnectionRecord } from "@/types/mail";
+import { exchangeGmailOAuthCode } from "@/utils/mail/providers";
 import {
   MAIL_OAUTH_STATE_COOKIE,
   MAIL_VAULT_COOKIE,
@@ -19,13 +19,12 @@ export async function GET(
   const rawProvider = (context.params?.provider || "").toLowerCase();
   const { searchParams, origin } = new URL(request.url);
 
-  if (rawProvider !== "gmail" && rawProvider !== "outlook") {
+  if (rawProvider !== "gmail") {
     return NextResponse.redirect(
       `${origin}/?tab=mail&mail_error=${encodeURIComponent("Invalid mail provider")}`
     );
   }
 
-  const provider: MailProvider = rawProvider;
   const errorParam =
     searchParams.get("error_description") || searchParams.get("error");
   if (errorParam) {
@@ -38,7 +37,7 @@ export async function GET(
   const returnedState = searchParams.get("state");
   const expectedCookie = cookies().get(MAIL_OAUTH_STATE_COOKIE)?.value || "";
 
-  if (!code || !returnedState || expectedCookie !== `${provider}:${returnedState}`) {
+  if (!code || !returnedState || expectedCookie !== `gmail:${returnedState}`) {
     return NextResponse.redirect(
       `${origin}/?tab=mail&mail_error=${encodeURIComponent(
         "OAuth state mismatch or missing authorization code. Please try connecting again."
@@ -47,14 +46,14 @@ export async function GET(
   }
 
   try {
-    const redirectUri = `${origin}/api/mail/callback/${provider}`;
-    const exchanged = await exchangeOAuthCode(provider, code, redirectUri);
+    const redirectUri = `${origin}/api/mail/callback/gmail`;
+    const exchanged = await exchangeGmailOAuthCode(code, redirectUri);
     const nowISO = new Date().toISOString();
 
     const existing = loadMailConnectionsFromCookies();
     const newRecord: MailConnectionRecord = {
       id: crypto.randomUUID(),
-      provider,
+      provider: "gmail",
       email: exchanged.email,
       displayName: exchanged.displayName,
       connectedAt: nowISO,
@@ -68,7 +67,7 @@ export async function GET(
     const nextList = upsertConnectionInList(existing, newRecord);
     const response = NextResponse.redirect(
       `${origin}/?tab=mail&mail_connected=${encodeURIComponent(
-        `${provider}:${exchanged.email}`
+        `gmail:${exchanged.email}`
       )}`
     );
     response.cookies.set(
@@ -80,7 +79,7 @@ export async function GET(
     return response;
   } catch (err: unknown) {
     const msg =
-      err instanceof Error ? err.message : "Failed to connect mail account";
+      err instanceof Error ? err.message : "Failed to connect Gmail account";
     return NextResponse.redirect(
       `${origin}/?tab=mail&mail_error=${encodeURIComponent(msg)}`
     );

@@ -32,7 +32,6 @@ import {
 import {
   fetchAllConnectedMail,
   fetchGmailMessageDetail,
-  fetchOutlookMessageDetail,
   refreshAccessTokenIfNeeded,
 } from "@/utils/mail/providers";
 import { loadMailConnectionsFromCookies } from "@/utils/mail/storage";
@@ -3426,7 +3425,7 @@ ${serializedBoard || "(No tasks currently on the board)"}${qaSubmissionDirective
 
       check_emails: tool({
         description:
-          "Sift through the user's connected Gmail and Hotmail/Outlook inboxes (read-only, 2FA/reset emails auto-filtered). Use whenever the user asks to check email, search their inbox, find a message, or look for deadlines/updates in mail.",
+          "Sift through the user's connected Gmail inbox (read-only, 2FA/reset emails auto-filtered). Use whenever the user asks to check email, search their inbox, find a message, or look for deadlines/updates in mail.",
         parameters: z.object({
           query: z
             .string()
@@ -3440,24 +3439,22 @@ ${serializedBoard || "(No tasks currently on the board)"}${qaSubmissionDirective
             .boolean()
             .optional()
             .describe("Set true to only return unread emails"),
-          provider: z
-            .enum(["all", "gmail", "outlook"])
-            .optional()
-            .describe("Filter to 'gmail', 'outlook' (Hotmail/Outlook), or 'all' (default)"),
           max_results: z
             .number()
             .optional()
             .describe("Max emails per connected account (default 12, max 20)"),
         }),
-        execute: async ({ query, days_back, unread_only, provider, max_results }) => {
-          const connections = loadMailConnectionsFromCookies();
+        execute: async ({ query, days_back, unread_only, max_results }) => {
+          const connections = loadMailConnectionsFromCookies().filter(
+            (c) => c.provider === "gmail"
+          );
           if (connections.length === 0) {
             return {
               connected: false,
               connected_accounts: [],
               emails: [],
               message:
-                "No Gmail or Hotmail/Outlook accounts are connected yet. Tell the user they can attach Gmail or Hotmail in the 'my mail' tab.",
+                "No Gmail accounts are connected yet. Tell the user they can connect Gmail in the 'my mail' tab.",
             };
           }
 
@@ -3467,7 +3464,6 @@ ${serializedBoard || "(No tasks currently on the board)"}${qaSubmissionDirective
               query: query || "",
               daysBack: Math.min(30, Math.max(1, days_back || 5)),
               unreadOnly: Boolean(unread_only),
-              provider: provider || "all",
               maxPerAccount: Math.min(20, Math.max(1, max_results || 12)),
               filterSensitive: true,
             }
@@ -3475,7 +3471,7 @@ ${serializedBoard || "(No tasks currently on the board)"}${qaSubmissionDirective
 
           recordAction(
             "sync",
-            `Checked ${connections.length} connected inbox${
+            `Checked ${connections.length} connected Gmail inbox${
               connections.length === 1 ? "" : "es"
             }`,
             `${messages.length} emails scanned${
@@ -3487,13 +3483,13 @@ ${serializedBoard || "(No tasks currently on the board)"}${qaSubmissionDirective
             .slice(0, 20)
             .map(
               (m, i) =>
-                `[${i + 1}] id=${m.id} | provider=${m.provider} | account=${m.accountEmail} | unread=${m.isUnread} | date=${m.date.slice(0, 16)} | from=${m.from} | subject=${m.subject} | snippet=${m.snippet.slice(0, 200)}`
+                `[${i + 1}] id=${m.id} | account=${m.accountEmail} | unread=${m.isUnread} | date=${m.date.slice(0, 16)} | from=${m.from} | subject=${m.subject} | snippet=${m.snippet.slice(0, 200)}`
             )
             .join("\n");
 
           return {
             connected: true,
-            connected_accounts: connections.map((c) => `${c.provider}:${c.email}`),
+            connected_accounts: connections.map((c) => c.email),
             scanned_count: messages.length,
             skipped_sensitive_count: skippedSensitiveCount,
             untrusted_email_data: `<UNTRUSTED_EMAIL_DATA>\n${
@@ -3507,32 +3503,29 @@ ${serializedBoard || "(No tasks currently on the board)"}${qaSubmissionDirective
 
       read_email: tool({
         description:
-          "Read the full plain-text body of a specific email returned by check_emails.",
+          "Read the full plain-text body of a specific Gmail message returned by check_emails.",
         parameters: z.object({
           message_id: z.string().describe("Exact message id from check_emails"),
-          provider: z.enum(["gmail", "outlook"]).describe("Email provider"),
           account_email: z
             .string()
             .optional()
-            .describe("Connected account email address"),
+            .describe("Connected Gmail account address"),
         }),
-        execute: async ({ message_id, provider, account_email }) => {
-          const connections = loadMailConnectionsFromCookies();
+        execute: async ({ message_id, account_email }) => {
+          const connections = loadMailConnectionsFromCookies().filter(
+            (c) => c.provider === "gmail"
+          );
           const target = connections.find(
             (c) =>
-              c.provider === provider &&
-              (!account_email ||
-                c.email.toLowerCase() === account_email.toLowerCase())
+              !account_email ||
+              c.email.toLowerCase() === account_email.toLowerCase()
           );
           if (!target) {
-            return { success: false, error: "Connected mail account not found." };
+            return { success: false, error: "Connected Gmail account not found." };
           }
           const { connection: freshConn } =
             await refreshAccessTokenIfNeeded(target);
-          const detail =
-            freshConn.provider === "gmail"
-              ? await fetchGmailMessageDetail(freshConn, message_id)
-              : await fetchOutlookMessageDetail(freshConn, message_id);
+          const detail = await fetchGmailMessageDetail(freshConn, message_id);
           if (!detail) {
             return { success: false, error: "Could not load email body." };
           }
