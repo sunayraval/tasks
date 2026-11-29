@@ -855,6 +855,21 @@ export const SpotifyProvider: React.FC<SpotifyProviderProps> = ({
     },
   });
 
+  // Global Option+Space (Alt+Space) hotkey for instant zero-static HD audio Push-to-Talk DJ
+  useEffect(() => {
+    if (!auth?.accessToken || typeof window === "undefined") return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.altKey && e.code === "Space" && !e.metaKey && !e.ctrlKey) {
+        const tag = (e.target as HTMLElement | null)?.tagName?.toLowerCase();
+        if (tag === "input" || tag === "textarea" || tag === "select") return;
+        e.preventDefault();
+        triggerVoiceListen();
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [auth?.accessToken, triggerVoiceListen]);
+
   return (
     <SpotifyContext.Provider
       value={{

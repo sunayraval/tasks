@@ -362,10 +362,12 @@ export const MyPlayerView: React.FC<MyPlayerViewProps> = React.memo(
                     ? "border-emerald-400 bg-emerald-500/25 text-emerald-100 animate-pulse"
                     : "border-primary/40 bg-primary/15 text-highlight hover:bg-primary/25"
                 }`}
-                title="Click and speak a DJ command immediately (no wake word needed)"
+                title="Click or press Option+Space to speak to Kite DJ (keeps mic closed during playback for full HD stereo)"
               >
                 <Mic className="w-3.5 h-3.5" />
-                <span>{voiceStatus === "awake" ? "Listening…" : "Talk to DJ"}</span>
+                <span>
+                  {voiceStatus === "awake" ? "Listening…" : "Talk to DJ (⌥Space)"}
+                </span>
               </button>
             )}
 
@@ -469,7 +471,7 @@ export const MyPlayerView: React.FC<MyPlayerViewProps> = React.memo(
           voiceStatus === "awake" ||
           voiceStatus === "processing") && (
           <div
-            className={`rounded-xl border px-4 py-2 flex items-center justify-between gap-2 text-xs transition-colors ${
+            className={`rounded-xl border px-4 py-2 space-y-1 text-xs transition-colors ${
               voiceError
                 ? "border-rose-400/45 bg-rose-500/15 text-rose-100"
                 : voiceStatus === "awake"
@@ -477,35 +479,42 @@ export const MyPlayerView: React.FC<MyPlayerViewProps> = React.memo(
                 : "border-primary/30 bg-primary/10"
             }`}
           >
-            <span className="font-medium truncate flex items-center gap-2">
-              {voiceMicActive && !voiceError && (
-                <span className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse shrink-0" />
-              )}
-              <span className={voiceError ? "text-rose-100" : "text-highlight"}>
-                {voiceError
-                  ? `⚠️ ${voiceError}`
-                  : voiceStatus === "awake"
-                  ? `🎙 ${voiceTranscript || "Listening… speak your DJ request now"}`
-                  : voiceStatus === "processing"
-                  ? `⚡ DJ Working: "${voiceTranscript}"`
-                  : voiceHeardPreview
-                  ? `🎙 Mic hears: "${voiceHeardPreview}"`
-                  : lastDjMessage
-                  ? `🎧 Kite DJ: ${lastDjMessage}`
-                  : voiceMicActive
-                  ? '🎙 Mic live — say "Hey Kite, find some John Summit" or click Talk to DJ'
-                  : "🎙 Connecting microphone…"}
+            <div className="flex items-center justify-between gap-2">
+              <span className="font-medium truncate flex items-center gap-2">
+                {voiceMicActive && !voiceError && (
+                  <span className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse shrink-0" />
+                )}
+                <span className={voiceError ? "text-rose-100" : "text-highlight"}>
+                  {voiceError
+                    ? `⚠️ ${voiceError}`
+                    : voiceStatus === "awake"
+                    ? `🎙 ${voiceTranscript || "Listening… speak your DJ request now"}`
+                    : voiceStatus === "processing"
+                    ? `⚡ DJ Working: "${voiceTranscript}"`
+                    : voiceHeardPreview
+                    ? `🎙 Mic hears: "${voiceHeardPreview}"`
+                    : lastDjMessage
+                    ? `🎧 Kite DJ: ${lastDjMessage}`
+                    : voiceMicActive
+                    ? '🎙 Mic live — say "Hey Kite, find some John Summit" or press ⌥Space'
+                    : "🎙 Connecting microphone…"}
+                </span>
               </span>
-            </span>
-            <span className="text-[10px] font-mono text-white/55 shrink-0">
-              {voiceError
-                ? "VOICE"
-                : voiceStatus === "awake"
-                ? "AWAKE"
-                : voiceMicActive
-                ? 'MIC LIVE'
-                : "STARTING"}
-            </span>
+              <span className="text-[10px] font-mono text-white/55 shrink-0">
+                {voiceError
+                  ? "VOICE"
+                  : voiceStatus === "awake"
+                  ? "AWAKE"
+                  : voiceMicActive
+                  ? "MIC LIVE"
+                  : "STARTING"}
+              </span>
+            </div>
+            {handsFreeEnabled && !voiceError && (
+              <p className="text-[11px] text-white/55">
+                Tip: If Bluetooth headphones sound muffled while Hands-Free is ON, macOS switches Bluetooth mics to call-quality audio — set your Mac&apos;s built-in mic as Input in System Settings → Sound, or turn Hands-Free OFF and press <span className="font-mono text-white/80">⌥ Space</span> for full HD stereo.
+              </p>
+            )}
           </div>
         )}
 
