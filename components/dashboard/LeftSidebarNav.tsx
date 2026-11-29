@@ -21,6 +21,7 @@ import {
   LogOut,
   Mail,
   Menu,
+  Music,
   Palette,
   PanelLeftClose,
   PanelLeftOpen,
@@ -61,6 +62,7 @@ const TAB_LABELS: Record<WorkspaceTab, string> = {
   my_day: "my day",
   journey: "my journey",
   mail: "my mail",
+  player: "my player",
   stats: "my stats",
   study: "my flo",
 };
@@ -370,6 +372,32 @@ export const LeftSidebarNav: React.FC<LeftSidebarNavProps> = React.memo(
                         }`}
                       />
                       {!isCompact && <span className="truncate">my mail</span>}
+                    </span>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => handleNavSelect("player")}
+                    title={isCompact ? "my player" : undefined}
+                    className={`w-full flex items-center ${
+                      isCompact
+                        ? "justify-center px-0 py-2.5"
+                        : "justify-between px-2.5 py-2"
+                    } rounded-xl text-[13px] font-medium transition-colors ${
+                      activeTab === "player"
+                        ? "bg-white/[0.13] text-white font-semibold border border-white/[0.14]"
+                        : "text-white/70 hover:text-white hover:bg-white/[0.06] border border-transparent"
+                    }`}
+                  >
+                    <span className="flex items-center gap-2.5 min-w-0">
+                      <Music
+                        className={`w-4 h-4 shrink-0 ${
+                          activeTab === "player"
+                            ? "text-primary"
+                            : "text-white/50"
+                        }`}
+                      />
+                      {!isCompact && <span className="truncate">my player</span>}
                     </span>
                   </button>
                 </div>

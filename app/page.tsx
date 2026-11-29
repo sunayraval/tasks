@@ -34,6 +34,8 @@ import {
   syncTasksWithHeadersAndFilter,
 } from "@/utils/myDayUtils";
 import { KiteFlyingLoader } from "@/components/ui/KiteBrand";
+import { SpotifyProvider } from "@/components/player/SpotifyProvider";
+import { MiniPlayerBar } from "@/components/player/MiniPlayerBar";
 import type { SettingsTabId } from "@/components/settings/SettingsModal";
 import { CheckCircle2 } from "lucide-react";
 
@@ -74,6 +76,11 @@ const MyStatsView = dynamic(
 
 const MyMailView = dynamic(
   () => import("@/components/mail/MyMailView").then((m) => m.MyMailView),
+  { ssr: false, loading: TabLoader }
+);
+
+const MyPlayerView = dynamic(
+  () => import("@/components/player/MyPlayerView").then((m) => m.MyPlayerView),
   { ssr: false, loading: TabLoader }
 );
 
@@ -371,6 +378,7 @@ export default function KiteWorkspacePage() {
       const tabParam = urlParams.get("tab");
       const mailConnected = urlParams.get("mail_connected");
       const mailError = urlParams.get("mail_error");
+      const isSpotifyCallback = urlParams.get("spotify_callback") === "1";
       let shouldCleanUrl = false;
 
       if (authError) {
@@ -380,6 +388,12 @@ export default function KiteWorkspacePage() {
       if (tabParam === "mail") {
         setActiveTab("mail");
         shouldCleanUrl = true;
+      }
+      if (tabParam === "player") {
+        setActiveTab("player");
+        if (!isSpotifyCallback) {
+          shouldCleanUrl = true;
+        }
       }
       if (mailConnected) {
         showToast(`Connected mail account: ${mailConnected.replace(":", " — ")}`);
@@ -391,7 +405,7 @@ export default function KiteWorkspacePage() {
         setActiveTab("mail");
         shouldCleanUrl = true;
       }
-      if (shouldCleanUrl) {
+      if (shouldCleanUrl && !isSpotifyCallback) {
         window.history.replaceState(
           {},
           document.title,
@@ -2136,6 +2150,10 @@ export default function KiteWorkspacePage() {
     setIsGeminiSetupOpen(true);
   }, []);
 
+  const handleOpenPlayerTab = useCallback(() => {
+    setActiveTab("player");
+  }, []);
+
   const effectiveTab: WorkspaceTab =
     aiTemporarilyDisabled && activeTab === "chat" ? "tasks" : activeTab;
 
@@ -2164,188 +2182,206 @@ export default function KiteWorkspacePage() {
             onGoogleSignIn={handleGoogleSignIn}
           />
         ) : (
-          <div
-            className={`flex flex-1 min-h-screen w-full ${
-              (workspaceConfig.navPosition || "left") === "left"
-                ? "flex-col lg:flex-row"
-                : "flex-col"
-            }`}
+          <SpotifyProvider
+            workspaceConfig={workspaceConfig}
+            effectiveApiKey={effectiveApiKey}
+            onUpdateWorkspaceConfig={handleUpdateWorkspaceConfig}
+            onShowToast={showToast}
+            onSpotifyConnectedNavigate={handleOpenPlayerTab}
           >
-            {(workspaceConfig.navPosition || "left") === "left" ? (
-              <LeftSidebarNav
-                profile={profile}
-                workspaceConfig={workspaceConfig}
-                isAuthenticated={isAuthenticated}
-                canAccessWorkspace={canAccessWorkspace}
-                activeTab={effectiveTab}
-                aiTemporarilyDisabled={aiTemporarilyDisabled}
-                hasGeminiApiKey={hasGeminiApiKey}
-                activeTaskCount={activeTaskCount}
-                isSyncingCanvas={isSyncingCanvas}
-                onSelectTab={setActiveTab}
-                onResetChatToHero={handleResetChatToHero}
-                onUpdateProfile={handleUpdateProfile}
-                onUpdateWorkspaceConfig={handleUpdateWorkspaceConfig}
-                onOpenSettings={handleOpenCustomizeSettings}
-                onQuickSyncCanvas={handleOpenCanvasSyncModal}
-                onGoogleSignIn={handleGoogleSignIn}
-                onSignOut={handleSignOut}
-              />
-            ) : (
-              <TopNavBar
-                profile={profile}
-                workspaceConfig={workspaceConfig}
-                isAuthenticated={isAuthenticated}
-                canAccessWorkspace={canAccessWorkspace}
-                activeTab={effectiveTab}
-                aiTemporarilyDisabled={aiTemporarilyDisabled}
-                hasGeminiApiKey={hasGeminiApiKey}
-                activeTaskCount={activeTaskCount}
-                isSyncingCanvas={isSyncingCanvas}
-                onSelectTab={setActiveTab}
-                onResetChatToHero={handleResetChatToHero}
-                onUpdateProfile={handleUpdateProfile}
-                onUpdateWorkspaceConfig={handleUpdateWorkspaceConfig}
-                onOpenSettings={handleOpenCustomizeSettings}
-                onQuickSyncCanvas={handleOpenCanvasSyncModal}
-                onGoogleSignIn={handleGoogleSignIn}
-                onSignOut={handleSignOut}
-              />
-            )}
-
-            {/* Main Content Area */}
-            <main className="flex-1 min-w-0 flex flex-col mx-auto w-full max-w-[1600px] px-2.5 sm:px-6 lg:px-8 py-3.5 sm:py-6">
-              {effectiveTab === "chat" ? (
-                /* my chat: Hero Homepage + Autonomous Workspace Agent */
-                <GeminiHeroChat
-                  tasks={visibleBoardTasks}
+            <div
+              className={`flex flex-1 min-h-screen w-full ${
+                (workspaceConfig.navPosition || "left") === "left"
+                  ? "flex-col lg:flex-row"
+                  : "flex-col"
+              }`}
+            >
+              {(workspaceConfig.navPosition || "left") === "left" ? (
+                <LeftSidebarNav
                   profile={profile}
                   workspaceConfig={workspaceConfig}
-                  messages={heroMessages}
-                  setMessages={setHeroMessages}
-                  hasApiKey={hasGeminiApiKey}
-                  effectiveApiKey={effectiveApiKey}
+                  isAuthenticated={isAuthenticated}
+                  canAccessWorkspace={canAccessWorkspace}
                   activeTab={effectiveTab}
-                  heroResetNonce={heroResetNonce}
-                  queuedPrompt={queuedChatPrompt}
-                  onConsumeQueuedPrompt={() => setQueuedChatPrompt(null)}
-                  onSelectTab={setActiveTab}
-                  onSaveApiKey={(key, provider, nvidiaModel) =>
-                    handleSaveApiKey(key, provider, nvidiaModel)
-                  }
-                  onUpdateWorkspaceConfig={handleUpdateWorkspaceConfig}
-                  onOpenApiKeySetup={handleOpenApiKeySetup}
-                  onOptOutTemporary={() => handleSetAiTemporarilyDisabled(true)}
-                  onChangeTone={(tone) => handleUpdateProfile({ ai_tone: tone })}
-                  onOpenSettings={() => {
-                    setSettingsTab("ai");
-                    setIsSettingsOpen(true);
-                  }}
-                  onQuickSyncCanvas={handleOpenCanvasSyncModal}
-                  onApplyAgentMutation={handleApplyAgentMutation}
-                  onUndoAgentMessage={handleUndoAgentMessage}
-                  onToggleMyDayBlockComplete={handleToggleMyDayBlockComplete}
-                />
-              ) : effectiveTab === "my_day" ? (
-                /* my day: Live Centered Clock + Dual Status Bars + Manual & AI Auto-Arrange Builder */
-                <MyDayView
-                  tasks={visibleBoardTasks}
-                  profile={profile}
-                  workspaceConfig={workspaceConfig}
-                  hasApiKey={hasGeminiApiKey}
-                  effectiveApiKey={effectiveApiKey}
                   aiTemporarilyDisabled={aiTemporarilyDisabled}
-                  onUpdateWorkspaceConfig={handleUpdateWorkspaceConfig}
-                  onUpdateTask={handleUpdateTask}
-                  onOpenApiKeySetup={handleOpenApiKeySetup}
-                  onShowToast={showToast}
-                  onLaunchGuidedDayPlan={() => {
-                    setActiveTab("chat");
-                    setQueuedChatPrompt({
-                      nonce: Date.now(),
-                      text: "Help me plan my day",
-                    });
-                  }}
-                />
-              ) : effectiveTab === "journey" ? (
-                /* my journey: Visual Milestone Roadmap + Sequential Journey AI Agent */
-                <MyJourneyView
-                  profile={profile}
-                  workspaceConfig={workspaceConfig}
-                  hasApiKey={hasGeminiApiKey}
-                  effectiveApiKey={effectiveApiKey}
-                  onUpdateWorkspaceConfig={handleUpdateWorkspaceConfig}
-                  onOpenApiKeySetup={handleOpenApiKeySetup}
-                  onShowToast={showToast}
-                  onPushMilestoneToTasks={handlePushMilestoneToTasks}
-                />
-              ) : effectiveTab === "mail" ? (
-                /* my mail: Unified Gmail & Hotmail Inbox + Read-Only AI Mail Sifter */
-                <MyMailView
-                  profile={profile}
-                  workspaceConfig={workspaceConfig}
-                  hasApiKey={hasGeminiApiKey}
-                  effectiveApiKey={effectiveApiKey}
-                  onOpenApiKeySetup={handleOpenApiKeySetup}
-                  onShowToast={showToast}
-                  onAddTaskFromMail={handleCreateTask}
-                  onLaunchDailyBrief={() => {
-                    setActiveTab("chat");
-                    setQueuedChatPrompt({
-                      nonce: Date.now(),
-                      text: "Give me my full daily brief across my tasks, my day, my journey, and my mail",
-                    });
-                  }}
-                />
-              ) : effectiveTab === "stats" ? (
-                /* my stats: Full Progress, Growth & Productivity Intelligence Dashboard */
-                <MyStatsView
-                  tasks={tasks}
-                  workspaceConfig={workspaceConfig}
+                  hasGeminiApiKey={hasGeminiApiKey}
+                  activeTaskCount={activeTaskCount}
+                  isSyncingCanvas={isSyncingCanvas}
                   onSelectTab={setActiveTab}
-                />
-              ) : effectiveTab === "study" ? (
-                /* my flo: Editable Curriculum + Bite-Sized Teaching + Visuals + Checkpoints */
-                <StudyModeView
-                  profile={profile}
-                  workspaceConfig={workspaceConfig}
-                  hasApiKey={hasGeminiApiKey}
-                  effectiveApiKey={effectiveApiKey}
+                  onResetChatToHero={handleResetChatToHero}
+                  onUpdateProfile={handleUpdateProfile}
                   onUpdateWorkspaceConfig={handleUpdateWorkspaceConfig}
-                  onOpenApiKeySetup={handleOpenApiKeySetup}
-                  onShowToast={showToast}
+                  onOpenSettings={handleOpenCustomizeSettings}
+                  onQuickSyncCanvas={handleOpenCanvasSyncModal}
+                  onGoogleSignIn={handleGoogleSignIn}
+                  onSignOut={handleSignOut}
                 />
               ) : (
-                /* my tasks: Telemetry Header + Document-Style Resizable Task Table */
-                <div className="space-y-5">
-                  <CircularProgress
-                    tasks={syncedTasks}
-                    workspaceConfig={workspaceConfig}
-                    onUpdateWorkspaceConfig={handleUpdateWorkspaceConfig}
-                    streakDays={1}
-                  />
+                <TopNavBar
+                  profile={profile}
+                  workspaceConfig={workspaceConfig}
+                  isAuthenticated={isAuthenticated}
+                  canAccessWorkspace={canAccessWorkspace}
+                  activeTab={effectiveTab}
+                  aiTemporarilyDisabled={aiTemporarilyDisabled}
+                  hasGeminiApiKey={hasGeminiApiKey}
+                  activeTaskCount={activeTaskCount}
+                  isSyncingCanvas={isSyncingCanvas}
+                  onSelectTab={setActiveTab}
+                  onResetChatToHero={handleResetChatToHero}
+                  onUpdateProfile={handleUpdateProfile}
+                  onUpdateWorkspaceConfig={handleUpdateWorkspaceConfig}
+                  onOpenSettings={handleOpenCustomizeSettings}
+                  onQuickSyncCanvas={handleOpenCanvasSyncModal}
+                  onGoogleSignIn={handleGoogleSignIn}
+                  onSignOut={handleSignOut}
+                />
+              )}
 
-                  <TaskTable
-                    tasks={syncedTasks}
-                    selectedTaskId={selectedTaskId}
-                    viewMode={profile.view_mode}
+              {/* Main Content Area */}
+              <main className="flex-1 min-w-0 flex flex-col mx-auto w-full max-w-[1600px] px-2.5 sm:px-6 lg:px-8 py-3.5 sm:py-6">
+                {effectiveTab === "chat" ? (
+                  /* my chat: Hero Homepage + Autonomous Workspace Agent */
+                  <GeminiHeroChat
+                    tasks={visibleBoardTasks}
+                    profile={profile}
                     workspaceConfig={workspaceConfig}
-                    onSelectTask={setSelectedTaskId}
-                    onUpdateTask={handleUpdateTask}
-                    onDeleteTask={handleDeleteTask}
-                    onReorderTasks={handleReorderTasks}
-                    onInlineCreateTask={handleInlineCreateTask}
-                    onInlineCreateHeader={handleInlineCreateHeader}
+                    messages={heroMessages}
+                    setMessages={setHeroMessages}
+                    hasApiKey={hasGeminiApiKey}
+                    effectiveApiKey={effectiveApiKey}
+                    activeTab={effectiveTab}
+                    heroResetNonce={heroResetNonce}
+                    queuedPrompt={queuedChatPrompt}
+                    onConsumeQueuedPrompt={() => setQueuedChatPrompt(null)}
+                    onSelectTab={setActiveTab}
+                    onSaveApiKey={(key, provider, nvidiaModel) =>
+                      handleSaveApiKey(key, provider, nvidiaModel)
+                    }
                     onUpdateWorkspaceConfig={handleUpdateWorkspaceConfig}
-                    onOpenSettingsTab={(tab) => {
-                      setSettingsTab(tab);
+                    onOpenApiKeySetup={handleOpenApiKeySetup}
+                    onOptOutTemporary={() => handleSetAiTemporarilyDisabled(true)}
+                    onChangeTone={(tone) => handleUpdateProfile({ ai_tone: tone })}
+                    onOpenSettings={() => {
+                      setSettingsTab("ai");
                       setIsSettingsOpen(true);
                     }}
+                    onQuickSyncCanvas={handleOpenCanvasSyncModal}
+                    onApplyAgentMutation={handleApplyAgentMutation}
+                    onUndoAgentMessage={handleUndoAgentMessage}
+                    onToggleMyDayBlockComplete={handleToggleMyDayBlockComplete}
                   />
-                </div>
-              )}
-            </main>
-          </div>
+                ) : effectiveTab === "my_day" ? (
+                  /* my day: Live Centered Clock + Dual Status Bars + Manual & AI Auto-Arrange Builder */
+                  <MyDayView
+                    tasks={visibleBoardTasks}
+                    profile={profile}
+                    workspaceConfig={workspaceConfig}
+                    hasApiKey={hasGeminiApiKey}
+                    effectiveApiKey={effectiveApiKey}
+                    aiTemporarilyDisabled={aiTemporarilyDisabled}
+                    onUpdateWorkspaceConfig={handleUpdateWorkspaceConfig}
+                    onUpdateTask={handleUpdateTask}
+                    onOpenApiKeySetup={handleOpenApiKeySetup}
+                    onShowToast={showToast}
+                    onLaunchGuidedDayPlan={() => {
+                      setActiveTab("chat");
+                      setQueuedChatPrompt({
+                        nonce: Date.now(),
+                        text: "Help me plan my day",
+                      });
+                    }}
+                  />
+                ) : effectiveTab === "journey" ? (
+                  /* my journey: Visual Milestone Roadmap + Sequential Journey AI Agent */
+                  <MyJourneyView
+                    profile={profile}
+                    workspaceConfig={workspaceConfig}
+                    hasApiKey={hasGeminiApiKey}
+                    effectiveApiKey={effectiveApiKey}
+                    onUpdateWorkspaceConfig={handleUpdateWorkspaceConfig}
+                    onOpenApiKeySetup={handleOpenApiKeySetup}
+                    onShowToast={showToast}
+                    onPushMilestoneToTasks={handlePushMilestoneToTasks}
+                  />
+                ) : effectiveTab === "mail" ? (
+                  /* my mail: Unified Gmail & Hotmail Inbox + Read-Only AI Mail Sifter */
+                  <MyMailView
+                    profile={profile}
+                    workspaceConfig={workspaceConfig}
+                    hasApiKey={hasGeminiApiKey}
+                    effectiveApiKey={effectiveApiKey}
+                    onOpenApiKeySetup={handleOpenApiKeySetup}
+                    onShowToast={showToast}
+                    onAddTaskFromMail={handleCreateTask}
+                    onLaunchDailyBrief={() => {
+                      setActiveTab("chat");
+                      setQueuedChatPrompt({
+                        nonce: Date.now(),
+                        text: "Give me my full daily brief across my tasks, my day, my journey, and my mail",
+                      });
+                    }}
+                  />
+                ) : effectiveTab === "player" ? (
+                  /* my player: Spotify Web Playback SDK + AI DJ + Hands-Free Wake Word */
+                  <MyPlayerView
+                    workspaceConfig={workspaceConfig}
+                    onShowToast={showToast}
+                  />
+                ) : effectiveTab === "stats" ? (
+                  /* my stats: Full Progress, Growth & Productivity Intelligence Dashboard */
+                  <MyStatsView
+                    tasks={tasks}
+                    workspaceConfig={workspaceConfig}
+                    onSelectTab={setActiveTab}
+                  />
+                ) : effectiveTab === "study" ? (
+                  /* my flo: Editable Curriculum + Bite-Sized Teaching + Visuals + Checkpoints */
+                  <StudyModeView
+                    profile={profile}
+                    workspaceConfig={workspaceConfig}
+                    hasApiKey={hasGeminiApiKey}
+                    effectiveApiKey={effectiveApiKey}
+                    onUpdateWorkspaceConfig={handleUpdateWorkspaceConfig}
+                    onOpenApiKeySetup={handleOpenApiKeySetup}
+                    onShowToast={showToast}
+                  />
+                ) : (
+                  /* my tasks: Telemetry Header + Document-Style Resizable Task Table */
+                  <div className="space-y-5">
+                    <CircularProgress
+                      tasks={syncedTasks}
+                      workspaceConfig={workspaceConfig}
+                      onUpdateWorkspaceConfig={handleUpdateWorkspaceConfig}
+                      streakDays={1}
+                    />
+
+                    <TaskTable
+                      tasks={syncedTasks}
+                      selectedTaskId={selectedTaskId}
+                      viewMode={profile.view_mode}
+                      workspaceConfig={workspaceConfig}
+                      onSelectTask={setSelectedTaskId}
+                      onUpdateTask={handleUpdateTask}
+                      onDeleteTask={handleDeleteTask}
+                      onReorderTasks={handleReorderTasks}
+                      onInlineCreateTask={handleInlineCreateTask}
+                      onInlineCreateHeader={handleInlineCreateHeader}
+                      onUpdateWorkspaceConfig={handleUpdateWorkspaceConfig}
+                      onOpenSettingsTab={(tab) => {
+                        setSettingsTab(tab);
+                        setIsSettingsOpen(true);
+                      }}
+                    />
+                  </div>
+                )}
+              </main>
+            </div>
+            <MiniPlayerBar
+              activeTab={effectiveTab}
+              onOpenPlayer={handleOpenPlayerTab}
+            />
+          </SpotifyProvider>
         )}
       </div>
 

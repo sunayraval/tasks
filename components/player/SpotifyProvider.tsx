@@ -1,0 +1,819 @@
+"use client";
+
+import React, {
+  createContext,
+  useCallback,
+  useContext,
+  useEffect,
+  useRef,
+  useState,
+} from "react";
+import {
+  DEFAULT_NVIDIA_MODEL,
+  SpotifyAuthState,
+  SpotifyDevice,
+  SpotifyDJResponse,
+  SpotifyPlaybackSnapshot,
+  SpotifyPlaylist,
+  SpotifyTrack,
+  WorkspaceConfig,
+} from "@/types/taskit";
+import {
+  completeSpotifyPKCECallback,
+  loadSpotifyAuthState,
+  refreshSpotifyToken,
+  saveSpotifyAuthState,
+  startSpotifyPKCELogin,
+} from "@/utils/spotify/auth";
+import {
+  getSpotifyDevices,
+  getSpotifyQueue,
+  getUserPlaylists,
+  nextSpotifyTrack,
+  pauseSpotify,
+  playSpotify,
+  prevSpotifyTrack,
+  queueSpotifyTrack,
+  seekSpotifyPosition,
+  setSpotifyRepeat,
+  setSpotifyShuffle,
+  setSpotifyVolume,
+  transferSpotifyPlayback,
+} from "@/utils/spotify/api";
+import {
+  speakShortDJReply,
+  useKiteVoiceDJ,
+} from "@/hooks/useKiteVoiceDJ";
+
+interface SpotifySDKPlayer {
+  connect: () => Promise<boolean>;
+  disconnect: () => void;
+  addListener: (event: string, cb: (data: unknown) => void) => void;
+  togglePlay: () => Promise<void>;
+  nextTrack: () => Promise<void>;
+  previousTrack: () => Promise<void>;
+  setVolume: (vol: number) => Promise<void>;
+  getVolume: () => Promise<number>;
+  seek: (ms: number) => Promise<void>;
+}
+
+declare global {
+  interface Window {
+    onSpotifyWebPlaybackSDKReady?: () => void;
+    Spotify?: {
+      Player: new (opts: {
+        name: string;
+        getOAuthToken: (cb: (token: string) => void) => void;
+        volume?: number;
+      }) => SpotifySDKPlayer;
+    };
+  }
+}
+
+interface SpotifyContextValue {
+  auth: SpotifyAuthState | null;
+  isConnected: boolean;
+  isPremium: boolean;
+  sdkReady: boolean;
+  sdkDeviceId: string | null;
+  playback: SpotifyPlaybackSnapshot;
+  devices: SpotifyDevice[];
+  playlists: SpotifyPlaylist[];
+  queue: SpotifyTrack[];
+  djBusy: boolean;
+  lastDjMessage: string | null;
+  // Hands-free wake-word DJ
+  handsFreeEnabled: boolean;
+  setHandsFreeEnabled: (v: boolean) => void;
+  voiceReplyEnabled: boolean;
+  setVoiceReplyEnabled: (v: boolean) => void;
+  voiceSupported: boolean;
+  voiceStatus: "idle" | "passive" | "awake" | "processing";
+  voiceTranscript: string;
+  // Actions
+  connectWithClientId: (clientId: string) => Promise<void>;
+  disconnect: () => void;
+  getValidAccessToken: () => Promise<string | null>;
+  refreshLibraryAndQueue: () => Promise<void>;
+  playTrack: (track: SpotifyTrack, queueUris?: string[]) => Promise<void>;
+  playPlaylist: (playlistUri: string) => Promise<void>;
+  enqueueTrack: (track: SpotifyTrack) => Promise<void>;
+  togglePlayPause: () => Promise<void>;
+  skipNext: () => Promise<void>;
+  skipPrev: () => Promise<void>;
+  seekTo: (ms: number) => Promise<void>;
+  changeVolume: (pct: number) => Promise<void>;
+  toggleShuffle: () => Promise<void>;
+  cycleRepeat: () => Promise<void>;
+  selectDevice: (deviceId: string) => Promise<void>;
+  executeDJCommand: (prompt: string) => Promise<SpotifyDJResponse>;
+}
+
+const DEFAULT_PLAYBACK: SpotifyPlaybackSnapshot = {
+  isPlaying: false,
+  track: null,
+  positionMs: 0,
+  durationMs: 0,
+  volumePercent: 75,
+  shuffleState: false,
+  repeatState: "off",
+  activeDeviceId: null,
+  activeDeviceName: null,
+  updatedAt: 0,
+};
+
+const SpotifyContext = createContext<SpotifyContextValue | null>(null);
+
+export function useSpotify() {
+  const ctx = useContext(SpotifyContext);
+  if (!ctx) {
+    throw new Error("useSpotify must be used inside SpotifyProvider");
+  }
+  return ctx;
+}
+
+interface SpotifyProviderProps {
+  workspaceConfig: WorkspaceConfig;
+  effectiveApiKey: string;
+  onUpdateWorkspaceConfig: (updates: Partial<WorkspaceConfig>) => void;
+  onShowToast: (msg: string) => void;
+  onSpotifyConnectedNavigate?: () => void;
+  children: React.ReactNode;
+}
+
+export const SpotifyProvider: React.FC<SpotifyProviderProps> = ({
+  workspaceConfig,
+  effectiveApiKey,
+  onUpdateWorkspaceConfig,
+  onShowToast,
+  onSpotifyConnectedNavigate,
+  children,
+}) => {
+  const [auth, setAuth] = useState<SpotifyAuthState | null>(null);
+  const [sdkReady, setSdkReady] = useState(false);
+  const [sdkDeviceId, setSdkDeviceId] = useState<string | null>(null);
+  const [isPremium, setIsPremium] = useState(true);
+  const [playback, setPlayback] =
+    useState<SpotifyPlaybackSnapshot>(DEFAULT_PLAYBACK);
+  const [devices, setDevices] = useState<SpotifyDevice[]>([]);
+  const [playlists, setPlaylists] = useState<SpotifyPlaylist[]>([]);
+  const [queue, setQueue] = useState<SpotifyTrack[]>([]);
+  const [djBusy, setDjBusy] = useState(false);
+  const [lastDjMessage, setLastDjMessage] = useState<string | null>(null);
+  const [handsFreeEnabled, setHandsFreeEnabled] = useState(false);
+  const [voiceReplyEnabled, setVoiceReplyEnabled] = useState(false);
+
+  const authRef = useRef<SpotifyAuthState | null>(null);
+  authRef.current = auth;
+  const playerRef = useRef<SpotifySDKPlayer | null>(null);
+  const preDuckVolumeRef = useRef<number | null>(null);
+  const playbackRef = useRef(playback);
+  playbackRef.current = playback;
+  const playlistsRef = useRef(playlists);
+  playlistsRef.current = playlists;
+  const sdkDeviceIdRef = useRef<string | null>(null);
+  sdkDeviceIdRef.current = sdkDeviceId;
+
+  const getValidAccessToken = useCallback(async (): Promise<string | null> => {
+    const curr = authRef.current;
+    if (!curr) return null;
+    if (curr.expiresAt > Date.now() + 90_000) {
+      return curr.accessToken;
+    }
+    try {
+      const refreshed = await refreshSpotifyToken(curr);
+      authRef.current = refreshed;
+      setAuth(refreshed);
+      return refreshed.accessToken;
+    } catch {
+      return curr.accessToken;
+    }
+  }, []);
+
+  // Hydrate saved Spotify auth OR complete PKCE callback on mount
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    const params = new URLSearchParams(window.location.search);
+    const isSpotifyCallback = params.get("spotify_callback") === "1";
+    const code = params.get("code");
+    const state = params.get("state");
+    const spotifyErr = params.get("error");
+
+    if (isSpotifyCallback) {
+      window.history.replaceState({}, document.title, window.location.pathname);
+      if (spotifyErr) {
+        onShowToast(`Spotify connect cancelled: ${spotifyErr}`);
+        onSpotifyConnectedNavigate?.();
+        return;
+      }
+      if (code) {
+        completeSpotifyPKCECallback(code, state)
+          .then((newAuth) => {
+            setAuth(newAuth);
+            setIsPremium(newAuth.user?.product !== "free");
+            onShowToast(
+              `Connected Spotify${
+                newAuth.user?.display_name
+                  ? ` as ${newAuth.user.display_name}`
+                  : ""
+              }!`
+            );
+            onSpotifyConnectedNavigate?.();
+          })
+          .catch((err) => {
+            onShowToast(
+              err instanceof Error ? err.message : "Spotify auth failed."
+            );
+            onSpotifyConnectedNavigate?.();
+          });
+        return;
+      }
+    }
+
+    const saved = loadSpotifyAuthState();
+    if (saved) {
+      setAuth(saved);
+      setIsPremium(saved.user?.product !== "free");
+    }
+  }, [onShowToast, onSpotifyConnectedNavigate]);
+
+  const refreshLibraryAndQueue = useCallback(async () => {
+    const token = await getValidAccessToken();
+    if (!token) return;
+    const [pls, devs, qData] = await Promise.all([
+      getUserPlaylists(token, 25),
+      getSpotifyDevices(token),
+      getSpotifyQueue(token),
+    ]);
+    setPlaylists(pls);
+    setDevices(devs);
+    setQueue(qData.queue);
+    if (qData.current && !playbackRef.current.track) {
+      setPlayback((prev) => ({
+        ...prev,
+        track: qData.current,
+        durationMs: qData.current?.durationMs || prev.durationMs,
+      }));
+    }
+  }, [getValidAccessToken]);
+
+  useEffect(() => {
+    if (auth?.accessToken) {
+      refreshLibraryAndQueue();
+    }
+  }, [auth?.accessToken, refreshLibraryAndQueue]);
+
+  // Dynamically load Spotify Web Playback SDK ONLY when connected
+  useEffect(() => {
+    if (!auth?.accessToken || typeof window === "undefined") {
+      if (playerRef.current) {
+        playerRef.current.disconnect();
+        playerRef.current = null;
+      }
+      setSdkReady(false);
+      setSdkDeviceId(null);
+      return;
+    }
+
+    let cancelled = false;
+
+    const initSDKPlayer = () => {
+      if (cancelled || !window.Spotify || playerRef.current) return;
+      const player = new window.Spotify.Player({
+        name: "kite player",
+        getOAuthToken: (cb) => {
+          getValidAccessToken().then((t) => {
+            if (t) cb(t);
+          });
+        },
+        volume: 0.75,
+      });
+
+      player.addListener("ready", (raw) => {
+        const { device_id } = raw as { device_id: string };
+        if (!cancelled) {
+          setSdkDeviceId(device_id);
+          setSdkReady(true);
+          setPlayback((prev) => ({
+            ...prev,
+            activeDeviceId: device_id,
+            activeDeviceName: "kite player",
+          }));
+          refreshLibraryAndQueue();
+        }
+      });
+
+      player.addListener("not_ready", () => {
+        if (!cancelled) setSdkReady(false);
+      });
+
+      player.addListener("account_error", () => {
+        if (!cancelled) {
+          setIsPremium(false);
+          onShowToast(
+            "In-browser playback requires Spotify Premium. You can still browse & control Spotify Connect."
+          );
+        }
+      });
+
+      player.addListener("player_state_changed", (raw) => {
+        const state = raw as {
+          paused?: boolean;
+          position?: number;
+          duration?: number;
+          shuffle?: boolean;
+          repeat_mode?: number;
+          track_window?: {
+            current_track?: {
+              id?: string;
+              uri?: string;
+              name?: string;
+              artists?: Array<{ name?: string }>;
+              album?: { name?: string; images?: Array<{ url?: string }> };
+              duration_ms?: number;
+            };
+          };
+        } | null;
+
+        if (!state || cancelled) return;
+        const ct = state.track_window?.current_track;
+        const track: SpotifyTrack | null = ct?.uri
+          ? {
+              id: ct.id || ct.uri,
+              uri: ct.uri,
+              name: ct.name || "Unknown Track",
+              artists: (ct.artists || [])
+                .map((a) => a.name || "")
+                .filter(Boolean),
+              albumName: ct.album?.name || "",
+              albumArt: ct.album?.images?.[0]?.url || "",
+              durationMs: ct.duration_ms || state.duration || 0,
+            }
+          : null;
+
+        const repeatState: "off" | "track" | "context" =
+          state.repeat_mode === 2
+            ? "track"
+            : state.repeat_mode === 1
+            ? "context"
+            : "off";
+
+        setPlayback((prev) => ({
+          ...prev,
+          isPlaying: !state.paused,
+          track: track || prev.track,
+          positionMs: state.position ?? prev.positionMs,
+          durationMs: state.duration ?? track?.durationMs ?? prev.durationMs,
+          shuffleState: Boolean(state.shuffle),
+          repeatState,
+          updatedAt: Date.now(),
+        }));
+      });
+
+      player.connect();
+      playerRef.current = player;
+    };
+
+    if (window.Spotify) {
+      initSDKPlayer();
+    } else {
+      window.onSpotifyWebPlaybackSDKReady = initSDKPlayer;
+      if (!document.getElementById("spotify-web-playback-sdk")) {
+        const script = document.createElement("script");
+        script.id = "spotify-web-playback-sdk";
+        script.src = "https://sdk.scdn.co/spotify-player.js";
+        script.async = true;
+        document.body.appendChild(script);
+      }
+    }
+
+    return () => {
+      cancelled = true;
+    };
+  }, [auth?.accessToken, getValidAccessToken, onShowToast, refreshLibraryAndQueue]);
+
+  // Smooth 1s local progress ticker ONLY while actively playing
+  useEffect(() => {
+    if (!playback.isPlaying) return;
+    const t = setInterval(() => {
+      setPlayback((prev) => {
+        if (!prev.isPlaying) return prev;
+        const nextPos = Math.min(prev.durationMs, prev.positionMs + 1000);
+        return { ...prev, positionMs: nextPos };
+      });
+    }, 1000);
+    return () => clearInterval(t);
+  }, [playback.isPlaying]);
+
+  const getTargetDeviceId = useCallback((): string | null => {
+    if (playbackRef.current.activeDeviceId) {
+      return playbackRef.current.activeDeviceId;
+    }
+    return sdkDeviceIdRef.current;
+  }, []);
+
+  const connectWithClientId = useCallback(
+    async (clientId: string) => {
+      const clean = clientId.trim();
+      onUpdateWorkspaceConfig({ spotifyClientId: clean });
+      await startSpotifyPKCELogin(clean);
+    },
+    [onUpdateWorkspaceConfig]
+  );
+
+  const disconnect = useCallback(() => {
+    setHandsFreeEnabled(false);
+    if (playerRef.current) {
+      playerRef.current.disconnect();
+      playerRef.current = null;
+    }
+    saveSpotifyAuthState(null);
+    setAuth(null);
+    setSdkReady(false);
+    setSdkDeviceId(null);
+    setPlayback(DEFAULT_PLAYBACK);
+    setPlaylists([]);
+    setDevices([]);
+    setQueue([]);
+    onShowToast("Disconnected Spotify.");
+  }, [onShowToast]);
+
+  const playTrack = useCallback(
+    async (track: SpotifyTrack, queueUris?: string[]) => {
+      const token = await getValidAccessToken();
+      if (!token) return;
+      const devId = getTargetDeviceId();
+      if (devId && devId === sdkDeviceIdRef.current) {
+        await transferSpotifyPlayback(token, devId, false);
+      }
+      const uris = queueUris && queueUris.length > 0 ? queueUris : [track.uri];
+      await playSpotify(token, { deviceId: devId, uris });
+      setPlayback((prev) => ({
+        ...prev,
+        isPlaying: true,
+        track,
+        positionMs: 0,
+        durationMs: track.durationMs,
+      }));
+      setTimeout(() => refreshLibraryAndQueue(), 800);
+    },
+    [getValidAccessToken, getTargetDeviceId, refreshLibraryAndQueue]
+  );
+
+  const playPlaylist = useCallback(
+    async (playlistUri: string) => {
+      const token = await getValidAccessToken();
+      if (!token) return;
+      const devId = getTargetDeviceId();
+      if (devId && devId === sdkDeviceIdRef.current) {
+        await transferSpotifyPlayback(token, devId, false);
+      }
+      await playSpotify(token, { deviceId: devId, contextUri: playlistUri });
+      setTimeout(() => refreshLibraryAndQueue(), 900);
+    },
+    [getValidAccessToken, getTargetDeviceId, refreshLibraryAndQueue]
+  );
+
+  const enqueueTrack = useCallback(
+    async (track: SpotifyTrack) => {
+      const token = await getValidAccessToken();
+      if (!token) return;
+      const devId = getTargetDeviceId();
+      const ok = await queueSpotifyTrack(token, track.uri, devId);
+      if (ok) {
+        onShowToast(`Queued "${track.name}"`);
+        setTimeout(() => refreshLibraryAndQueue(), 600);
+      } else {
+        onShowToast("Start playback on a Spotify device first to queue tracks.");
+      }
+    },
+    [getValidAccessToken, getTargetDeviceId, onShowToast, refreshLibraryAndQueue]
+  );
+
+  const togglePlayPause = useCallback(async () => {
+    if (
+      playerRef.current &&
+      getTargetDeviceId() === sdkDeviceIdRef.current &&
+      sdkReady
+    ) {
+      await playerRef.current.togglePlay();
+      return;
+    }
+    const token = await getValidAccessToken();
+    if (!token) return;
+    const devId = getTargetDeviceId();
+    if (playbackRef.current.isPlaying) {
+      await pauseSpotify(token, devId);
+      setPlayback((p) => ({ ...p, isPlaying: false }));
+    } else {
+      await playSpotify(token, { deviceId: devId });
+      setPlayback((p) => ({ ...p, isPlaying: true }));
+    }
+  }, [getTargetDeviceId, sdkReady, getValidAccessToken]);
+
+  const skipNext = useCallback(async () => {
+    if (
+      playerRef.current &&
+      getTargetDeviceId() === sdkDeviceIdRef.current &&
+      sdkReady
+    ) {
+      await playerRef.current.nextTrack();
+    } else {
+      const token = await getValidAccessToken();
+      if (token) await nextSpotifyTrack(token, getTargetDeviceId());
+    }
+    setTimeout(() => refreshLibraryAndQueue(), 700);
+  }, [getTargetDeviceId, sdkReady, getValidAccessToken, refreshLibraryAndQueue]);
+
+  const skipPrev = useCallback(async () => {
+    if (
+      playerRef.current &&
+      getTargetDeviceId() === sdkDeviceIdRef.current &&
+      sdkReady
+    ) {
+      await playerRef.current.previousTrack();
+    } else {
+      const token = await getValidAccessToken();
+      if (token) await prevSpotifyTrack(token, getTargetDeviceId());
+    }
+    setTimeout(() => refreshLibraryAndQueue(), 700);
+  }, [getTargetDeviceId, sdkReady, getValidAccessToken, refreshLibraryAndQueue]);
+
+  const seekTo = useCallback(
+    async (ms: number) => {
+      setPlayback((p) => ({ ...p, positionMs: ms }));
+      if (
+        playerRef.current &&
+        getTargetDeviceId() === sdkDeviceIdRef.current &&
+        sdkReady
+      ) {
+        await playerRef.current.seek(ms);
+        return;
+      }
+      const token = await getValidAccessToken();
+      if (token) await seekSpotifyPosition(token, ms, getTargetDeviceId());
+    },
+    [getTargetDeviceId, sdkReady, getValidAccessToken]
+  );
+
+  const changeVolume = useCallback(
+    async (pct: number) => {
+      const clamped = Math.min(100, Math.max(0, Math.round(pct)));
+      setPlayback((p) => ({ ...p, volumePercent: clamped }));
+      if (
+        playerRef.current &&
+        getTargetDeviceId() === sdkDeviceIdRef.current &&
+        sdkReady
+      ) {
+        await playerRef.current.setVolume(clamped / 100);
+        return;
+      }
+      const token = await getValidAccessToken();
+      if (token) await setSpotifyVolume(token, clamped, getTargetDeviceId());
+    },
+    [getTargetDeviceId, sdkReady, getValidAccessToken]
+  );
+
+  const toggleShuffle = useCallback(async () => {
+    const token = await getValidAccessToken();
+    if (!token) return;
+    const next = !playbackRef.current.shuffleState;
+    await setSpotifyShuffle(token, next, getTargetDeviceId());
+    setPlayback((p) => ({ ...p, shuffleState: next }));
+  }, [getValidAccessToken, getTargetDeviceId]);
+
+  const cycleRepeat = useCallback(async () => {
+    const token = await getValidAccessToken();
+    if (!token) return;
+    const order: Array<"off" | "context" | "track"> = [
+      "off",
+      "context",
+      "track",
+    ];
+    const next =
+      order[(order.indexOf(playbackRef.current.repeatState) + 1) % order.length];
+    await setSpotifyRepeat(token, next, getTargetDeviceId());
+    setPlayback((p) => ({ ...p, repeatState: next }));
+  }, [getValidAccessToken, getTargetDeviceId]);
+
+  const selectDevice = useCallback(
+    async (deviceId: string) => {
+      const token = await getValidAccessToken();
+      if (!token) return;
+      await transferSpotifyPlayback(
+        token,
+        deviceId,
+        playbackRef.current.isPlaying
+      );
+      const dev = devices.find((d) => d.id === deviceId);
+      setPlayback((p) => ({
+        ...p,
+        activeDeviceId: deviceId,
+        activeDeviceName: dev?.name || "Spotify Device",
+      }));
+      onShowToast(`Playback switched to ${dev?.name || "device"}`);
+    },
+    [getValidAccessToken, devices, onShowToast]
+  );
+
+  const executeDJCommand = useCallback(
+    async (rawPrompt: string): Promise<SpotifyDJResponse> => {
+      const prompt = rawPrompt.trim();
+      const token = await getValidAccessToken();
+      if (!token) {
+        return {
+          success: false,
+          action: "error",
+          message: "Connect Spotify in my player first.",
+          error: "Not connected",
+        };
+      }
+
+      // 1) Ultra-fast local fast-path (<150ms) for direct transport commands
+      const lower = prompt.toLowerCase();
+      if (/^(pause|stop|stop the music|pause music|pause spotify)[.!]*$/.test(lower)) {
+        if (playbackRef.current.isPlaying) await togglePlayPause();
+        const msg = "Paused playback.";
+        setLastDjMessage(msg);
+        onShowToast(msg);
+        if (voiceReplyEnabled) speakShortDJReply(msg);
+        return { success: true, action: "pause", message: msg };
+      }
+      if (/^(resume|unpause|play|continue|keep playing)[.!]*$/.test(lower)) {
+        if (!playbackRef.current.isPlaying) await togglePlayPause();
+        const msg = "Resumed playback.";
+        setLastDjMessage(msg);
+        onShowToast(msg);
+        if (voiceReplyEnabled) speakShortDJReply(msg);
+        return { success: true, action: "resume", message: msg };
+      }
+      if (/^(skip|next|next song|next track|skip this|skip song)[.!]*$/.test(lower)) {
+        await skipNext();
+        const msg = "Skipped to next track.";
+        setLastDjMessage(msg);
+        onShowToast(msg);
+        if (voiceReplyEnabled) speakShortDJReply(msg);
+        return { success: true, action: "next", message: msg };
+      }
+      if (/^(previous|prev|back|go back|last song|previous track)[.!]*$/.test(lower)) {
+        await skipPrev();
+        const msg = "Playing previous track.";
+        setLastDjMessage(msg);
+        onShowToast(msg);
+        if (voiceReplyEnabled) speakShortDJReply(msg);
+        return { success: true, action: "previous", message: msg };
+      }
+      const volMatch = /(?:volume\s+(?:to\s+)?|set\s+volume\s+(?:to\s+)?)(\d{1,3})%?/i.exec(
+        lower
+      );
+      if (volMatch) {
+        const v = Math.min(100, Math.max(0, Number(volMatch[1])));
+        await changeVolume(v);
+        const msg = `Volume set to ${v}%.`;
+        setLastDjMessage(msg);
+        onShowToast(msg);
+        if (voiceReplyEnabled) speakShortDJReply(msg);
+        return { success: true, action: "volume", message: msg };
+      }
+      if (/^(volume up|louder|turn it up)[.!]*$/.test(lower)) {
+        const nextV = Math.min(100, playbackRef.current.volumePercent + 15);
+        await changeVolume(nextV);
+        const msg = `Volume up to ${nextV}%.`;
+        setLastDjMessage(msg);
+        onShowToast(msg);
+        return { success: true, action: "volume", message: msg };
+      }
+      if (/^(volume down|quieter|turn it down|lower volume)[.!]*$/.test(lower)) {
+        const nextV = Math.max(0, playbackRef.current.volumePercent - 15);
+        await changeVolume(nextV);
+        const msg = `Volume down to ${nextV}%.`;
+        setLastDjMessage(msg);
+        onShowToast(msg);
+        return { success: true, action: "volume", message: msg };
+      }
+
+      // 2) Full AI DJ path via /api/spotify/dj
+      setDjBusy(true);
+      try {
+        const devId = getTargetDeviceId();
+        if (devId && devId === sdkDeviceIdRef.current) {
+          await transferSpotifyPlayback(token, devId, false);
+        }
+        const res = await fetch("/api/spotify/dj", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            prompt,
+            spotifyAccessToken: token,
+            deviceId: devId,
+            playlists: playlistsRef.current,
+            customApiKey: effectiveApiKey,
+            aiProvider: workspaceConfig.aiProvider || "nvidia",
+            nvidiaModel: workspaceConfig.nvidiaModel || DEFAULT_NVIDIA_MODEL,
+          }),
+        });
+        const data: SpotifyDJResponse = await res.json();
+        setLastDjMessage(data.message);
+        onShowToast(data.message);
+        if (voiceReplyEnabled && data.message) {
+          speakShortDJReply(data.message);
+        }
+        setTimeout(() => refreshLibraryAndQueue(), 800);
+        return data;
+      } catch (err) {
+        const msg =
+          err instanceof Error ? err.message : "Kite DJ request failed.";
+        onShowToast(msg);
+        return { success: false, action: "error", message: msg, error: msg };
+      } finally {
+        setDjBusy(false);
+      }
+    },
+    [
+      getValidAccessToken,
+      togglePlayPause,
+      skipNext,
+      skipPrev,
+      changeVolume,
+      getTargetDeviceId,
+      effectiveApiKey,
+      workspaceConfig.aiProvider,
+      workspaceConfig.nvidiaModel,
+      voiceReplyEnabled,
+      onShowToast,
+      refreshLibraryAndQueue,
+    ]
+  );
+
+  // Hands-free wake-word listener ("Hey Kite" / "Kite") with volume ducking
+  const {
+    isSupported: voiceSupported,
+    status: voiceStatus,
+    liveTranscript: voiceTranscript,
+  } = useKiteVoiceDJ({
+    enabled: handsFreeEnabled && Boolean(auth?.accessToken),
+    onWakeDetected: () => {
+      if (playerRef.current && playbackRef.current.isPlaying) {
+        preDuckVolumeRef.current = playbackRef.current.volumePercent;
+        playerRef.current.setVolume(0.2).catch(() => {});
+      }
+    },
+    onCommandCaptured: async (cmd) => {
+      await executeDJCommand(cmd);
+    },
+    onEndListeningWindow: () => {
+      if (preDuckVolumeRef.current !== null && playerRef.current) {
+        const restore = preDuckVolumeRef.current;
+        preDuckVolumeRef.current = null;
+        playerRef.current.setVolume(restore / 100).catch(() => {});
+      }
+    },
+    onError: (msg) => {
+      setHandsFreeEnabled(false);
+      onShowToast(msg);
+    },
+  });
+
+  return (
+    <SpotifyContext.Provider
+      value={{
+        auth,
+        isConnected: Boolean(auth?.accessToken),
+        isPremium,
+        sdkReady,
+        sdkDeviceId,
+        playback,
+        devices,
+        playlists,
+        queue,
+        djBusy,
+        lastDjMessage,
+        handsFreeEnabled,
+        setHandsFreeEnabled,
+        voiceReplyEnabled,
+        setVoiceReplyEnabled,
+        voiceSupported,
+        voiceStatus,
+        voiceTranscript,
+        connectWithClientId,
+        disconnect,
+        getValidAccessToken,
+        refreshLibraryAndQueue,
+        playTrack,
+        playPlaylist,
+        enqueueTrack,
+        togglePlayPause,
+        skipNext,
+        skipPrev,
+        seekTo,
+        changeVolume,
+        toggleShuffle,
+        cycleRepeat,
+        selectDevice,
+        executeDJCommand,
+      }}
+    >
+      {children}
+    </SpotifyContext.Provider>
+  );
+};

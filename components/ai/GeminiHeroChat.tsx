@@ -54,6 +54,7 @@ import { EnrichedMyDayBlock } from "@/utils/myDayUtils";
 import { KiteFlyingLoader, KiteLogoMark } from "@/components/ui/KiteBrand";
 import { SharinganIcon } from "@/components/ui/SharinganIcon";
 import { AgentQACard } from "@/components/ai/AgentQACard";
+import { useSpotify } from "@/components/player/SpotifyProvider";
 
 interface GeminiHeroChatProps {
   tasks: TaskItem[];
@@ -425,6 +426,7 @@ export const GeminiHeroChat: React.FC<GeminiHeroChatProps> = ({
   onUndoAgentMessage,
   onToggleMyDayBlockComplete,
 }) => {
+  const spotify = useSpotify();
   const [input, setInput] = useState("");
   const [modelChoice, setModelChoice] = useState<AIModelChoice>("flash");
   const [isThinking, setIsThinking] = useState(false);
@@ -769,6 +771,10 @@ export const GeminiHeroChat: React.FC<GeminiHeroChatProps> = ({
         journeyState: resolvedJourneyState,
       };
 
+      const spotifyAccessToken = await spotify.getValidAccessToken();
+      const spotifyDeviceId =
+        spotify.playback.activeDeviceId || spotify.sdkDeviceId || null;
+
       const res = await fetch("/api/chat", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -790,6 +796,8 @@ export const GeminiHeroChat: React.FC<GeminiHeroChatProps> = ({
           viewMode: profile.view_mode,
           workspaceConfig: syncedWorkspaceConfig,
           customApiKey: effectiveApiKey,
+          spotifyAccessToken,
+          spotifyDeviceId,
           clientISO: now.toISOString(),
           clientTimezoneOffset: now.getTimezoneOffset(),
           clientLocalDateReadable: now.toLocaleDateString("en-US", {

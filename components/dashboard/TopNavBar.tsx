@@ -20,6 +20,7 @@ import {
   LogIn,
   LogOut,
   Mail,
+  Music,
   Palette,
   RefreshCw,
   Settings,
@@ -231,6 +232,25 @@ export const TopNavBar: React.FC<TopNavBarProps> = React.memo(({
                 }`}
               />
               <span className="whitespace-nowrap">my mail</span>
+            </button>
+
+            <button
+              type="button"
+              role="tab"
+              aria-selected={activeTab === "player"}
+              onClick={() => onSelectTab("player")}
+              className={`inline-flex items-center gap-1 sm:gap-1.5 rounded-full px-2.5 sm:px-3.5 py-1 text-xs font-semibold transition-colors ${
+                activeTab === "player"
+                  ? "bg-white/15 text-white shadow-sm border border-white/15"
+                  : "text-white/60 hover:text-white border border-transparent"
+              }`}
+            >
+              <Music
+                className={`w-3.5 h-3.5 ${
+                  activeTab === "player" ? "text-primary" : "text-white/50"
+                }`}
+              />
+              <span className="whitespace-nowrap">my player</span>
             </button>
 
             {(() => {

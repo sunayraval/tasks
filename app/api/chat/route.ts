@@ -36,6 +36,16 @@ import {
 } from "@/utils/mail/providers";
 import { loadMailConnectionsFromCookies } from "@/utils/mail/storage";
 import {
+  nextSpotifyTrack,
+  pauseSpotify,
+  playSpotify,
+  prevSpotifyTrack,
+  queueSpotifyTrack,
+  searchSpotifyTracks,
+  setSpotifyVolume,
+  transferSpotifyPlayback,
+} from "@/utils/spotify/api";
+import {
   addMinutesToTime,
   cascadeFromBlockIndex,
   computeDurationMinutes,
@@ -389,6 +399,12 @@ export async function POST(request: Request) {
       body.workspaceConfig?.nvidiaModel ||
       DEFAULT_NVIDIA_MODEL
     ).trim();
+    const spotifyAccessToken: string = String(
+      body.spotifyAccessToken || ""
+    ).trim();
+    const spotifyDeviceId: string | null = body.spotifyDeviceId
+      ? String(body.spotifyDeviceId)
+      : null;
 
     const isNvKey = (k?: string | null): boolean =>
       Boolean(k && k.trim().startsWith("nvapi-") && k.trim().length >= 15);
@@ -1526,6 +1542,9 @@ You have direct, live read/write control over the user's entire workspace via yo
    - Whenever the user asks for a "daily brief", "morning brief", "daily report", "catch me up", or "overview of everything":
      -> ALWAYS call \`get_daily_brief\` first! It inspects \`my tasks\`, \`my day\`, \`my journey\`, and \`my mail\` (Gmail & Hotmail) in one live agentic sweep.
      -> Then deliver a crisp, well-structured Markdown report with clear sections for **my tasks**, **my day**, **my journey**, **my mail**, and a **Recommended Next Move**.
+11. Spotify DJ & In-Kite Player (\`control_spotify\`):
+   - You can play songs, queue up multiple tracks, pause, resume, skip, go back, or adjust volume in the user's connected Spotify player (\`my player\` tab) via \`control_spotify\`.
+   - Whenever the user asks to play music, queue songs, put on a vibe/study playlist, skip a track, or pause/resume Spotify, call \`control_spotify\` immediately. If Spotify isn't connected yet, tell them they can connect it in \`my player\`.
 
 GUIDELINES FOR THOUGHTFUL EXECUTION:
 - MANDATORY TOOL EXECUTION RULE (CRITICAL — NEVER FAKE MUTATIONS):
@@ -3397,10 +3416,19 @@ ${serializedBoard || "(No tasks currently on the board)"}${qaSubmissionDirective
               "Set true when user asks to sync, import, or refresh Canvas assignments so the assignment selection UI opens for them"
             ),
           switch_to_tab: z
-            .enum(["chat", "tasks", "my_day", "journey", "mail", "stats", "study"])
+            .enum([
+              "chat",
+              "tasks",
+              "my_day",
+              "journey",
+              "mail",
+              "player",
+              "stats",
+              "study",
+            ])
             .optional()
             .describe(
-              "Set to 'tasks', 'my_day', 'journey', 'mail' (my mail inbox), 'stats' (my stats), or 'study' (my flo) when the user explicitly asks to switch to or open that tab"
+              "Set to 'tasks', 'my_day', 'journey', 'mail' (my mail inbox), 'player' (my player Spotify DJ), 'stats' (my stats), or 'study' (my flo) when the user explicitly asks to switch to or open that tab"
             ),
         }),
         execute: async ({ sync_canvas, switch_to_tab }) => {
@@ -3707,6 +3735,155 @@ ${serializedBoard || "(No tasks currently on the board)"}${qaSubmissionDirective
         },
       }),
 
+      control_spotify: tool({
+        description:
+          "Control the user's connected Spotify player (my player): play songs immediately, queue up tracks, pause, resume, skip to next/previous track, or set volume.",
+        parameters: z.object({
+          action: z
+            .enum([
+              "play_tracks",
+              "queue_tracks",
+              "pause",
+              "resume",
+              "next",
+              "previous",
+              "volume",
+            ])
+            .describe("The Spotify playback action to execute"),
+          queries: z
+            .array(z.string())
+            .max(8)
+            .optional()
+            .describe(
+              "1 to 8 song search queries (e.g. 'Nights Frank Ocean', 'Lofi Beats study') for play_tracks or queue_tracks"
+            ),
+          volume: z
+            .number()
+            .min(0)
+            .max(100)
+            .optional()
+            .describe("Volume percentage 0-100 when action is 'volume'"),
+        }),
+        execute: async ({ action, queries, volume }) => {
+          if (!spotifyAccessToken) {
+            return {
+              success: false,
+              connected: false,
+              message:
+                "Spotify is not connected yet. Tell the user to open the 'my player' tab and connect their Spotify account.",
+            };
+          }
+          try {
+            const dev = spotifyDeviceId || undefined;
+            if (action === "pause") {
+              await pauseSpotify(spotifyAccessToken, dev);
+              recordAction("schedule", "Paused Spotify playback");
+              return { success: true, action: "pause", message: "Paused playback." };
+            }
+            if (action === "resume") {
+              await playSpotify(spotifyAccessToken, { deviceId: dev });
+              recordAction("schedule", "Resumed Spotify playback");
+              return { success: true, action: "resume", message: "Resumed playback." };
+            }
+            if (action === "next") {
+              await nextSpotifyTrack(spotifyAccessToken, dev);
+              recordAction("schedule", "Skipped to next track");
+              return { success: true, action: "next", message: "Skipped to next track." };
+            }
+            if (action === "previous") {
+              await prevSpotifyTrack(spotifyAccessToken, dev);
+              recordAction("schedule", "Went to previous track");
+              return { success: true, action: "previous", message: "Previous track." };
+            }
+            if (action === "volume") {
+              const pct = Math.max(0, Math.min(100, Math.round(volume ?? 70)));
+              await setSpotifyVolume(spotifyAccessToken, pct, dev);
+              recordAction("schedule", `Set Spotify volume to ${pct}%`);
+              return { success: true, action: "volume", volume: pct };
+            }
+
+            const qList = (queries || []).map((q) => q.trim()).filter(Boolean).slice(0, 8);
+            if (qList.length === 0) {
+              return {
+                success: false,
+                message: "No track search queries were provided.",
+              };
+            }
+
+            const resolved: { name: string; artists: string; uri: string }[] = [];
+            const seenUris = new Set<string>();
+            for (const q of qList) {
+              const matches = await searchSpotifyTracks(spotifyAccessToken, q, 3);
+              const pick = matches.find((m) => !seenUris.has(m.uri)) || matches[0];
+              if (pick) {
+                seenUris.add(pick.uri);
+                resolved.push({
+                  name: pick.name,
+                  artists: pick.artists.join(", "),
+                  uri: pick.uri,
+                });
+              }
+            }
+
+            if (resolved.length === 0) {
+              return {
+                success: false,
+                message: `Couldn't find matching Spotify tracks for: ${qList.join(", ")}`,
+              };
+            }
+
+            if (action === "play_tracks") {
+              if (dev) {
+                try {
+                  await transferSpotifyPlayback(spotifyAccessToken, dev, false);
+                } catch {
+                  // Ignore if already active
+                }
+              }
+              await playSpotify(spotifyAccessToken, {
+                deviceId: dev,
+                uris: resolved.map((t) => t.uri),
+              });
+              recordAction(
+                "schedule",
+                `Playing ${resolved[0].name} — ${resolved[0].artists}`,
+                resolved.length > 1
+                  ? `+ ${resolved.length - 1} more queued`
+                  : undefined
+              );
+              return {
+                success: true,
+                action: "play_tracks",
+                tracks: resolved,
+              };
+            }
+
+            // queue_tracks
+            for (const t of resolved) {
+              await queueSpotifyTrack(spotifyAccessToken, t.uri, dev);
+            }
+            recordAction(
+              "schedule",
+              `Queued ${resolved.length} track${resolved.length === 1 ? "" : "s"} on Spotify`,
+              resolved.map((t) => `${t.name} (${t.artists})`).join(", ")
+            );
+            return {
+              success: true,
+              action: "queue_tracks",
+              tracks: resolved,
+            };
+          } catch (err) {
+            return {
+              success: false,
+              error:
+                err instanceof Error
+                  ? err.message
+                  : "Spotify playback failed. Make sure Spotify Premium is active and an active device or 'my player' is open.",
+            };
+          }
+        },
+      }),
+
       manage_user_memory: tool({
         description:
           "Save, update, or remove persistent life context memory notes (such as upcoming exams, course schedules, life events, ongoing goals, habits, and preferences) so you remember them across sessions without cluttering the user's task list.",
@@ -3943,7 +4120,7 @@ ${serializedBoard || "(No tasks currently on the board)"}${qaSubmissionDirective
 
     const isExplicitMutationIntent =
       !isGreeting &&
-      /\b(add|create|put|insert|append|delete|remove|drop|clear|mark|check\s*off|tick\s*off|cross\s*off|complete|completed|finish|finished|done\s+with|reopen|uncheck|update|edit|change|rename|move|sort|reorder|shift|reschedule|schedule|bump|push\s+to|set\s+(?:priority|status|due|time)|plan\s+my\s+day|switch\s+theme|sync\s+canvas|daily\s+brief|morning\s+brief|daily\s+report|catch\s+me\s+up|check\s+(?:my\s+)?(?:e?mail|inbox|gmail|hotmail|outlook)|sift\s+(?:my\s+)?(?:e?mail|inbox)|any\s+(?:new\s+)?emails)\b/i.test(
+      /\b(add|create|put|insert|append|delete|remove|drop|clear|mark|check\s*off|tick\s*off|cross\s*off|complete|completed|finish|finished|done\s+with|reopen|uncheck|update|edit|change|rename|move|sort|reorder|shift|reschedule|schedule|bump|push\s+to|set\s+(?:priority|status|due|time)|plan\s+my\s+day|switch\s+theme|sync\s+canvas|daily\s+brief|morning\s+brief|daily\s+report|catch\s+me\s+up|check\s+(?:my\s+)?(?:e?mail|inbox|gmail|hotmail|outlook)|sift\s+(?:my\s+)?(?:e?mail|inbox)|any\s+(?:new\s+)?emails|play\s+(?:some|music|song|songs|track|tracks|spotify|a\s+song|me)|queue\s+(?:up|music|song|songs|track|tracks)|skip\s+(?:this|song|track)|pause\s+(?:music|spotify|the\s+music)|resume\s+(?:music|spotify)|next\s+(?:song|track)|my\s+player|spotify)\b/i.test(
         userMessage
       );
 

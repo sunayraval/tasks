@@ -239,6 +239,7 @@ import type { JourneyWorkspaceState } from "@/types/journey";
 export * from "@/types/study";
 export * from "@/types/journey";
 export * from "@/types/mail";
+export * from "@/types/spotify";
 
 export interface WorkspaceConfig {
   workspaceTitle: string;
@@ -263,6 +264,7 @@ export interface WorkspaceConfig {
   journeyState?: JourneyWorkspaceState | null;
   cursingMode?: boolean;
   navPosition?: NavPosition;
+  spotifyClientId?: string | null;
 }
 
 export type NavPosition = "left" | "top";
@@ -273,6 +275,7 @@ export type WorkspaceTab =
   | "my_day"
   | "journey"
   | "mail"
+  | "player"
   | "stats"
   | "study";
 
@@ -874,5 +877,7 @@ export function getWorkspaceConfig(profile: UserProfile): WorkspaceConfig {
     journeyState: raw.journeyState || null,
     cursingMode: Boolean(raw.cursingMode),
     navPosition: raw.navPosition === "top" ? "top" : "left",
+    spotifyClientId:
+      typeof raw.spotifyClientId === "string" ? raw.spotifyClientId : null,
   };
 }

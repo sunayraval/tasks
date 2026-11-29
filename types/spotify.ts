@@ -1,0 +1,72 @@
+export interface SpotifyUserProfile {
+  id: string;
+  display_name: string;
+  email?: string;
+  product?: string; // "premium" | "free" | "open"
+  images?: Array<{ url: string }>;
+}
+
+export interface SpotifyAuthState {
+  clientId: string;
+  accessToken: string;
+  refreshToken: string;
+  expiresAt: number; // epoch ms
+  user?: SpotifyUserProfile | null;
+}
+
+export interface SpotifyImage {
+  url: string;
+  width?: number;
+  height?: number;
+}
+
+export interface SpotifyTrack {
+  id: string;
+  uri: string;
+  name: string;
+  artists: string[];
+  albumName: string;
+  albumArt: string;
+  durationMs: number;
+  externalUrl?: string;
+}
+
+export interface SpotifyPlaylist {
+  id: string;
+  uri: string;
+  name: string;
+  description?: string;
+  imageUrl: string;
+  trackCount: number;
+  ownerName?: string;
+}
+
+export interface SpotifyDevice {
+  id: string;
+  name: string;
+  type: string;
+  is_active: boolean;
+  volume_percent: number | null;
+}
+
+export interface SpotifyPlaybackSnapshot {
+  isPlaying: boolean;
+  track: SpotifyTrack | null;
+  positionMs: number;
+  durationMs: number;
+  volumePercent: number;
+  shuffleState: boolean;
+  repeatState: "off" | "track" | "context";
+  activeDeviceId: string | null;
+  activeDeviceName: string | null;
+  updatedAt: number;
+}
+
+export interface SpotifyDJResponse {
+  success: boolean;
+  action: string;
+  message: string;
+  tracksQueued?: SpotifyTrack[];
+  nowPlaying?: SpotifyTrack | null;
+  error?: string;
+}
