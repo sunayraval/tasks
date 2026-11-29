@@ -60,27 +60,44 @@ export async function POST(request: Request) {
       return response;
     }
 
-    const daysBack = Math.min(30, Math.max(1, Number(body.daysBack) || 7));
+    const rawDaysBack =
+      typeof body.daysBack === "number" ? body.daysBack : undefined;
+    const daysBack =
+      rawDaysBack !== undefined
+        ? Math.min(365, Math.max(0, rawDaysBack))
+        : undefined;
     const maxPerAccount = Math.min(
-      25,
-      Math.max(1, Number(body.maxPerAccount) || 15)
+      35,
+      Math.max(1, Number(body.maxPerAccount) || 25)
     );
     const query = typeof body.query === "string" ? body.query : "";
+    const fromFilter = typeof body.fromFilter === "string" ? body.fromFilter : "";
     const unreadOnly = Boolean(body.unreadOnly);
+    const hasAttachment = Boolean(body.hasAttachment);
 
-    const { messages, skippedSensitiveCount, updatedConnections, anyRefreshed } =
-      await fetchAllConnectedMail(connections, {
-        daysBack,
-        maxPerAccount,
-        query,
-        unreadOnly,
-        filterSensitive: Boolean(body.filterSensitive),
-      });
+    const {
+      messages,
+      skippedSensitiveCount,
+      updatedConnections,
+      anyRefreshed,
+      wantsLatest,
+      resolvedQuery,
+    } = await fetchAllConnectedMail(connections, {
+      daysBack,
+      maxPerAccount,
+      query,
+      fromFilter,
+      unreadOnly,
+      hasAttachment,
+      filterSensitive: Boolean(body.filterSensitive),
+    });
 
     const response = NextResponse.json({
       messages,
       skippedSensitiveCount,
       connectedCount: connections.length,
+      wantsLatest,
+      resolvedQuery,
     });
 
     if (anyRefreshed) {

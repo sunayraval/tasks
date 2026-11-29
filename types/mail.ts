@@ -34,6 +34,7 @@ export interface MailMessageSummary {
 export interface MailMessageDetail extends MailMessageSummary {
   to?: string;
   bodyText: string;
+  bodyHtml?: string;
 }
 
 export interface MailExtractedActionItem {

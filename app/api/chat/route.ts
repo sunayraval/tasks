@@ -3462,7 +3462,12 @@ ${serializedBoard || "(No tasks currently on the board)"}${qaSubmissionDirective
             connections,
             {
               query: query || "",
-              daysBack: Math.min(30, Math.max(1, days_back || 5)),
+              daysBack:
+                typeof days_back === "number"
+                  ? Math.min(365, Math.max(0, days_back))
+                  : query && query.trim().length > 0
+                  ? 0
+                  : 7,
               unreadOnly: Boolean(unread_only),
               maxPerAccount: Math.min(20, Math.max(1, max_results || 12)),
               filterSensitive: true,
