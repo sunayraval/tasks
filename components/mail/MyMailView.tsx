@@ -701,12 +701,12 @@ export const MyMailView: React.FC<MyMailViewProps> = React.memo(
             <div className="p-10 text-center space-y-2.5">
               <Inbox className="w-9 h-9 text-primary/70 mx-auto" />
               <p className="text-sm font-semibold text-white">
-                Your unified inbox is ready to connect
+                Your Gmail inbox is ready to connect
               </p>
               <p className="text-xs text-white/55 max-w-md mx-auto">
-                Attach your Gmail or Hotmail/Outlook account above to read
-                emails here, run the AI Mail Sifter, and let{" "}
-                <strong>my chat</strong> include your inbox in your Daily Brief.
+                Connect your Gmail account above to read emails here, run the AI
+                Mail Sifter, and let <strong>my chat</strong> include your inbox
+                in your Daily Brief.
               </p>
             </div>
           ) : (
