@@ -230,6 +230,42 @@ export async function getSpotifyQueue(
   return { current, queue: deduped };
 }
 
+export async function getCurrentPlaybackState(accessToken: string): Promise<{
+  isPlaying: boolean;
+  track: SpotifyTrack | null;
+  positionMs: number;
+  durationMs: number;
+  shuffleState: boolean;
+  repeatState: "off" | "track" | "context";
+  deviceId: string | null;
+  deviceName: string | null;
+  volumePercent: number | null;
+} | null> {
+  const res = await spotifyFetch(accessToken, "/me/player");
+  if (!res.ok || res.status === 204) return null;
+  const data = await res.json().catch(() => null);
+  if (!data) return null;
+  const track = data?.item ? normalizeSpotifyTrack(data.item) : null;
+  const rep: "off" | "track" | "context" =
+    data?.repeat_state === "track" || data?.repeat_state === "context"
+      ? data.repeat_state
+      : "off";
+  return {
+    isPlaying: Boolean(data?.is_playing),
+    track,
+    positionMs: Number(data?.progress_ms) || 0,
+    durationMs: track?.durationMs || Number(data?.item?.duration_ms) || 0,
+    shuffleState: Boolean(data?.shuffle_state),
+    repeatState: rep,
+    deviceId: data?.device?.id || null,
+    deviceName: data?.device?.name || null,
+    volumePercent:
+      typeof data?.device?.volume_percent === "number"
+        ? data.device.volume_percent
+        : null,
+  };
+}
+
 export async function transferSpotifyPlayback(
   accessToken: string,
   deviceId: string,

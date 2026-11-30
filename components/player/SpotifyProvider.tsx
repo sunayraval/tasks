@@ -32,6 +32,7 @@ import {
 } from "@/utils/spotify/auth";
 import {
   checkSavedTracks,
+  getCurrentPlaybackState,
   getSpotifyDevices,
   getSpotifyQueue,
   getUserPlaylists,
@@ -337,33 +338,74 @@ export const SpotifyProvider: React.FC<SpotifyProviderProps> = ({
     }
   }, [onShowToast, onSpotifyConnectedNavigate]);
 
+  const syncPlaybackState = useCallback(async () => {
+    const token = await getValidAccessToken();
+    if (!token) return;
+    const state = await getCurrentPlaybackState(token);
+    if (!state) return;
+    setPlayback((prev) => ({
+      ...prev,
+      isPlaying: state.isPlaying,
+      track: state.track || prev.track,
+      positionMs: state.positionMs,
+      durationMs: state.durationMs || prev.durationMs,
+      shuffleState: state.shuffleState,
+      repeatState: state.repeatState,
+      activeDeviceId: state.deviceId || prev.activeDeviceId,
+      activeDeviceName: state.deviceName || prev.activeDeviceName,
+      volumePercent:
+        state.volumePercent !== null ? state.volumePercent : prev.volumePercent,
+      updatedAt: Date.now(),
+    }));
+  }, [getValidAccessToken]);
+
   const refreshLibraryAndQueue = useCallback(async () => {
     const token = await getValidAccessToken();
     if (!token) return;
-    const [pls, devs, qData] = await Promise.all([
+    const [pls, devs, qData, liveState] = await Promise.all([
       getUserPlaylists(token, 25),
       getSpotifyDevices(token),
       getSpotifyQueue(token),
+      getCurrentPlaybackState(token),
     ]);
     setPlaylists(pls);
     setDevices(devs);
     if (!queueDirtyRef.current) {
       setQueue(qData.queue);
     }
-    if (qData.current && !playbackRef.current.track) {
+    const resolvedTrack = liveState?.track || qData.current;
+    if (liveState || resolvedTrack) {
       setPlayback((prev) => ({
         ...prev,
-        track: qData.current,
-        durationMs: qData.current?.durationMs || prev.durationMs,
+        isPlaying: liveState ? liveState.isPlaying : prev.isPlaying,
+        track: resolvedTrack || prev.track,
+        positionMs: liveState ? liveState.positionMs : prev.positionMs,
+        durationMs:
+          liveState?.durationMs ||
+          resolvedTrack?.durationMs ||
+          prev.durationMs,
+        shuffleState: liveState ? liveState.shuffleState : prev.shuffleState,
+        repeatState: liveState ? liveState.repeatState : prev.repeatState,
+        activeDeviceId: liveState?.deviceId || prev.activeDeviceId,
+        activeDeviceName: liveState?.deviceName || prev.activeDeviceName,
+        updatedAt: Date.now(),
       }));
     }
   }, [getValidAccessToken]);
 
   useEffect(() => {
-    if (auth?.accessToken) {
-      refreshLibraryAndQueue();
-    }
-  }, [auth?.accessToken, refreshLibraryAndQueue]);
+    if (!auth?.accessToken) return;
+    refreshLibraryAndQueue();
+
+    // Gentle 4s sync while tab is visible so UI Now Playing NEVER falls behind Spotify playback
+    const interval = setInterval(() => {
+      if (typeof document !== "undefined" && document.visibilityState !== "visible") {
+        return;
+      }
+      syncPlaybackState();
+    }, 4000);
+    return () => clearInterval(interval);
+  }, [auth?.accessToken, refreshLibraryAndQueue, syncPlaybackState]);
 
   // Dynamically load Spotify Web Playback SDK ONLY when connected
   useEffect(() => {
