@@ -10,13 +10,16 @@ import React, {
 } from "react";
 import {
   DEFAULT_NVIDIA_MODEL,
+  DEFAULT_SPOTIFY_DJ_PREFS,
   SpotifyAuthState,
   SpotifyDevice,
+  SpotifyDJPreferences,
   SpotifyDJResponse,
   SpotifyDJTurn,
   SpotifyDJVoice,
   SpotifyPlaybackSnapshot,
   SpotifyPlaylist,
+  SpotifySessionFeedback,
   SpotifyTrack,
   WorkspaceConfig,
 } from "@/types/taskit";
@@ -91,6 +94,9 @@ interface SpotifyContextValue {
   djSpeaking: boolean;
   lastDjMessage: string | null;
   djHistory: SpotifyDJTurn[];
+  djPrefs: SpotifyDJPreferences;
+  updateDjPrefs: (updates: Partial<SpotifyDJPreferences>) => void;
+  sessionFeedback: SpotifySessionFeedback;
   djVoice: SpotifyDJVoice;
   setDjVoice: (v: SpotifyDJVoice) => void;
   blendSeconds: 0 | 4 | 6 | 8;
@@ -191,6 +197,29 @@ export const SpotifyProvider: React.FC<SpotifyProviderProps> = ({
     "Magpie-Multilingual.EN-US.Leo"
   );
   const [blendSeconds, setBlendSeconds] = useState<0 | 4 | 6 | 8>(6);
+  const [sessionFeedback, setSessionFeedback] = useState<SpotifySessionFeedback>({
+    skipped: [],
+    liked: [],
+    completed: [],
+  });
+
+  const djPrefs: SpotifyDJPreferences = {
+    ...DEFAULT_SPOTIFY_DJ_PREFS,
+    ...(workspaceConfig.spotifyDjPrefs || {}),
+  };
+  const djPrefsRef = useRef<SpotifyDJPreferences>(djPrefs);
+  djPrefsRef.current = djPrefs;
+
+  const updateDjPrefs = useCallback(
+    (updates: Partial<SpotifyDJPreferences>) => {
+      const merged: SpotifyDJPreferences = {
+        ...djPrefsRef.current,
+        ...updates,
+      };
+      onUpdateWorkspaceConfig({ spotifyDjPrefs: merged });
+    },
+    [onUpdateWorkspaceConfig]
+  );
 
   const authRef = useRef<SpotifyAuthState | null>(null);
   authRef.current = auth;
@@ -198,6 +227,9 @@ export const SpotifyProvider: React.FC<SpotifyProviderProps> = ({
   const ttsAudioRef = useRef<HTMLAudioElement | null>(null);
   const preDuckVolumeRef = useRef<number | null>(null);
   const blendingTrackUriRef = useRef<string | null>(null);
+  const completedTrackedUriRef = useRef<string | null>(null);
+  const sessionFeedbackRef = useRef<SpotifySessionFeedback>(sessionFeedback);
+  sessionFeedbackRef.current = sessionFeedback;
   const queueRef = useRef<SpotifyTrack[]>([]);
   queueRef.current = queue;
   const queueDirtyRef = useRef(false);
@@ -210,6 +242,37 @@ export const SpotifyProvider: React.FC<SpotifyProviderProps> = ({
   playlistsRef.current = playlists;
   const sdkDeviceIdRef = useRef<string | null>(null);
   sdkDeviceIdRef.current = sdkDeviceId;
+
+  const buildKiteContextString = useCallback((): string => {
+    const now = new Date();
+    const dayName = now.toLocaleDateString("en-US", { weekday: "long" });
+    const timeStr = now.toLocaleTimeString("en-US", {
+      hour: "numeric",
+      minute: "2-digit",
+    });
+    const nowMins = now.getHours() * 60 + now.getMinutes();
+    const blocks = workspaceConfig.myDaySchedule?.blocks || [];
+    const parseMins = (hhmm: string) => {
+      const [h, m] = (hhmm || "").split(":").map(Number);
+      return Number.isFinite(h) && Number.isFinite(m) ? h * 60 + m : -1;
+    };
+    const activeBlock = blocks.find((b) => {
+      const s = parseMins(b.startTime);
+      const e = parseMins(b.endTime);
+      return s >= 0 && e > s && nowMins >= s && nowMins < e;
+    });
+    const nextBlock = !activeBlock
+      ? blocks.find((b) => parseMins(b.startTime) > nowMins)
+      : undefined;
+
+    if (activeBlock) {
+      return `${dayName} ${timeStr} — Active my day block: "${activeBlock.title}" (${activeBlock.startTime}–${activeBlock.endTime})`;
+    }
+    if (nextBlock) {
+      return `${dayName} ${timeStr} — Upcoming my day block: "${nextBlock.title}" at ${nextBlock.startTime}`;
+    }
+    return `${dayName} ${timeStr}`;
+  }, [workspaceConfig.myDaySchedule?.blocks]);
 
   const getValidAccessToken = useCallback(async (): Promise<string | null> => {
     const curr = authRef.current;
@@ -587,6 +650,29 @@ export const SpotifyProvider: React.FC<SpotifyProviderProps> = ({
     };
   }, [playback.track?.id, auth?.accessToken, getValidAccessToken, likedTrackIds]);
 
+  // Track full listens (>75% played) for live DJ taste learning
+  useEffect(() => {
+    const tr = playback.track;
+    if (
+      !tr?.uri ||
+      !playback.isPlaying ||
+      playback.durationMs < 25_000 ||
+      completedTrackedUriRef.current === tr.uri
+    ) {
+      return;
+    }
+    if (playback.positionMs >= playback.durationMs * 0.75) {
+      completedTrackedUriRef.current = tr.uri;
+      setSessionFeedback((prev) => ({
+        ...prev,
+        completed: [
+          ...prev.completed.slice(-7),
+          { name: tr.name, artists: tr.artists.join(", ") },
+        ],
+      }));
+    }
+  }, [playback.track, playback.isPlaying, playback.positionMs, playback.durationMs]);
+
   const toggleLikeTrack = useCallback(
     async (trackId: string, trackName?: string) => {
       const token = await getValidAccessToken();
@@ -600,6 +686,16 @@ export const SpotifyProvider: React.FC<SpotifyProviderProps> = ({
         setLikedTrackIds((prev) => ({ ...prev, [trackId]: currentlyLiked }));
         onShowToast("Reconnect Spotify once to enable Like/Save permissions.");
       } else {
+        if (!currentlyLiked && trackName) {
+          const artists =
+            playbackRef.current.track?.id === trackId
+              ? playbackRef.current.track.artists.join(", ")
+              : "";
+          setSessionFeedback((prev) => ({
+            ...prev,
+            liked: [...prev.liked.slice(-7), { name: trackName, artists }],
+          }));
+        }
         onShowToast(
           currentlyLiked
             ? `Removed ${trackName ? `"${trackName}"` : "track"} from Liked Songs`
@@ -768,6 +864,20 @@ export const SpotifyProvider: React.FC<SpotifyProviderProps> = ({
   }, [getTargetDeviceId, sdkReady, getValidAccessToken]);
 
   const skipNext = useCallback(async () => {
+    const currTrack = playbackRef.current.track;
+    if (
+      currTrack &&
+      playbackRef.current.positionMs > 1200 &&
+      playbackRef.current.positionMs < 20_000
+    ) {
+      setSessionFeedback((prev) => ({
+        ...prev,
+        skipped: [
+          ...prev.skipped.slice(-7),
+          { name: currTrack.name, artists: currTrack.artists.join(", ") },
+        ],
+      }));
+    }
     if (queueDirtyRef.current && queueRef.current.length > 0) {
       const token = await getValidAccessToken();
       if (token) {
@@ -1096,6 +1206,9 @@ export const SpotifyProvider: React.FC<SpotifyProviderProps> = ({
               : "",
             currentTrackId: playbackRef.current.track?.id || "",
             deferPlayback: voiceReplyEnabled,
+            kiteContext: buildKiteContextString(),
+            djPrefs: djPrefsRef.current,
+            sessionFeedback: sessionFeedbackRef.current,
             history: djHistoryRef.current.slice(-6),
             playlists: playlistsRef.current,
             customApiKey: effectiveApiKey,
@@ -1194,6 +1307,7 @@ export const SpotifyProvider: React.FC<SpotifyProviderProps> = ({
       voiceReplyEnabled,
       djVoice,
       rampVolume,
+      buildKiteContextString,
       onShowToast,
       refreshLibraryAndQueue,
     ]
@@ -1270,6 +1384,9 @@ export const SpotifyProvider: React.FC<SpotifyProviderProps> = ({
         djSpeaking,
         lastDjMessage,
         djHistory,
+        djPrefs,
+        updateDjPrefs,
+        sessionFeedback,
         djVoice,
         setDjVoice,
         blendSeconds,

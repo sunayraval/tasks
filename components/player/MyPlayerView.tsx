@@ -4,7 +4,9 @@ import React, { useCallback, useEffect, useState } from "react";
 import {
   SpotifyAlbum,
   SpotifyArtist,
+  SpotifyDiscoveryRatio,
   SpotifyDJVoice,
+  SpotifyEnergyArc,
   SpotifyPlaylist,
   SpotifyTrack,
   WorkspaceConfig,
@@ -48,6 +50,7 @@ import {
   Shuffle,
   SkipBack,
   SkipForward,
+  SlidersHorizontal,
   Sparkles,
   Trash2,
   Unlink,
@@ -90,6 +93,9 @@ export const MyPlayerView: React.FC<MyPlayerViewProps> = React.memo(
       djSpeaking,
       lastDjMessage,
       djHistory,
+      djPrefs,
+      updateDjPrefs,
+      sessionFeedback,
       djVoice,
       setDjVoice,
       blendSeconds,
@@ -128,6 +134,7 @@ export const MyPlayerView: React.FC<MyPlayerViewProps> = React.memo(
     } = useSpotify();
 
     const [dragQueueIdx, setDragQueueIdx] = useState<number | null>(null);
+    const [djTunerOpen, setDjTunerOpen] = useState(false);
 
     // Setup state
     const [clientIdDraft, setClientIdDraft] = useState(
@@ -497,8 +504,23 @@ export const MyPlayerView: React.FC<MyPlayerViewProps> = React.memo(
             </div>
           </div>
 
-          {/* Right Controls: Auto-Blend | DJ Voice (NIM TTS) | Talk (⌥Space) | Hands-Free | Utilities */}
+          {/* Right Controls: DJ Tuner | Auto-Blend | DJ Voice (NIM TTS) | Talk (⌥Space) | Hands-Free | Utilities */}
           <div className="flex flex-wrap items-center gap-1.5">
+            {/* DJ Tuner Customization Toggle */}
+            <button
+              type="button"
+              onClick={() => setDjTunerOpen((v) => !v)}
+              className={`inline-flex items-center gap-1.5 rounded-xl border px-2.5 py-1.5 text-xs font-semibold transition-all ${
+                djTunerOpen
+                  ? "border-primary/60 bg-primary/20 text-highlight"
+                  : "border-white/12 bg-white/[0.04] text-white/75 hover:text-white hover:bg-white/10"
+              }`}
+              title="Customize DJ discovery mix, energy arc, anti-recency, Last.fm graph, and taste rules"
+            >
+              <SlidersHorizontal className="w-3.5 h-3.5" />
+              <span>DJ Tuner</span>
+            </button>
+
             {/* Auto-Blend Crossfade Pill */}
             <button
               type="button"
@@ -665,6 +687,202 @@ export const MyPlayerView: React.FC<MyPlayerViewProps> = React.memo(
                 ? "AWAKE"
                 : "LIVE"}
             </span>
+          </div>
+        )}
+
+        {/* Expandable DJ Studio Tuner (Full Customization for all 6 Curation Pillars) */}
+        {djTunerOpen && (
+          <div className="rounded-2xl border border-primary/30 theme-panel p-4 space-y-3.5">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <SlidersHorizontal className="w-4 h-4 text-primary" />
+                <span className="text-xs font-bold uppercase tracking-wider text-white">
+                  Kite DJ Studio Tuner
+                </span>
+                <span className="text-[11px] text-white/45">
+                  · Saved automatically to your workspace
+                </span>
+              </div>
+              <div className="flex items-center gap-2 text-[11px] text-white/55">
+                {sessionFeedback.liked.length > 0 && (
+                  <span className="text-emerald-300">
+                    {sessionFeedback.liked.length} liked
+                  </span>
+                )}
+                {sessionFeedback.skipped.length > 0 && (
+                  <span className="text-amber-300">
+                    {sessionFeedback.skipped.length} skipped
+                  </span>
+                )}
+                {sessionFeedback.completed.length > 0 && (
+                  <span>{sessionFeedback.completed.length} full listens</span>
+                )}
+                <button
+                  type="button"
+                  onClick={() => setDjTunerOpen(false)}
+                  className="p-1 rounded-lg hover:bg-white/10 text-white/50 hover:text-white"
+                  title="Close DJ Tuner"
+                >
+                  <X className="w-3.5 h-3.5" />
+                </button>
+              </div>
+            </div>
+
+            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3.5">
+              {/* 1. Discovery Mix Ratio (60/30/10 Formula) */}
+              <div className="space-y-1.5">
+                <div className="text-[10px] font-semibold uppercase tracking-widest text-white/45">
+                  Discovery Mix Formula
+                </div>
+                <div className="grid grid-cols-3 gap-1 rounded-xl bg-black/40 border border-white/10 p-1">
+                  {(
+                    [
+                      { id: "familiar", label: "80 / 20", sub: "Familiar" },
+                      { id: "balanced", label: "60/30/10", sub: "Balanced" },
+                      { id: "explorer", label: "30/55/15", sub: "Explorer" },
+                    ] as Array<{
+                      id: SpotifyDiscoveryRatio;
+                      label: string;
+                      sub: string;
+                    }>
+                  ).map((opt) => (
+                    <button
+                      key={opt.id}
+                      type="button"
+                      onClick={() => updateDjPrefs({ discoveryRatio: opt.id })}
+                      className={`rounded-lg px-2 py-1.5 text-center transition-all ${
+                        djPrefs.discoveryRatio === opt.id
+                          ? "bg-primary/25 text-highlight border border-primary/40"
+                          : "text-white/60 hover:text-white hover:bg-white/[0.06] border border-transparent"
+                      }`}
+                    >
+                      <div className="text-[11px] font-bold">{opt.sub}</div>
+                      <div className="text-[9px] font-mono opacity-70">
+                        {opt.label}
+                      </div>
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              {/* 2. Energy Arc & Set Sequencing */}
+              <div className="space-y-1.5">
+                <div className="text-[10px] font-semibold uppercase tracking-widest text-white/45">
+                  Energy Arc &amp; Pacing
+                </div>
+                <div className="flex flex-wrap gap-1">
+                  {(
+                    [
+                      { id: "auto", label: "Auto" },
+                      { id: "steady_focus", label: "Steady Focus" },
+                      { id: "build_up", label: "Build-Up" },
+                      { id: "peak_hype", label: "Peak Hype" },
+                      { id: "wind_down", label: "Wind-Down" },
+                    ] as Array<{ id: SpotifyEnergyArc; label: string }>
+                  ).map((arc) => (
+                    <button
+                      key={arc.id}
+                      type="button"
+                      onClick={() => updateDjPrefs({ energyArc: arc.id })}
+                      className={`rounded-lg border px-2.5 py-1.5 text-[11px] font-semibold transition-all ${
+                        djPrefs.energyArc === arc.id
+                          ? "border-emerald-400/50 bg-emerald-500/20 text-emerald-200"
+                          : "border-white/10 bg-white/[0.04] text-white/65 hover:text-white"
+                      }`}
+                    >
+                      {arc.label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              {/* 3. Smart Intelligence Toggles */}
+              <div className="space-y-1.5">
+                <div className="text-[10px] font-semibold uppercase tracking-widest text-white/45">
+                  Curation Intelligence
+                </div>
+                <div className="flex flex-wrap gap-1.5">
+                  {[
+                    {
+                      key: "antiRecencyEnabled" as const,
+                      label: "Anti-Recency (Skip last 25)",
+                    },
+                    {
+                      key: "includeThrowbacks" as const,
+                      label: "Forgotten Throwbacks",
+                    },
+                    {
+                      key: "useSkipFeedback" as const,
+                      label: "Skip-Aware Learning",
+                    },
+                    {
+                      key: "useKiteContext" as const,
+                      label: "my day Context",
+                    },
+                  ].map((item) => {
+                    const active = Boolean(djPrefs[item.key]);
+                    return (
+                      <button
+                        key={item.key}
+                        type="button"
+                        onClick={() => updateDjPrefs({ [item.key]: !active })}
+                        className={`rounded-lg border px-2.5 py-1 text-[11px] font-medium transition-all ${
+                          active
+                            ? "border-primary/45 bg-primary/15 text-highlight"
+                            : "border-white/10 bg-white/[0.03] text-white/45 hover:text-white"
+                        }`}
+                      >
+                        {active ? "✓ " : ""}
+                        {item.label}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            </div>
+
+            {/* Row 2: Personal Taste Rules + Optional Free Last.fm Human-Graph API Key */}
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-3 pt-1 border-t border-white/10">
+              <label className="space-y-1 block">
+                <span className="text-[10px] font-semibold uppercase tracking-widest text-white/45">
+                  Custom DJ Taste Rules (Optional)
+                </span>
+                <input
+                  type="text"
+                  value={djPrefs.customPersonaNote || ""}
+                  onChange={(e) =>
+                    updateDjPrefs({ customPersonaNote: e.target.value })
+                  }
+                  placeholder='e.g. "Prefer melodic house, UK garage & chill R&B; minimal vocals while studying"'
+                  className="w-full rounded-xl border border-white/12 bg-black/45 px-3 py-2 text-xs text-white placeholder:text-white/35 focus:border-primary/60 focus:outline-none"
+                />
+              </label>
+
+              <label className="space-y-1 block">
+                <div className="flex items-center justify-between">
+                  <span className="text-[10px] font-semibold uppercase tracking-widest text-white/45">
+                    Last.fm API Key (Optional · Free Human-Graph Discovery)
+                  </span>
+                  <a
+                    href="https://www.last.fm/api/account/create"
+                    target="_blank"
+                    rel="noreferrer"
+                    className="text-[10px] text-primary hover:underline"
+                  >
+                    Get free key →
+                  </a>
+                </div>
+                <input
+                  type="password"
+                  value={djPrefs.lastFmApiKey || ""}
+                  onChange={(e) =>
+                    updateDjPrefs({ lastFmApiKey: e.target.value.trim() })
+                  }
+                  placeholder="Paste free Last.fm API key for real listener-graph similar tracks"
+                  className="w-full rounded-xl border border-white/12 bg-black/45 px-3 py-2 text-xs text-white placeholder:text-white/35 focus:border-primary/60 focus:outline-none font-mono"
+                />
+              </label>
+            </div>
           </div>
         )}
 
@@ -857,11 +1075,11 @@ export const MyPlayerView: React.FC<MyPlayerViewProps> = React.memo(
 
                   <div className="flex flex-wrap gap-1.5">
                     {[
+                      "Score my current session",
+                      "Forgotten throwbacks",
                       "Match my top taste",
-                      "Deep focus instrumental",
                       "More upbeat",
                       "Save mix as a playlist",
-                      "Like this song",
                     ].map((chip) => (
                       <button
                         key={chip}

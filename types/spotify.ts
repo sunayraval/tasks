@@ -87,6 +87,42 @@ export interface SpotifyDJTurn {
   timestamp: number;
 }
 
+export type SpotifyDiscoveryRatio = "familiar" | "balanced" | "explorer";
+export type SpotifyEnergyArc =
+  | "auto"
+  | "steady_focus"
+  | "build_up"
+  | "peak_hype"
+  | "wind_down";
+
+export interface SpotifyDJPreferences {
+  discoveryRatio: SpotifyDiscoveryRatio;
+  energyArc: SpotifyEnergyArc;
+  antiRecencyEnabled: boolean;
+  includeThrowbacks: boolean;
+  useKiteContext: boolean;
+  useSkipFeedback: boolean;
+  lastFmApiKey?: string;
+  customPersonaNote?: string;
+}
+
+export const DEFAULT_SPOTIFY_DJ_PREFS: SpotifyDJPreferences = {
+  discoveryRatio: "balanced",
+  energyArc: "auto",
+  antiRecencyEnabled: true,
+  includeThrowbacks: true,
+  useKiteContext: true,
+  useSkipFeedback: true,
+  lastFmApiKey: "",
+  customPersonaNote: "",
+};
+
+export interface SpotifySessionFeedback {
+  skipped: Array<{ name: string; artists: string }>;
+  liked: Array<{ name: string; artists: string }>;
+  completed: Array<{ name: string; artists: string }>;
+}
+
 export interface SpotifyPendingTransition {
   type: "play_tracks" | "play_playlist";
   uris?: string[];

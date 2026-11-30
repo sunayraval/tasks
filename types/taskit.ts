@@ -265,6 +265,7 @@ export interface WorkspaceConfig {
   cursingMode?: boolean;
   navPosition?: NavPosition;
   spotifyClientId?: string | null;
+  spotifyDjPrefs?: import("./spotify").SpotifyDJPreferences;
 }
 
 export type NavPosition = "left" | "top";
@@ -879,5 +880,34 @@ export function getWorkspaceConfig(profile: UserProfile): WorkspaceConfig {
     navPosition: raw.navPosition === "top" ? "top" : "left",
     spotifyClientId:
       typeof raw.spotifyClientId === "string" ? raw.spotifyClientId : null,
+    spotifyDjPrefs:
+      raw.spotifyDjPrefs && typeof raw.spotifyDjPrefs === "object"
+        ? {
+            discoveryRatio:
+              raw.spotifyDjPrefs.discoveryRatio === "familiar" ||
+              raw.spotifyDjPrefs.discoveryRatio === "explorer"
+                ? raw.spotifyDjPrefs.discoveryRatio
+                : "balanced",
+            energyArc:
+              raw.spotifyDjPrefs.energyArc === "steady_focus" ||
+              raw.spotifyDjPrefs.energyArc === "build_up" ||
+              raw.spotifyDjPrefs.energyArc === "peak_hype" ||
+              raw.spotifyDjPrefs.energyArc === "wind_down"
+                ? raw.spotifyDjPrefs.energyArc
+                : "auto",
+            antiRecencyEnabled: raw.spotifyDjPrefs.antiRecencyEnabled !== false,
+            includeThrowbacks: raw.spotifyDjPrefs.includeThrowbacks !== false,
+            useKiteContext: raw.spotifyDjPrefs.useKiteContext !== false,
+            useSkipFeedback: raw.spotifyDjPrefs.useSkipFeedback !== false,
+            lastFmApiKey:
+              typeof raw.spotifyDjPrefs.lastFmApiKey === "string"
+                ? raw.spotifyDjPrefs.lastFmApiKey
+                : "",
+            customPersonaNote:
+              typeof raw.spotifyDjPrefs.customPersonaNote === "string"
+                ? raw.spotifyDjPrefs.customPersonaNote
+                : "",
+          }
+        : undefined,
   };
 }
