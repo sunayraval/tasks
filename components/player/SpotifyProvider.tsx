@@ -885,25 +885,37 @@ export const SpotifyProvider: React.FC<SpotifyProviderProps> = ({
   }, [onShowToast]);
 
   const togglePlayPause = useCallback(async () => {
+    const nextPlaying = !playbackRef.current.isPlaying;
+    setPlayback((p) => ({ ...p, isPlaying: nextPlaying }));
+
     if (
       playerRef.current &&
       getTargetDeviceId() === sdkDeviceIdRef.current &&
       sdkReady
     ) {
-      await playerRef.current.togglePlay();
+      try {
+        await playerRef.current.togglePlay();
+      } catch {
+        const token = await getValidAccessToken();
+        if (token) {
+          if (nextPlaying) await playSpotify(token, { deviceId: getTargetDeviceId() });
+          else await pauseSpotify(token, getTargetDeviceId());
+        }
+      }
+      setTimeout(() => syncPlaybackState(), 550);
       return;
     }
+
     const token = await getValidAccessToken();
     if (!token) return;
     const devId = getTargetDeviceId();
-    if (playbackRef.current.isPlaying) {
+    if (!nextPlaying) {
       await pauseSpotify(token, devId);
-      setPlayback((p) => ({ ...p, isPlaying: false }));
     } else {
       await playSpotify(token, { deviceId: devId });
-      setPlayback((p) => ({ ...p, isPlaying: true }));
     }
-  }, [getTargetDeviceId, sdkReady, getValidAccessToken]);
+    setTimeout(() => syncPlaybackState(), 550);
+  }, [getTargetDeviceId, sdkReady, getValidAccessToken, syncPlaybackState]);
 
   const skipNext = useCallback(async () => {
     const currTrack = playbackRef.current.track;
