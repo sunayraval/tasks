@@ -235,6 +235,8 @@ export const SpotifyProvider: React.FC<SpotifyProviderProps> = ({
   authRef.current = auth;
   const playerRef = useRef<SpotifySDKPlayer | null>(null);
   const ttsAudioRef = useRef<HTMLAudioElement | null>(null);
+  const audioCtxRef = useRef<AudioContext | null>(null);
+  const audioUnlockedRef = useRef(false);
   const preDuckVolumeRef = useRef<number | null>(null);
   const pausedForVoiceRef = useRef(false);
   const blendingTrackUriRef = useRef<string | null>(null);
@@ -259,6 +261,141 @@ export const SpotifyProvider: React.FC<SpotifyProviderProps> = ({
   playlistsRef.current = playlists;
   const sdkDeviceIdRef = useRef<string | null>(null);
   sdkDeviceIdRef.current = sdkDeviceId;
+
+  // Unlock persistent HTMLAudioElement + AudioContext on the very first tap/click
+  // so iOS Safari, Android Chrome, Drive Mode, Radio Breaks & Hands-Free TTS ALWAYS play!
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    // Tiny valid 1-sample silent WAV data URI
+    const SILENT_WAV =
+      "data:audio/wav;base64,UklGRigAAABXQVZFZm10IBIAAAABAAEARKwAAIhYAQACABAAAABkYXRhAgAAAAEA";
+
+    const unlock = () => {
+      if (audioUnlockedRef.current) return;
+      try {
+        if (!ttsAudioRef.current) {
+          const el = new Audio();
+          el.setAttribute("playsinline", "true");
+          el.preload = "auto";
+          ttsAudioRef.current = el;
+        }
+        const el = ttsAudioRef.current;
+        if (el.paused && !el.src) {
+          el.src = SILENT_WAV;
+          el.volume = 0.01;
+          el.play()
+            .then(() => {
+              el.pause();
+              el.currentTime = 0;
+              el.volume = 1.0;
+              audioUnlockedRef.current = true;
+            })
+            .catch(() => {});
+        }
+        const AudioCtx =
+          window.AudioContext ||
+          (window as unknown as { webkitAudioContext?: typeof AudioContext })
+            .webkitAudioContext;
+        if (AudioCtx) {
+          if (!audioCtxRef.current) {
+            audioCtxRef.current = new AudioCtx();
+          }
+          if (audioCtxRef.current.state === "suspended") {
+            audioCtxRef.current.resume().catch(() => {});
+          }
+        }
+      } catch {}
+    };
+
+    window.addEventListener("pointerdown", unlock, { passive: true });
+    window.addEventListener("touchstart", unlock, { passive: true });
+    window.addEventListener("keydown", unlock, { passive: true });
+    return () => {
+      window.removeEventListener("pointerdown", unlock);
+      window.removeEventListener("touchstart", unlock);
+      window.removeEventListener("keydown", unlock);
+    };
+  }, []);
+
+  // Plays a TTS audio Blob reliably on iOS Safari, Android, and Desktop:
+  // 1) Reuses the persistent unlocked HTMLAudioElement
+  // 2) Falls back to Web Audio API decodeAudioData (bypasses mobile <audio> autoplay blocks!)
+  const playTtsBlobReliably = useCallback(async (blob: Blob): Promise<boolean> => {
+    if (blob.size < 200 || typeof window === "undefined") return false;
+
+    // Attempt 1: Persistent unlocked HTMLAudioElement
+    try {
+      if (!ttsAudioRef.current) {
+        const el = new Audio();
+        el.setAttribute("playsinline", "true");
+        ttsAudioRef.current = el;
+      }
+      const audio = ttsAudioRef.current;
+      audio.pause();
+      const url = URL.createObjectURL(blob);
+      audio.src = url;
+      audio.volume = 1.0;
+
+      const played = await new Promise<boolean>((resolve) => {
+        let settled = false;
+        const finish = (ok: boolean) => {
+          if (settled) return;
+          settled = true;
+          audio.onended = null;
+          audio.onerror = null;
+          URL.revokeObjectURL(url);
+          resolve(ok);
+        };
+        const safety = setTimeout(() => finish(true), 16000);
+        audio.onended = () => {
+          clearTimeout(safety);
+          finish(true);
+        };
+        audio.onerror = () => {
+          clearTimeout(safety);
+          finish(false);
+        };
+        audio.play().catch(() => {
+          clearTimeout(safety);
+          finish(false);
+        });
+      });
+
+      if (played) return true;
+    } catch {}
+
+    // Attempt 2: Unlocked Web Audio API AudioContext.decodeAudioData (works on iOS even when <audio> is blocked!)
+    try {
+      const AudioCtx =
+        window.AudioContext ||
+        (window as unknown as { webkitAudioContext?: typeof AudioContext })
+          .webkitAudioContext;
+      if (!AudioCtx) return false;
+      if (!audioCtxRef.current) {
+        audioCtxRef.current = new AudioCtx();
+      }
+      const ctx = audioCtxRef.current;
+      if (ctx.state === "suspended") {
+        await ctx.resume();
+      }
+      const arrBuf = await blob.arrayBuffer();
+      const decoded = await ctx.decodeAudioData(arrBuf.slice(0));
+      await new Promise<void>((resolve) => {
+        const src = ctx.createBufferSource();
+        src.buffer = decoded;
+        src.connect(ctx.destination);
+        const safety = setTimeout(resolve, Math.min(16000, decoded.duration * 1000 + 800));
+        src.onended = () => {
+          clearTimeout(safety);
+          resolve();
+        };
+        src.start(0);
+      });
+      return true;
+    } catch {
+      return false;
+    }
+  }, []);
 
   const buildKiteContextString = useCallback((): string => {
     const now = new Date();
@@ -1249,14 +1386,6 @@ export const SpotifyProvider: React.FC<SpotifyProviderProps> = ({
           await rampVolume(savedVol, 16, 420);
         }
 
-        if (ttsAudioRef.current) {
-          try {
-            ttsAudioRef.current.pause();
-            ttsAudioRef.current.src = "";
-          } catch {}
-          ttsAudioRef.current = null;
-        }
-
         setDjSpeaking(true);
         try {
           const nvKey =
@@ -1276,35 +1405,8 @@ export const SpotifyProvider: React.FC<SpotifyProviderProps> = ({
           if (ttsRes.ok) {
             const blob = await ttsRes.blob();
             if (blob.size > 200) {
-              const url = URL.createObjectURL(blob);
-              await new Promise<void>((resolve) => {
-                const audio = new Audio(url);
-                ttsAudioRef.current = audio;
-                let done = false;
-                const finish = () => {
-                  if (done) return;
-                  done = true;
-                  URL.revokeObjectURL(url);
-                  if (ttsAudioRef.current === audio) {
-                    ttsAudioRef.current = null;
-                  }
-                  resolve();
-                };
-                const safetyTimer = setTimeout(finish, 12000);
-                audio.onended = () => {
-                  clearTimeout(safetyTimer);
-                  finish();
-                };
-                audio.onerror = () => {
-                  clearTimeout(safetyTimer);
-                  finish();
-                };
-                audio.play().catch(() => {
-                  clearTimeout(safetyTimer);
-                  finish();
-                });
-              });
-              return;
+              const ok = await playTtsBlobReliably(blob);
+              if (ok) return;
             }
           }
 
@@ -1460,6 +1562,7 @@ export const SpotifyProvider: React.FC<SpotifyProviderProps> = ({
       voiceReplyEnabled,
       djVoice,
       rampVolume,
+      playTtsBlobReliably,
       buildKiteContextString,
       onShowToast,
       refreshLibraryAndQueue,
@@ -1615,10 +1718,17 @@ export const SpotifyProvider: React.FC<SpotifyProviderProps> = ({
     const wasPlaying = playbackRef.current.isPlaying;
 
     try {
-      // 1) Smoothly fade down & pause at the outro so the song doesn't awkwardly advance mid-sentence
-      if (wasPlaying && playerRef.current) {
-        await rampVolume(savedVol, 12, 420);
-        await playerRef.current.togglePlay().catch(() => {});
+      const token = await getValidAccessToken();
+      const devId = getTargetDeviceId();
+
+      // 1) Smoothly fade down & pause at the outro (works on BOTH Desktop SDK & Mobile Spotify Connect!)
+      if (wasPlaying) {
+        if (playerRef.current && devId === sdkDeviceIdRef.current && sdkReady) {
+          await rampVolume(savedVol, 12, 420);
+          await playerRef.current.togglePlay().catch(() => {});
+        } else if (token) {
+          await pauseSpotify(token, devId);
+        }
       }
 
       // 2) Generate personalized 8-10s radio script referencing the finished track + upcoming set
@@ -1653,7 +1763,7 @@ export const SpotifyProvider: React.FC<SpotifyProviderProps> = ({
       setLastDjMessage(script);
       onShowToast(`📻 Kite Radio: ${script}`);
 
-      // 3) Stream the radio break via NVIDIA NIM Zero-Shot / Magpie TTS (with Web Speech fallback)
+      // 3) Stream the radio break via unlocked persistent audio / Web Audio API (works on iOS & Android!)
       setDjSpeaking(true);
       try {
         const nvKey =
@@ -1672,33 +1782,7 @@ export const SpotifyProvider: React.FC<SpotifyProviderProps> = ({
         if (ttsRes.ok) {
           const blob = await ttsRes.blob();
           if (blob.size > 200) {
-            const url = URL.createObjectURL(blob);
-            await new Promise<void>((resolve) => {
-              const audio = new Audio(url);
-              ttsAudioRef.current = audio;
-              let done = false;
-              const finish = () => {
-                if (done) return;
-                done = true;
-                URL.revokeObjectURL(url);
-                if (ttsAudioRef.current === audio) ttsAudioRef.current = null;
-                resolve();
-              };
-              const safety = setTimeout(finish, 16000);
-              audio.onended = () => {
-                clearTimeout(safety);
-                finish();
-              };
-              audio.onerror = () => {
-                clearTimeout(safety);
-                finish();
-              };
-              audio.play().catch(() => {
-                clearTimeout(safety);
-                finish();
-              });
-            });
-            playedAudio = true;
+            playedAudio = await playTtsBlobReliably(blob);
           }
         }
         if (!playedAudio && typeof window !== "undefined" && "speechSynthesis" in window) {
@@ -1729,14 +1813,18 @@ export const SpotifyProvider: React.FC<SpotifyProviderProps> = ({
       // 4) Reset counter & drop smoothly into the next track!
       setTracksPlayedSinceBreak(0);
       await skipNext();
-      if (playerRef.current) {
+      if (playerRef.current && devId === sdkDeviceIdRef.current && sdkReady) {
         await rampVolume(20, savedVol, 700);
       }
     } finally {
       radioBreakRunningRef.current = false;
     }
   }, [
+    getValidAccessToken,
+    getTargetDeviceId,
+    sdkReady,
     rampVolume,
+    playTtsBlobReliably,
     buildKiteContextString,
     effectiveApiKey,
     workspaceConfig.aiProvider,
