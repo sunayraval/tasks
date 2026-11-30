@@ -95,6 +95,7 @@ export async function getUserPlaylists(
       description?: string;
       images?: Array<{ url?: string }>;
       tracks?: { total?: number };
+      items?: { total?: number };
       owner?: { display_name?: string };
     }): SpotifyPlaylist => ({
       id: p.id,
@@ -102,7 +103,8 @@ export async function getUserPlaylists(
       name: p.name,
       description: p.description || "",
       imageUrl: p.images?.[0]?.url || "",
-      trackCount: p.tracks?.total || 0,
+      // Spotify 2026 Dev Mode renamed `tracks` -> `items` on playlist objects
+      trackCount: Number(p.items?.total ?? p.tracks?.total ?? 0),
       ownerName: p.owner?.display_name,
     })
   );
@@ -113,17 +115,26 @@ export async function getPlaylistTracks(
   playlistId: string,
   limit = 35
 ): Promise<SpotifyTrack[]> {
-  const res = await spotifyFetch(
+  const safeLimit = Math.min(50, Math.max(1, limit));
+  // Spotify 2026 Dev Mode renamed /playlists/{id}/tracks -> /playlists/{id}/items (with `item` field)
+  let res = await spotifyFetch(
     accessToken,
-    `/playlists/${encodeURIComponent(playlistId)}/tracks?limit=${limit}`
+    `/playlists/${encodeURIComponent(playlistId)}/items?limit=${safeLimit}`
   );
+  if (!res.ok) {
+    res = await spotifyFetch(
+      accessToken,
+      `/playlists/${encodeURIComponent(playlistId)}/tracks?limit=${safeLimit}`
+    );
+  }
   if (!res.ok) return [];
   const data = await res.json();
-  const items = Array.isArray(data?.items) ? data.items : [];
-  return items
-    .map((i: { track?: RawSpotifyTrack }) =>
-      i.track ? normalizeSpotifyTrack(i.track) : null
-    )
+  const entries = Array.isArray(data?.items) ? data.items : [];
+  return entries
+    .map((entry: { item?: RawSpotifyTrack; track?: RawSpotifyTrack }) => {
+      const raw = entry.item || entry.track;
+      return raw ? normalizeSpotifyTrack(raw) : null;
+    })
     .filter((t: SpotifyTrack | null): t is SpotifyTrack => t !== null);
 }
 
@@ -592,14 +603,24 @@ export async function createSpotifyPlaylistWithTracks(
   if (!createRes.ok) return { ok: false };
   const created = await createRes.json();
   if (created?.id && trackUris.length > 0) {
-    await spotifyFetch(
+    const addRes = await spotifyFetch(
       accessToken,
-      `/playlists/${encodeURIComponent(created.id)}/tracks`,
+      `/playlists/${encodeURIComponent(created.id)}/items`,
       {
         method: "POST",
         body: JSON.stringify({ uris: trackUris.slice(0, 50) }),
       }
     );
+    if (!addRes.ok) {
+      await spotifyFetch(
+        accessToken,
+        `/playlists/${encodeURIComponent(created.id)}/tracks`,
+        {
+          method: "POST",
+          body: JSON.stringify({ uris: trackUris.slice(0, 50) }),
+        }
+      );
+    }
   }
   return {
     ok: true,

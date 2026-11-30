@@ -85,6 +85,7 @@ interface SpotifyContextValue {
   devices: SpotifyDevice[];
   playlists: SpotifyPlaylist[];
   queue: SpotifyTrack[];
+  queueDirty: boolean;
   likedTrackIds: Record<string, boolean>;
   djBusy: boolean;
   djSpeaking: boolean;
@@ -114,6 +115,9 @@ interface SpotifyContextValue {
   playTrack: (track: SpotifyTrack, queueUris?: string[]) => Promise<void>;
   playPlaylist: (playlistUri: string) => Promise<void>;
   enqueueTrack: (track: SpotifyTrack) => Promise<void>;
+  reorderQueue: (fromIndex: number, toIndex: number) => void;
+  removeFromQueue: (index: number) => void;
+  clearQueue: () => void;
   toggleLikeTrack: (trackId: string, trackName?: string) => Promise<void>;
   togglePlayPause: () => Promise<void>;
   skipNext: () => Promise<void>;
@@ -175,6 +179,7 @@ export const SpotifyProvider: React.FC<SpotifyProviderProps> = ({
   const [devices, setDevices] = useState<SpotifyDevice[]>([]);
   const [playlists, setPlaylists] = useState<SpotifyPlaylist[]>([]);
   const [queue, setQueue] = useState<SpotifyTrack[]>([]);
+  const [queueDirty, setQueueDirty] = useState(false);
   const [likedTrackIds, setLikedTrackIds] = useState<Record<string, boolean>>({});
   const [djBusy, setDjBusy] = useState(false);
   const [djSpeaking, setDjSpeaking] = useState(false);
@@ -193,6 +198,10 @@ export const SpotifyProvider: React.FC<SpotifyProviderProps> = ({
   const ttsAudioRef = useRef<HTMLAudioElement | null>(null);
   const preDuckVolumeRef = useRef<number | null>(null);
   const blendingTrackUriRef = useRef<string | null>(null);
+  const queueRef = useRef<SpotifyTrack[]>([]);
+  queueRef.current = queue;
+  const queueDirtyRef = useRef(false);
+  queueDirtyRef.current = queueDirty;
   const djHistoryRef = useRef<SpotifyDJTurn[]>([]);
   djHistoryRef.current = djHistory;
   const playbackRef = useRef(playback);
@@ -275,7 +284,9 @@ export const SpotifyProvider: React.FC<SpotifyProviderProps> = ({
     ]);
     setPlaylists(pls);
     setDevices(devs);
-    setQueue(qData.queue);
+    if (!queueDirtyRef.current) {
+      setQueue(qData.queue);
+    }
     if (qData.current && !playbackRef.current.track) {
       setPlayback((prev) => ({
         ...prev,
@@ -402,7 +413,7 @@ export const SpotifyProvider: React.FC<SpotifyProviderProps> = ({
               albumArt: nt.album?.images?.[0]?.url || "",
               durationMs: nt.duration_ms || 0,
             }));
-          if (nextMapped.length > 0) {
+          if (nextMapped.length > 0 && !queueDirtyRef.current) {
             setQueue(nextMapped);
           }
         }
@@ -518,7 +529,22 @@ export const SpotifyProvider: React.FC<SpotifyProviderProps> = ({
             playbackRef.current.isPlaying &&
             playbackRef.current.track?.uri === trackUri
           ) {
-            await playerRef.current.nextTrack();
+            if (queueDirtyRef.current && queueRef.current.length > 0) {
+              const token = await getValidAccessToken();
+              const nextQueue = [...queueRef.current];
+              if (token) {
+                setQueueDirty(false);
+                setQueue(nextQueue.slice(1));
+                await playSpotify(token, {
+                  deviceId: sdkDeviceIdRef.current,
+                  uris: nextQueue.map((t) => t.uri),
+                });
+              } else {
+                await playerRef.current.nextTrack();
+              }
+            } else {
+              await playerRef.current.nextTrack();
+            }
             await new Promise((r) => setTimeout(r, 320));
             await rampVolume(10, targetVol, 2200);
           } else if (playerRef.current) {
@@ -690,6 +716,36 @@ export const SpotifyProvider: React.FC<SpotifyProviderProps> = ({
     [getValidAccessToken, getTargetDeviceId, onShowToast, refreshLibraryAndQueue]
   );
 
+  const reorderQueue = useCallback((fromIndex: number, toIndex: number) => {
+    setQueue((prev) => {
+      if (
+        fromIndex < 0 ||
+        toIndex < 0 ||
+        fromIndex >= prev.length ||
+        toIndex >= prev.length ||
+        fromIndex === toIndex
+      ) {
+        return prev;
+      }
+      const next = [...prev];
+      const [moved] = next.splice(fromIndex, 1);
+      next.splice(toIndex, 0, moved);
+      return next;
+    });
+    setQueueDirty(true);
+  }, []);
+
+  const removeFromQueue = useCallback((index: number) => {
+    setQueue((prev) => prev.filter((_, idx) => idx !== index));
+    setQueueDirty(true);
+  }, []);
+
+  const clearQueue = useCallback(() => {
+    setQueue([]);
+    setQueueDirty(true);
+    onShowToast("Cleared Up Next queue");
+  }, [onShowToast]);
+
   const togglePlayPause = useCallback(async () => {
     if (
       playerRef.current &&
@@ -712,6 +768,28 @@ export const SpotifyProvider: React.FC<SpotifyProviderProps> = ({
   }, [getTargetDeviceId, sdkReady, getValidAccessToken]);
 
   const skipNext = useCallback(async () => {
+    if (queueDirtyRef.current && queueRef.current.length > 0) {
+      const token = await getValidAccessToken();
+      if (token) {
+        const nextQueue = [...queueRef.current];
+        const devId = getTargetDeviceId();
+        setQueueDirty(false);
+        setQueue(nextQueue.slice(1));
+        setPlayback((prev) => ({
+          ...prev,
+          isPlaying: true,
+          track: nextQueue[0],
+          positionMs: 0,
+          durationMs: nextQueue[0].durationMs,
+        }));
+        await playSpotify(token, {
+          deviceId: devId,
+          uris: nextQueue.map((t) => t.uri),
+        });
+        setTimeout(() => refreshLibraryAndQueue(), 900);
+        return;
+      }
+    }
     if (
       playerRef.current &&
       getTargetDeviceId() === sdkDeviceIdRef.current &&
@@ -1186,6 +1264,7 @@ export const SpotifyProvider: React.FC<SpotifyProviderProps> = ({
         devices,
         playlists,
         queue,
+        queueDirty,
         likedTrackIds,
         djBusy,
         djSpeaking,
@@ -1213,6 +1292,9 @@ export const SpotifyProvider: React.FC<SpotifyProviderProps> = ({
         playTrack,
         playPlaylist,
         enqueueTrack,
+        reorderQueue,
+        removeFromQueue,
+        clearQueue,
         toggleLikeTrack,
         togglePlayPause,
         skipNext,

@@ -22,12 +22,15 @@ import {
   searchSpotifyTracks,
 } from "@/utils/spotify/api";
 import {
+  ArrowDown,
+  ArrowUp,
   AudioWaveform,
   Check,
   Clock,
   Copy,
   Disc3,
   Flame,
+  GripVertical,
   Heart,
   Laptop2,
   ListMusic,
@@ -46,9 +49,11 @@ import {
   SkipBack,
   SkipForward,
   Sparkles,
+  Trash2,
   Unlink,
   Volume2,
   VolumeX,
+  X,
 } from "lucide-react";
 
 interface MyPlayerViewProps {
@@ -79,6 +84,7 @@ export const MyPlayerView: React.FC<MyPlayerViewProps> = React.memo(
       devices,
       playlists,
       queue,
+      queueDirty,
       likedTrackIds,
       djBusy,
       djSpeaking,
@@ -106,6 +112,9 @@ export const MyPlayerView: React.FC<MyPlayerViewProps> = React.memo(
       playTrack,
       playPlaylist,
       enqueueTrack,
+      reorderQueue,
+      removeFromQueue,
+      clearQueue,
       toggleLikeTrack,
       togglePlayPause,
       skipNext,
@@ -117,6 +126,8 @@ export const MyPlayerView: React.FC<MyPlayerViewProps> = React.memo(
       selectDevice,
       executeDJCommand,
     } = useSpotify();
+
+    const [dragQueueIdx, setDragQueueIdx] = useState<number | null>(null);
 
     // Setup state
     const [clientIdDraft, setClientIdDraft] = useState(
@@ -1173,23 +1184,44 @@ export const MyPlayerView: React.FC<MyPlayerViewProps> = React.memo(
               </div>
             </div>
 
-            {/* Interactive Up Next Queue */}
+            {/* Editable & Draggable Up Next Queue */}
             <div className="border-t border-white/10 pt-3 flex-1 min-h-0 space-y-2">
-              <div className="flex items-center justify-between">
-                <span className="text-[10px] font-semibold uppercase tracking-widest text-white/45">
-                  Up Next ({queue.length})
-                </span>
+              <div className="flex items-center justify-between gap-2">
+                <div className="flex items-center gap-1.5">
+                  <span className="text-[10px] font-semibold uppercase tracking-widest text-white/45">
+                    Up Next ({queue.length})
+                  </span>
+                  {queueDirty && (
+                    <span
+                      className="rounded-full bg-emerald-500/20 border border-emerald-400/35 px-1.5 py-0.5 text-[9px] font-semibold text-emerald-200"
+                      title="Your edited queue order will automatically play next"
+                    >
+                      Edited
+                    </span>
+                  )}
+                </div>
                 {queue.length > 0 && (
-                  <button
-                    type="button"
-                    onClick={() =>
-                      executeDJCommand("Save my current mix as a playlist")
-                    }
-                    className="text-[10px] text-primary hover:underline font-medium"
-                    title="Ask Kite DJ to save this mix as a Spotify playlist"
-                  >
-                    Save as playlist
-                  </button>
+                  <div className="flex items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() =>
+                        executeDJCommand("Save my current mix as a playlist")
+                      }
+                      className="text-[10px] text-primary hover:underline font-medium"
+                      title="Save this queue as a Spotify playlist"
+                    >
+                      Save
+                    </button>
+                    <button
+                      type="button"
+                      onClick={clearQueue}
+                      className="text-[10px] text-white/45 hover:text-rose-300 inline-flex items-center gap-0.5 transition-colors"
+                      title="Clear queue"
+                    >
+                      <Trash2 className="w-2.5 h-2.5" />
+                      Clear
+                    </button>
+                  </div>
                 )}
               </div>
 
@@ -1199,37 +1231,92 @@ export const MyPlayerView: React.FC<MyPlayerViewProps> = React.memo(
                 </p>
               ) : (
                 <div className="space-y-1">
-                  {queue.slice(0, 12).map((qTrack, idx) => (
-                    <button
+                  {queue.slice(0, 15).map((qTrack, idx) => (
+                    <div
                       key={`${qTrack.uri}-${idx}`}
-                      type="button"
-                      onClick={() =>
-                        playTrack(
-                          qTrack,
-                          queue.slice(idx, idx + 12).map((t) => t.uri)
-                        )
-                      }
-                      className="w-full group flex items-center gap-2 rounded-lg px-1.5 py-1 hover:bg-white/[0.07] text-left transition-colors"
-                      title={`Jump to ${qTrack.name}`}
+                      draggable
+                      onDragStart={() => setDragQueueIdx(idx)}
+                      onDragOver={(e) => e.preventDefault()}
+                      onDrop={() => {
+                        if (dragQueueIdx !== null && dragQueueIdx !== idx) {
+                          reorderQueue(dragQueueIdx, idx);
+                        }
+                        setDragQueueIdx(null);
+                      }}
+                      onDragEnd={() => setDragQueueIdx(null)}
+                      className={`group flex items-center gap-1.5 rounded-lg px-1.5 py-1 transition-colors ${
+                        dragQueueIdx === idx
+                          ? "bg-primary/20 border border-primary/40 opacity-70"
+                          : "hover:bg-white/[0.07] border border-transparent"
+                      }`}
                     >
-                      {qTrack.albumArt ? (
-                        <img
-                          src={qTrack.albumArt}
-                          alt={qTrack.name}
-                          className="w-7 h-7 rounded object-cover shrink-0"
-                        />
-                      ) : (
-                        <div className="w-7 h-7 rounded bg-white/10 shrink-0" />
-                      )}
-                      <div className="min-w-0 flex-1">
-                        <div className="text-[11px] font-medium text-white/90 group-hover:text-emerald-300 truncate">
-                          {qTrack.name}
+                      <span
+                        className="text-white/25 group-hover:text-white/55 cursor-grab active:cursor-grabbing shrink-0"
+                        title="Drag to reorder"
+                      >
+                        <GripVertical className="w-3 h-3" />
+                      </span>
+
+                      <button
+                        type="button"
+                        onClick={() =>
+                          playTrack(
+                            qTrack,
+                            queue.slice(idx, idx + 15).map((t) => t.uri)
+                          )
+                        }
+                        className="flex items-center gap-2 flex-1 min-w-0 text-left"
+                        title={`Play ${qTrack.name} now`}
+                      >
+                        {qTrack.albumArt ? (
+                          <img
+                            src={qTrack.albumArt}
+                            alt={qTrack.name}
+                            className="w-7 h-7 rounded object-cover shrink-0"
+                          />
+                        ) : (
+                          <div className="w-7 h-7 rounded bg-white/10 shrink-0" />
+                        )}
+                        <div className="min-w-0 flex-1">
+                          <div className="text-[11px] font-medium text-white/90 group-hover:text-emerald-300 truncate">
+                            {qTrack.name}
+                          </div>
+                          <div className="text-[10px] text-white/45 truncate">
+                            {qTrack.artists.join(", ")}
+                          </div>
                         </div>
-                        <div className="text-[10px] text-white/45 truncate">
-                          {qTrack.artists.join(", ")}
-                        </div>
+                      </button>
+
+                      {/* Hover Queue Controls: Move Up, Move Down, Delete */}
+                      <div className="opacity-0 group-hover:opacity-100 flex items-center gap-0.5 transition-opacity shrink-0">
+                        <button
+                          type="button"
+                          disabled={idx === 0}
+                          onClick={() => reorderQueue(idx, idx - 1)}
+                          className="p-0.5 rounded hover:bg-white/15 text-white/55 hover:text-white disabled:opacity-25"
+                          title="Move up"
+                        >
+                          <ArrowUp className="w-3 h-3" />
+                        </button>
+                        <button
+                          type="button"
+                          disabled={idx === queue.length - 1}
+                          onClick={() => reorderQueue(idx, idx + 1)}
+                          className="p-0.5 rounded hover:bg-white/15 text-white/55 hover:text-white disabled:opacity-25"
+                          title="Move down"
+                        >
+                          <ArrowDown className="w-3 h-3" />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => removeFromQueue(idx)}
+                          className="p-0.5 rounded hover:bg-rose-500/25 text-white/50 hover:text-rose-300"
+                          title="Remove from queue"
+                        >
+                          <X className="w-3 h-3" />
+                        </button>
                       </div>
-                    </button>
+                    </div>
                   ))}
                 </div>
               )}
