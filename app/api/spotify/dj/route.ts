@@ -856,7 +856,7 @@ CURATION CRAFT RULES:
           tools,
           maxSteps: 7,
           temperature: 0.45,
-          maxTokens: 320,
+          maxTokens: 1200,
           abortSignal: AbortSignal.timeout(28000),
         });
         finalMessage = tightenDJTransitionLine(res.text || "");
@@ -870,9 +870,10 @@ CURATION CRAFT RULES:
         apiKey: effectiveKey,
         compatibility: "compatible",
       });
+      // Non-thinking Llama 3.3 70B first for fast, reliable multi-step tool calling
       const candidates = [
-        "nvidia/nemotron-3.5-lightning-30b-a3b",
         "meta/llama-3.3-70b-instruct",
+        "nvidia/nemotron-3.5-lightning-30b-a3b",
         nvidiaModel || DEFAULT_NVIDIA_MODEL,
       ].filter((m, idx, arr) => Boolean(m) && arr.indexOf(m) === idx);
 
@@ -885,15 +886,92 @@ CURATION CRAFT RULES:
             tools,
             maxSteps: 7,
             temperature: 0.45,
-            maxTokens: 320,
+            maxTokens: 1200,
             abortSignal: AbortSignal.timeout(28000),
           });
           finalMessage = tightenDJTransitionLine(res.text || "");
           succeeded = true;
-          break;
+          // If this model didn't invoke any playback/queue tool, try the next candidate before giving up
+          if (lastAction !== "none") {
+            break;
+          }
         } catch (err) {
           lastErr = err;
         }
+      }
+    }
+
+    // Guaranteed Action Safety Net: if the LLM stopped before calling play_tracks/queue_tracks,
+    // use discovered tracks (or a fresh Spotify search) so DJ NEVER says "Done." without playing music!
+    if (lastAction === "none") {
+      let candidatesList = Array.from(trackCatalog.values());
+      if (candidatesList.length === 0) {
+        const cleanedQuery = prompt
+          .replace(
+            /^(?:please\s+)?(?:can you\s+)?(?:hey\s+kite\s+)?(?:play|put on|queue(?:\s+up)?|find|add|spin|give me)\s+/i,
+            ""
+          )
+          .replace(/\b(?:some|a few|to (?:my |the )?queue|on spotify)\b/gi, " ")
+          .replace(/\s+/g, " ")
+          .trim();
+        const found = await searchSpotifyTracks(
+          spotifyAccessToken,
+          cleanedQuery || prompt,
+          10
+        );
+        registerTracks(found);
+        candidatesList = found;
+      }
+
+      const fresh = dedupeUris(
+        candidatesList.map((t) => t.uri),
+        false
+      ).slice(0, 6);
+
+      if (fresh.length > 0) {
+        const wantsQueue =
+          /\b(queue|add to queue|up next)\b/i.test(prompt) && isCurrentlyPlaying;
+
+        if (wantsQueue) {
+          const firstOk = await queueSpotifyTrack(
+            spotifyAccessToken,
+            fresh[0].uri,
+            deviceId
+          );
+          if (firstOk) {
+            for (let i = 1; i < fresh.length; i++) {
+              await queueSpotifyTrack(spotifyAccessToken, fresh[i].uri, deviceId);
+            }
+            lastAction = "queue_tracks";
+            queuedTracksList.push(...fresh);
+          }
+        }
+
+        if (lastAction === "none") {
+          lastAction = "play_tracks";
+          nowPlayingTrack = fresh[0];
+          queuedTracksList.length = 0;
+          queuedTracksList.push(...fresh.slice(1));
+          if (deferPlayback) {
+            pendingTransition = {
+              type: "play_tracks",
+              uris: fresh.map((t) => t.uri),
+            };
+          } else {
+            const ok = await playSpotify(spotifyAccessToken, {
+              deviceId,
+              uris: fresh.map((t) => t.uri),
+            });
+            if (!ok && deviceId) {
+              await transferSpotifyPlayback(spotifyAccessToken, deviceId, false);
+              await playSpotify(spotifyAccessToken, {
+                deviceId,
+                uris: fresh.map((t) => t.uri),
+              });
+            }
+          }
+        }
+        succeeded = true;
       }
     }
 
@@ -916,7 +994,7 @@ CURATION CRAFT RULES:
           }.`
         : queuedTracksList.length > 0
         ? `Queued ${queuedTracksList.length} fresh tracks up next.`
-        : "Done.";
+        : "Updated Spotify playback.";
 
     return NextResponse.json({
       success: true,
