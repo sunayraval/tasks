@@ -197,9 +197,7 @@ export const SpotifyProvider: React.FC<SpotifyProviderProps> = ({
   const [djHistory, setDjHistory] = useState<SpotifyDJTurn[]>([]);
   const [handsFreeEnabled, setHandsFreeEnabled] = useState(false);
   const [voiceReplyEnabled, setVoiceReplyEnabled] = useState(true);
-  const [djVoice, setDjVoice] = useState<SpotifyDJVoice>(
-    "Magpie-Multilingual.EN-US.Leo"
-  );
+  const [djVoice, setDjVoice] = useState<SpotifyDJVoice>("Kite-DJ-ZeroShot");
   const [blendSeconds, setBlendSeconds] = useState<0 | 4 | 6 | 8>(0);
   const [infiniteRadio, setInfiniteRadio] = useState(true);
   const [autoRefilling, setAutoRefilling] = useState(false);
