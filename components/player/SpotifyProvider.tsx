@@ -1370,7 +1370,7 @@ export const SpotifyProvider: React.FC<SpotifyProviderProps> = ({
         return { success: true, action: "volume", message: msg };
       }
 
-      // Helper: stream NVIDIA NIM Magpie-TTS voiceover with buttery cosine fade-down & fade-up
+      // Helper: stream NVIDIA NIM Magpie-TTS voiceover cleanly on local SDK OR remote Bluetooth/Spotify Connect
       const streamNimTtsAndWait = async (
         text: string,
         hasTransitionAfter: boolean
@@ -1379,11 +1379,23 @@ export const SpotifyProvider: React.FC<SpotifyProviderProps> = ({
         if (!clean) return;
 
         const savedVol = playbackRef.current.volumePercent;
-        const shouldDuck = Boolean(
-          playerRef.current && playbackRef.current.isPlaying
+        const devId = getTargetDeviceId();
+        const isLocalSdkActive = Boolean(
+          playerRef.current && devId === sdkDeviceIdRef.current && sdkReady
         );
-        if (shouldDuck) {
-          await rampVolume(savedVol, 16, 420);
+        const wasPlaying = playbackRef.current.isPlaying;
+        let pausedRemoteConnect = false;
+
+        if (wasPlaying) {
+          if (isLocalSdkActive) {
+            await rampVolume(savedVol, 16, 420);
+          } else {
+            // Streaming to a remote Bluetooth / Spotify Connect device: pause cleanly so DJ voice isn't drowned out
+            await pauseSpotify(token, devId).catch(() => {});
+            pausedRemoteConnect = true;
+            // Give Bluetooth speaker / car stereo ~200ms to clear audio focus so first word isn't clipped
+            await new Promise((r) => setTimeout(r, 200));
+          }
         }
 
         setDjSpeaking(true);
@@ -1437,8 +1449,12 @@ export const SpotifyProvider: React.FC<SpotifyProviderProps> = ({
           });
         } finally {
           setDjSpeaking(false);
-          if (shouldDuck && !hasTransitionAfter) {
-            rampVolume(16, savedVol, 700).catch(() => {});
+          if (wasPlaying && !hasTransitionAfter) {
+            if (isLocalSdkActive) {
+              rampVolume(16, savedVol, 700).catch(() => {});
+            } else if (pausedRemoteConnect) {
+              playSpotify(token, { deviceId: devId }).catch(() => {});
+            }
           }
         }
       };
@@ -1555,6 +1571,7 @@ export const SpotifyProvider: React.FC<SpotifyProviderProps> = ({
       skipPrev,
       changeVolume,
       getTargetDeviceId,
+      sdkReady,
       effectiveApiKey,
       workspaceConfig.aiProvider,
       workspaceConfig.nvidiaModel,
@@ -1586,13 +1603,20 @@ export const SpotifyProvider: React.FC<SpotifyProviderProps> = ({
     enabled: handsFreeEnabled && Boolean(auth?.accessToken) && !djSpeaking,
     geminiApiKey: geminiKeyForVoice,
     onWakeDetected: () => {
-      // Cleanly pause/mute playback while capturing voice so car/laptop mic hears YOU cleanly with zero conflict
-      if (playerRef.current && playbackRef.current.isPlaying) {
+      // Cleanly pause playback on BOTH local SDK and remote Bluetooth/Spotify Connect devices while listening
+      if (playbackRef.current.isPlaying) {
         pausedForVoiceRef.current = true;
         preDuckVolumeRef.current = playbackRef.current.volumePercent;
-        playerRef.current.togglePlay().catch(() => {
-          rampVolume(playbackRef.current.volumePercent, 10, 200).catch(() => {});
-        });
+        const devId = getTargetDeviceId();
+        if (playerRef.current && devId === sdkDeviceIdRef.current && sdkReady) {
+          playerRef.current.togglePlay().catch(() => {
+            rampVolume(playbackRef.current.volumePercent, 10, 200).catch(() => {});
+          });
+        } else {
+          getValidAccessToken().then((t) => {
+            if (t) pauseSpotify(t, devId).catch(() => {});
+          });
+        }
       }
     },
     onCommandCaptured: async (cmd) => {
@@ -1607,10 +1631,17 @@ export const SpotifyProvider: React.FC<SpotifyProviderProps> = ({
       }
     },
     onEndListeningWindow: () => {
-      if (pausedForVoiceRef.current && playerRef.current) {
+      if (pausedForVoiceRef.current) {
         pausedForVoiceRef.current = false;
-        if (!playbackRef.current.isPlaying) {
-          playerRef.current.togglePlay().catch(() => {});
+        const devId = getTargetDeviceId();
+        if (playerRef.current && devId === sdkDeviceIdRef.current && sdkReady) {
+          if (!playbackRef.current.isPlaying) {
+            playerRef.current.togglePlay().catch(() => {});
+          }
+        } else {
+          getValidAccessToken().then((t) => {
+            if (t) playSpotify(t, { deviceId: devId }).catch(() => {});
+          });
         }
       }
       if (preDuckVolumeRef.current !== null && playerRef.current) {
