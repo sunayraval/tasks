@@ -102,6 +102,9 @@ interface SpotifyContextValue {
   setDjVoice: (v: SpotifyDJVoice) => void;
   blendSeconds: 0 | 4 | 6 | 8;
   setBlendSeconds: (s: 0 | 4 | 6 | 8) => void;
+  infiniteRadio: boolean;
+  setInfiniteRadio: (v: boolean) => void;
+  autoRefilling: boolean;
   // Hands-free wake-word DJ
   handsFreeEnabled: boolean;
   setHandsFreeEnabled: (v: boolean) => void;
@@ -197,7 +200,9 @@ export const SpotifyProvider: React.FC<SpotifyProviderProps> = ({
   const [djVoice, setDjVoice] = useState<SpotifyDJVoice>(
     "Magpie-Multilingual.EN-US.Leo"
   );
-  const [blendSeconds, setBlendSeconds] = useState<0 | 4 | 6 | 8>(6);
+  const [blendSeconds, setBlendSeconds] = useState<0 | 4 | 6 | 8>(0);
+  const [infiniteRadio, setInfiniteRadio] = useState(true);
+  const [autoRefilling, setAutoRefilling] = useState(false);
   const [sessionFeedback, setSessionFeedback] = useState<SpotifySessionFeedback>({
     skipped: [],
     liked: [],
@@ -227,7 +232,10 @@ export const SpotifyProvider: React.FC<SpotifyProviderProps> = ({
   const playerRef = useRef<SpotifySDKPlayer | null>(null);
   const ttsAudioRef = useRef<HTMLAudioElement | null>(null);
   const preDuckVolumeRef = useRef<number | null>(null);
+  const pausedForVoiceRef = useRef(false);
   const blendingTrackUriRef = useRef<string | null>(null);
+  const autoRefillTrackUriRef = useRef<string | null>(null);
+  const autoRefillingRef = useRef(false);
   const completedTrackedUriRef = useRef<string | null>(null);
   const sessionFeedbackRef = useRef<SpotifySessionFeedback>(sessionFeedback);
   sessionFeedbackRef.current = sessionFeedback;
@@ -618,17 +626,18 @@ export const SpotifyProvider: React.FC<SpotifyProviderProps> = ({
     const trackUri = playback.track.uri;
 
     if (
-      remainingMs > 1200 &&
+      remainingMs > 800 &&
       remainingMs <= triggerWindowMs &&
       blendingTrackUriRef.current !== trackUri
     ) {
       blendingTrackUriRef.current = trackUri;
       const targetVol = playbackRef.current.volumePercent;
-      const fadeOutMs = Math.max(1200, Math.min(remainingMs - 900, (blendSeconds - 1) * 1000));
+      const dipFloor = Math.max(20, Math.round(targetVol * 0.35));
+      const fadeOutMs = Math.min(1100, Math.max(550, remainingMs - 700));
 
       (async () => {
         try {
-          await rampVolume(targetVol, 4, fadeOutMs);
+          await rampVolume(targetVol, dipFloor, fadeOutMs);
           if (
             playerRef.current &&
             playbackRef.current.isPlaying &&
@@ -650,8 +659,7 @@ export const SpotifyProvider: React.FC<SpotifyProviderProps> = ({
             } else {
               await playerRef.current.nextTrack();
             }
-            await new Promise((r) => setTimeout(r, 320));
-            await rampVolume(10, targetVol, 2200);
+            await rampVolume(Math.round(targetVol * 0.55), targetVol, 650);
           } else if (playerRef.current) {
             await playerRef.current.setVolume(targetVol / 100).catch(() => {});
           }
@@ -671,6 +679,89 @@ export const SpotifyProvider: React.FC<SpotifyProviderProps> = ({
     playback.repeatState,
     sdkReady,
     rampVolume,
+    getValidAccessToken,
+  ]);
+
+  // Infinite Auto-DJ Radio: when queue runs low (<= 1 track left) while playing,
+  // silently ask Kite DJ to queue 6 fresh matching tracks so music NEVER stops until you pause!
+  useEffect(() => {
+    if (
+      !infiniteRadio ||
+      !auth?.accessToken ||
+      !playback.isPlaying ||
+      !playback.track?.uri ||
+      queue.length > 1 ||
+      autoRefillingRef.current ||
+      djBusy ||
+      autoRefillTrackUriRef.current === playback.track.uri
+    ) {
+      return;
+    }
+
+    // Wait 4s into a track so initial queue hydration settles before auto-refilling
+    const track = playback.track;
+    const timer = setTimeout(async () => {
+      if (
+        autoRefillingRef.current ||
+        !playbackRef.current.isPlaying ||
+        queueRef.current.length > 1 ||
+        autoRefillTrackUriRef.current === track.uri
+      ) {
+        return;
+      }
+      const token = await getValidAccessToken();
+      if (!token) return;
+
+      autoRefillTrackUriRef.current = track.uri;
+      autoRefillingRef.current = true;
+      setAutoRefilling(true);
+      try {
+        const res = await fetch("/api/spotify/dj", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            prompt: `Keep the music going seamlessly without interrupting. Queue 6 fresh, non-recent tracks that flow naturally after "${track.name}" by ${track.artists.join(", ")}.`,
+            spotifyAccessToken: token,
+            deviceId: getTargetDeviceId(),
+            isPlaying: true,
+            currentTrackName: `${track.name} by ${track.artists.join(", ")}`,
+            currentTrackId: track.id,
+            deferPlayback: false,
+            kiteContext: buildKiteContextString(),
+            djPrefs: djPrefsRef.current,
+            sessionFeedback: sessionFeedbackRef.current,
+            history: djHistoryRef.current.slice(-4),
+            playlists: playlistsRef.current,
+            customApiKey: effectiveApiKey,
+            aiProvider: workspaceConfig.aiProvider || "nvidia",
+            nvidiaModel: workspaceConfig.nvidiaModel || DEFAULT_NVIDIA_MODEL,
+          }),
+        });
+        const data: SpotifyDJResponse = await res.json();
+        if (data.success && Array.isArray(data.tracksQueued) && data.tracksQueued.length > 0) {
+          setQueue((prev) => [...prev, ...(data.tracksQueued || [])]);
+        }
+      } catch {
+        // Silent background refill — never interrupt playback
+      } finally {
+        autoRefillingRef.current = false;
+        setAutoRefilling(false);
+      }
+    }, 4000);
+
+    return () => clearTimeout(timer);
+  }, [
+    infiniteRadio,
+    auth?.accessToken,
+    playback.isPlaying,
+    playback.track,
+    queue.length,
+    djBusy,
+    getValidAccessToken,
+    buildKiteContextString,
+    effectiveApiKey,
+    workspaceConfig.aiProvider,
+    workspaceConfig.nvidiaModel,
   ]);
 
   // Keep Liked state synced for currently playing track
@@ -1381,22 +1472,40 @@ export const SpotifyProvider: React.FC<SpotifyProviderProps> = ({
     heardPreview: voiceHeardPreview,
     triggerManualListen: triggerVoiceListen,
   } = useKiteVoiceDJ({
-    enabled: handsFreeEnabled && Boolean(auth?.accessToken),
+    enabled: handsFreeEnabled && Boolean(auth?.accessToken) && !djSpeaking,
     geminiApiKey: geminiKeyForVoice,
     onWakeDetected: () => {
+      // Cleanly pause/mute playback while capturing voice so car/laptop mic hears YOU cleanly with zero conflict
       if (playerRef.current && playbackRef.current.isPlaying) {
+        pausedForVoiceRef.current = true;
         preDuckVolumeRef.current = playbackRef.current.volumePercent;
-        rampVolume(playbackRef.current.volumePercent, 18, 300).catch(() => {});
+        playerRef.current.togglePlay().catch(() => {
+          rampVolume(playbackRef.current.volumePercent, 10, 200).catch(() => {});
+        });
       }
     },
     onCommandCaptured: async (cmd) => {
-      await executeDJCommand(cmd);
+      const res = await executeDJCommand(cmd);
+      // If DJ already started a new track/playlist or explicitly paused, don't resume the old song
+      if (
+        res.action === "play_tracks" ||
+        res.action === "play_playlist" ||
+        res.action === "pause"
+      ) {
+        pausedForVoiceRef.current = false;
+      }
     },
     onEndListeningWindow: () => {
+      if (pausedForVoiceRef.current && playerRef.current) {
+        pausedForVoiceRef.current = false;
+        if (!playbackRef.current.isPlaying) {
+          playerRef.current.togglePlay().catch(() => {});
+        }
+      }
       if (preDuckVolumeRef.current !== null && playerRef.current) {
         const restore = preDuckVolumeRef.current;
         preDuckVolumeRef.current = null;
-        rampVolume(18, restore, 500).catch(() => {});
+        playerRef.current.setVolume(restore / 100).catch(() => {});
       }
     },
     onError: (msg) => {
@@ -1404,6 +1513,51 @@ export const SpotifyProvider: React.FC<SpotifyProviderProps> = ({
       onShowToast(msg);
     },
   });
+
+  // Media Session API: enables steering-wheel & lock-screen Play/Pause/Next/Previous buttons!
+  useEffect(() => {
+    if (
+      typeof navigator === "undefined" ||
+      !("mediaSession" in navigator) ||
+      !auth?.accessToken
+    ) {
+      return;
+    }
+    try {
+      if (playback.track) {
+        navigator.mediaSession.metadata = new MediaMetadata({
+          title: playback.track.name,
+          artist: playback.track.artists.join(", "),
+          album: playback.track.albumName || "kite player",
+          artwork: playback.track.albumArt
+            ? [{ src: playback.track.albumArt, sizes: "512x512", type: "image/jpeg" }]
+            : [],
+        });
+      }
+      navigator.mediaSession.playbackState = playback.isPlaying
+        ? "playing"
+        : "paused";
+      navigator.mediaSession.setActionHandler("play", () => {
+        if (!playbackRef.current.isPlaying) togglePlayPause();
+      });
+      navigator.mediaSession.setActionHandler("pause", () => {
+        if (playbackRef.current.isPlaying) togglePlayPause();
+      });
+      navigator.mediaSession.setActionHandler("nexttrack", () => {
+        skipNext();
+      });
+      navigator.mediaSession.setActionHandler("previoustrack", () => {
+        skipPrev();
+      });
+    } catch {}
+  }, [
+    auth?.accessToken,
+    playback.track,
+    playback.isPlaying,
+    togglePlayPause,
+    skipNext,
+    skipPrev,
+  ]);
 
   // Global Option+Space (Alt+Space) hotkey for instant zero-static HD audio Push-to-Talk DJ
   useEffect(() => {
@@ -1445,6 +1599,9 @@ export const SpotifyProvider: React.FC<SpotifyProviderProps> = ({
         setDjVoice,
         blendSeconds,
         setBlendSeconds,
+        infiniteRadio,
+        setInfiniteRadio,
+        autoRefilling,
         handsFreeEnabled,
         setHandsFreeEnabled,
         voiceReplyEnabled,

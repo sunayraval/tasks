@@ -27,6 +27,7 @@ import {
   ArrowDown,
   ArrowUp,
   AudioWaveform,
+  Car,
   Check,
   Clock,
   Copy,
@@ -34,6 +35,7 @@ import {
   Flame,
   GripVertical,
   Heart,
+  Infinity as InfinityIcon,
   Laptop2,
   ListMusic,
   Loader2,
@@ -100,6 +102,9 @@ export const MyPlayerView: React.FC<MyPlayerViewProps> = React.memo(
       setDjVoice,
       blendSeconds,
       setBlendSeconds,
+      infiniteRadio,
+      setInfiniteRadio,
+      autoRefilling,
       handsFreeEnabled,
       setHandsFreeEnabled,
       voiceReplyEnabled,
@@ -135,6 +140,25 @@ export const MyPlayerView: React.FC<MyPlayerViewProps> = React.memo(
 
     const [dragQueueIdx, setDragQueueIdx] = useState<number | null>(null);
     const [djTunerOpen, setDjTunerOpen] = useState(false);
+    const [driveModeOpen, setDriveModeOpen] = useState(false);
+
+    // Keep screen awake while Drive Mode is open (Screen Wake Lock API)
+    useEffect(() => {
+      if (!driveModeOpen || typeof navigator === "undefined") return;
+      const nav = navigator as unknown as {
+        wakeLock?: { request: (type: "screen") => Promise<{ release: () => Promise<void> }> };
+      };
+      let sentinel: { release: () => Promise<void> } | null = null;
+      nav.wakeLock
+        ?.request("screen")
+        .then((s) => {
+          sentinel = s;
+        })
+        .catch(() => {});
+      return () => {
+        sentinel?.release().catch(() => {});
+      };
+    }, [driveModeOpen]);
 
     // Setup state
     const [clientIdDraft, setClientIdDraft] = useState(
@@ -504,8 +528,43 @@ export const MyPlayerView: React.FC<MyPlayerViewProps> = React.memo(
             </div>
           </div>
 
-          {/* Right Controls: DJ Tuner | Auto-Blend | DJ Voice (NIM TTS) | Talk (⌥Space) | Hands-Free | Utilities */}
+          {/* Right Controls: Drive Mode | Endless | DJ Tuner | Segue | DJ Voice | Talk | Hands-Free */}
           <div className="flex flex-wrap items-center gap-1.5">
+            {/* Drive Mode (Car-Friendly Huge Tap-to-Talk Overlay) */}
+            <button
+              type="button"
+              onClick={() => setDriveModeOpen(true)}
+              className="inline-flex items-center gap-1.5 rounded-xl border border-emerald-400/45 bg-emerald-500/15 hover:bg-emerald-500/25 px-2.5 py-1.5 text-xs font-semibold text-emerald-200 transition-all"
+              title="Open distraction-free Drive Mode (giant tap-to-talk DJ button + steering wheel controls + screen wake lock)"
+            >
+              <Car className="w-3.5 h-3.5" />
+              <span>Drive Mode</span>
+            </button>
+
+            {/* Infinite Auto-DJ Radio Toggle */}
+            <button
+              type="button"
+              onClick={() => {
+                setInfiniteRadio(!infiniteRadio);
+                onShowToast(
+                  !infiniteRadio
+                    ? "Endless Auto-DJ ON — music never stops"
+                    : "Endless Auto-DJ OFF"
+                );
+              }}
+              className={`inline-flex items-center gap-1.5 rounded-xl border px-2.5 py-1.5 text-xs font-semibold transition-all ${
+                infiniteRadio
+                  ? "border-primary/45 bg-primary/15 text-highlight"
+                  : "border-white/12 bg-white/[0.04] text-white/55 hover:text-white"
+              }`}
+              title="Automatically queue 6 fresh matching songs whenever your queue gets low so music never stops"
+            >
+              <InfinityIcon className="w-3.5 h-3.5" />
+              <span>
+                {autoRefilling ? "Refilling…" : infiniteRadio ? "Endless" : "Stop at End"}
+              </span>
+            </button>
+
             {/* DJ Tuner Customization Toggle */}
             <button
               type="button"
@@ -1683,6 +1742,155 @@ export const MyPlayerView: React.FC<MyPlayerViewProps> = React.memo(
             </div>
           </div>
         </div>
+
+        {/* Full-Screen Car-Friendly Drive Mode Overlay */}
+        {driveModeOpen && (
+          <div className="fixed inset-0 z-50 bg-zinc-950 flex flex-col justify-between p-6 sm:p-10 select-none">
+            {/* Top Bar */}
+            <div className="flex items-center justify-between gap-4">
+              <div className="flex items-center gap-3">
+                <div className="w-10 h-10 rounded-2xl bg-emerald-500/20 border border-emerald-400/40 flex items-center justify-center">
+                  <Car className="w-5 h-5 text-emerald-300" />
+                </div>
+                <div>
+                  <div className="text-sm font-bold text-white tracking-tight">
+                    Kite Drive Mode
+                  </div>
+                  <div className="text-xs text-white/50">
+                    {infiniteRadio
+                      ? "Endless Auto-DJ ON · HD Bluetooth Audio"
+                      : "Manual Queue"}
+                  </div>
+                </div>
+              </div>
+
+              <button
+                type="button"
+                onClick={() => setDriveModeOpen(false)}
+                className="inline-flex items-center gap-2 rounded-2xl border border-white/15 bg-white/10 hover:bg-white/20 px-5 py-3 text-sm font-bold text-white transition-colors"
+              >
+                <X className="w-4 h-4" />
+                Exit Drive
+              </button>
+            </div>
+
+            {/* Center: Now Playing + Giant Tap-Anywhere Talk to DJ Circle */}
+            <div className="flex-1 flex flex-col items-center justify-center gap-7 py-4">
+              {/* Track Title & Artist */}
+              <div className="flex items-center gap-4 max-w-xl w-full justify-center">
+                {playback.track?.albumArt ? (
+                  <img
+                    src={playback.track.albumArt}
+                    alt={playback.track.name}
+                    className="w-16 h-16 sm:w-20 sm:h-20 rounded-2xl object-cover border border-white/15 shadow-2xl shrink-0"
+                  />
+                ) : (
+                  <div className="w-16 h-16 rounded-2xl bg-white/10 flex items-center justify-center shrink-0">
+                    <Disc3 className="w-8 h-8 text-white/30" />
+                  </div>
+                )}
+                <div className="min-w-0 text-left">
+                  <div className="text-xl sm:text-2xl font-bold text-white truncate">
+                    {playback.track?.name || "Tap below to ask Kite DJ"}
+                  </div>
+                  <div className="text-sm sm:text-base text-white/60 truncate">
+                    {playback.track?.artists.join(", ") || "Ready to roll"}
+                  </div>
+                </div>
+              </div>
+
+              {/* GIANT Tap-to-Talk DJ Button (mic stays closed until tapped = crystal-clear car Bluetooth!) */}
+              <button
+                type="button"
+                onClick={() => triggerVoiceListen()}
+                className={`w-56 h-56 sm:w-64 sm:h-64 rounded-full border-2 flex flex-col items-center justify-center gap-3 transition-all active:scale-95 shadow-2xl ${
+                  voiceStatus === "awake"
+                    ? "border-emerald-400 bg-emerald-500/25 text-emerald-100 animate-pulse"
+                    : djSpeaking
+                    ? "border-primary bg-primary/25 text-highlight animate-pulse"
+                    : voiceStatus === "processing" || djBusy
+                    ? "border-primary/70 bg-primary/15 text-highlight"
+                    : "border-white/20 bg-white/[0.06] hover:bg-white/[0.1] text-white"
+                }`}
+              >
+                {djBusy || voiceStatus === "processing" ? (
+                  <Loader2 className="w-14 h-14 animate-spin text-primary" />
+                ) : (
+                  <Mic className="w-14 h-14 text-emerald-300" />
+                )}
+                <span className="text-lg font-bold tracking-tight">
+                  {voiceStatus === "awake"
+                    ? "Listening…"
+                    : djSpeaking
+                    ? "Kite DJ Speaking"
+                    : djBusy || voiceStatus === "processing"
+                    ? "Curating…"
+                    : "Tap to Talk"}
+                </span>
+                <span className="text-xs text-white/55 px-6 text-center line-clamp-2">
+                  {voiceError
+                    ? voiceError
+                    : voiceStatus === "awake"
+                    ? voiceTranscript || "Say a vibe, artist, or playlist"
+                    : lastDjMessage || 'e.g. "play some house music"'}
+                </span>
+              </button>
+            </div>
+
+            {/* Bottom: Huge Thumb-Friendly Transport Controls */}
+            <div className="max-w-xl w-full mx-auto flex items-center justify-between gap-4 pb-2">
+              <button
+                type="button"
+                onClick={skipPrev}
+                className="w-16 h-16 sm:w-20 sm:h-20 rounded-3xl border border-white/15 bg-white/[0.06] hover:bg-white/15 active:scale-95 flex items-center justify-center text-white transition-all"
+                aria-label="Previous track"
+              >
+                <SkipBack className="w-7 h-7 fill-current" />
+              </button>
+
+              <button
+                type="button"
+                onClick={togglePlayPause}
+                className="w-24 h-24 sm:w-28 sm:h-28 rounded-full bg-white text-zinc-950 hover:scale-105 active:scale-95 flex items-center justify-center shadow-2xl transition-transform"
+                aria-label="Play or pause"
+              >
+                {playback.isPlaying ? (
+                  <Pause className="w-10 h-10 fill-current" />
+                ) : (
+                  <Play className="w-10 h-10 fill-current ml-1" />
+                )}
+              </button>
+
+              <button
+                type="button"
+                onClick={skipNext}
+                className="w-16 h-16 sm:w-20 sm:h-20 rounded-3xl border border-white/15 bg-white/[0.06] hover:bg-white/15 active:scale-95 flex items-center justify-center text-white transition-all"
+                aria-label="Next track"
+              >
+                <SkipForward className="w-7 h-7 fill-current" />
+              </button>
+
+              <button
+                type="button"
+                onClick={() => {
+                  if (playback.track?.id) {
+                    toggleLikeTrack(playback.track.id, playback.track.name);
+                  }
+                }}
+                className={`w-16 h-16 sm:w-20 sm:h-20 rounded-3xl border active:scale-95 flex items-center justify-center transition-all ${
+                  isNowLiked
+                    ? "border-rose-400/50 bg-rose-500/20 text-rose-300"
+                    : "border-white/15 bg-white/[0.06] hover:bg-white/15 text-white/75"
+                }`}
+                aria-label="Like track"
+              >
+                <Heart
+                  className={`w-7 h-7 ${isNowLiked ? "fill-current" : ""}`}
+                />
+              </button>
+            </div>
+          </div>
+        )}
       </div>
     );
   }
