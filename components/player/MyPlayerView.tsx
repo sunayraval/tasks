@@ -45,6 +45,7 @@ import {
   Pause,
   Play,
   Plus,
+  Radio,
   RefreshCw,
   Repeat,
   Repeat1,
@@ -105,6 +106,10 @@ export const MyPlayerView: React.FC<MyPlayerViewProps> = React.memo(
       infiniteRadio,
       setInfiniteRadio,
       autoRefilling,
+      radioMode,
+      setRadioMode,
+      tracksUntilRadioBreak,
+      triggerRadioBreakNow,
       handsFreeEnabled,
       setHandsFreeEnabled,
       voiceReplyEnabled,
@@ -565,6 +570,33 @@ export const MyPlayerView: React.FC<MyPlayerViewProps> = React.memo(
               </span>
             </button>
 
+            {/* Kite Radio Mode Toggle (10s personalized DJ break every N songs) */}
+            <button
+              type="button"
+              onClick={() => {
+                const next = !radioMode;
+                setRadioMode(next);
+                onShowToast(
+                  next
+                    ? `Kite Radio ON — DJ checks in every ${djPrefs.radioBreakInterval || 3} songs`
+                    : "Kite Radio Mode OFF"
+                );
+              }}
+              className={`inline-flex items-center gap-1.5 rounded-xl border px-2.5 py-1.5 text-xs font-semibold transition-all ${
+                radioMode
+                  ? "border-amber-400/50 bg-amber-500/20 text-amber-200"
+                  : "border-white/12 bg-white/[0.04] text-white/65 hover:text-white"
+              }`}
+              title={`Interrupt every ${djPrefs.radioBreakInterval || 3} songs for an ~8–10s personalized DJ transition into the next set`}
+            >
+              <Radio className="w-3.5 h-3.5" />
+              <span>
+                {radioMode
+                  ? `Radio (${Math.max(1, tracksUntilRadioBreak)})`
+                  : "Radio Mode"}
+              </span>
+            </button>
+
             {/* DJ Tuner Customization Toggle */}
             <button
               type="button"
@@ -942,6 +974,42 @@ export const MyPlayerView: React.FC<MyPlayerViewProps> = React.memo(
                   className="w-full rounded-xl border border-white/12 bg-black/45 px-3 py-2 text-xs text-white placeholder:text-white/35 focus:border-primary/60 focus:outline-none font-mono"
                 />
               </label>
+            </div>
+
+            {/* Row 3: Kite Radio Break Cadence + Test Now */}
+            <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-white/10">
+              <div className="flex items-center gap-2">
+                <Radio className="w-3.5 h-3.5 text-amber-300" />
+                <span className="text-[11px] font-semibold text-white/80">
+                  Radio Mode Break Every:
+                </span>
+                <div className="inline-flex gap-1">
+                  {[2, 3, 4, 5].map((n) => (
+                    <button
+                      key={n}
+                      type="button"
+                      onClick={() => updateDjPrefs({ radioBreakInterval: n })}
+                      className={`rounded-lg border px-2 py-0.5 text-[11px] font-semibold transition-all ${
+                        (djPrefs.radioBreakInterval || 3) === n
+                          ? "border-amber-400/50 bg-amber-500/20 text-amber-200"
+                          : "border-white/10 bg-white/[0.04] text-white/55 hover:text-white"
+                      }`}
+                    >
+                      {n} songs
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              <button
+                type="button"
+                onClick={() => triggerRadioBreakNow()}
+                disabled={djSpeaking || djBusy}
+                className="inline-flex items-center gap-1.5 rounded-xl border border-amber-400/40 bg-amber-500/15 hover:bg-amber-500/25 disabled:opacity-40 px-3 py-1 text-[11px] font-semibold text-amber-200 transition-colors"
+              >
+                <Radio className="w-3 h-3" />
+                Test Radio Break Now
+              </button>
             </div>
           </div>
         )}

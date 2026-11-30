@@ -105,6 +105,10 @@ interface SpotifyContextValue {
   infiniteRadio: boolean;
   setInfiniteRadio: (v: boolean) => void;
   autoRefilling: boolean;
+  radioMode: boolean;
+  setRadioMode: (v: boolean) => void;
+  tracksUntilRadioBreak: number;
+  triggerRadioBreakNow: () => Promise<void>;
   // Hands-free wake-word DJ
   handsFreeEnabled: boolean;
   setHandsFreeEnabled: (v: boolean) => void;
@@ -201,6 +205,8 @@ export const SpotifyProvider: React.FC<SpotifyProviderProps> = ({
   const [blendSeconds, setBlendSeconds] = useState<0 | 4 | 6 | 8>(0);
   const [infiniteRadio, setInfiniteRadio] = useState(true);
   const [autoRefilling, setAutoRefilling] = useState(false);
+  const [radioMode, setRadioMode] = useState(false);
+  const [tracksPlayedSinceBreak, setTracksPlayedSinceBreak] = useState(0);
   const [sessionFeedback, setSessionFeedback] = useState<SpotifySessionFeedback>({
     skipped: [],
     liked: [],
@@ -234,6 +240,10 @@ export const SpotifyProvider: React.FC<SpotifyProviderProps> = ({
   const blendingTrackUriRef = useRef<string | null>(null);
   const autoRefillTrackUriRef = useRef<string | null>(null);
   const autoRefillingRef = useRef(false);
+  const recentSetTracksRef = useRef<Array<{ name: string; artists: string }>>([]);
+  const lastCountedRadioUriRef = useRef<string | null>(null);
+  const radioBreakRunningRef = useRef(false);
+  const radioBreakUriRef = useRef<string | null>(null);
   const completedTrackedUriRef = useRef<string | null>(null);
   const sessionFeedbackRef = useRef<SpotifySessionFeedback>(sessionFeedback);
   sessionFeedbackRef.current = sessionFeedback;
@@ -1572,6 +1582,208 @@ export const SpotifyProvider: React.FC<SpotifyProviderProps> = ({
     return () => window.removeEventListener("keydown", onKeyDown);
   }, [auth?.accessToken, triggerVoiceListen]);
 
+  const radioInterval = Math.max(
+    2,
+    Math.min(6, Number(djPrefs.radioBreakInterval) || 3)
+  );
+  const tracksUntilRadioBreak = Math.max(
+    0,
+    radioInterval - tracksPlayedSinceBreak
+  );
+
+  // Track songs played in the current Radio Mode set
+  useEffect(() => {
+    const tr = playback.track;
+    if (!tr?.uri || !playback.isPlaying) return;
+    if (lastCountedRadioUriRef.current === tr.uri) return;
+    lastCountedRadioUriRef.current = tr.uri;
+    recentSetTracksRef.current = [
+      ...recentSetTracksRef.current.slice(-3),
+      { name: tr.name, artists: tr.artists.join(", ") },
+    ];
+    if (radioMode) {
+      setTracksPlayedSinceBreak((c) => c + 1);
+    }
+  }, [playback.track, playback.isPlaying, radioMode]);
+
+  // Execute an 8-10s personalized Kite Radio DJ break & transition cleanly into the next set
+  const triggerRadioBreakNow = useCallback(async () => {
+    if (radioBreakRunningRef.current || !authRef.current?.accessToken) return;
+    radioBreakRunningRef.current = true;
+    const finishedTrack = playbackRef.current.track;
+    const savedVol = playbackRef.current.volumePercent;
+    const wasPlaying = playbackRef.current.isPlaying;
+
+    try {
+      // 1) Smoothly fade down & pause at the outro so the song doesn't awkwardly advance mid-sentence
+      if (wasPlaying && playerRef.current) {
+        await rampVolume(savedVol, 12, 420);
+        await playerRef.current.togglePlay().catch(() => {});
+      }
+
+      // 2) Generate personalized 8-10s radio script referencing the finished track + upcoming set
+      const scriptRes = await fetch("/api/spotify/radio-break", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          finishedTrack: finishedTrack
+            ? {
+                name: finishedTrack.name,
+                artists: finishedTrack.artists.join(", "),
+              }
+            : null,
+          recentTracks: recentSetTracksRef.current,
+          nextTracks: queueRef.current.slice(0, 3).map((t) => ({
+            name: t.name,
+            artists: t.artists.join(", "),
+          })),
+          kiteContext: buildKiteContextString(),
+          userName: authRef.current.user?.display_name || "",
+          customApiKey: effectiveApiKey,
+          aiProvider: workspaceConfig.aiProvider || "nvidia",
+          nvidiaModel: workspaceConfig.nvidiaModel || DEFAULT_NVIDIA_MODEL,
+        }),
+      });
+      const scriptData = await scriptRes.json().catch(() => ({}));
+      const script =
+        typeof scriptData.script === "string" && scriptData.script.trim()
+          ? scriptData.script.trim()
+          : "Wrapping up that run — keeping the vibes moving right into the next set.";
+
+      setLastDjMessage(script);
+      onShowToast(`📻 Kite Radio: ${script}`);
+
+      // 3) Stream the radio break via NVIDIA NIM Zero-Shot / Magpie TTS (with Web Speech fallback)
+      setDjSpeaking(true);
+      try {
+        const nvKey =
+          workspaceConfig.nvidiaApiKey ||
+          (effectiveApiKey.startsWith("nvapi-") ? effectiveApiKey : "");
+        const ttsRes = await fetch("/api/spotify/tts", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            text: script,
+            voice: djVoice,
+            nvidiaApiKey: nvKey,
+          }),
+        });
+        let playedAudio = false;
+        if (ttsRes.ok) {
+          const blob = await ttsRes.blob();
+          if (blob.size > 200) {
+            const url = URL.createObjectURL(blob);
+            await new Promise<void>((resolve) => {
+              const audio = new Audio(url);
+              ttsAudioRef.current = audio;
+              let done = false;
+              const finish = () => {
+                if (done) return;
+                done = true;
+                URL.revokeObjectURL(url);
+                if (ttsAudioRef.current === audio) ttsAudioRef.current = null;
+                resolve();
+              };
+              const safety = setTimeout(finish, 16000);
+              audio.onended = () => {
+                clearTimeout(safety);
+                finish();
+              };
+              audio.onerror = () => {
+                clearTimeout(safety);
+                finish();
+              };
+              audio.play().catch(() => {
+                clearTimeout(safety);
+                finish();
+              });
+            });
+            playedAudio = true;
+          }
+        }
+        if (!playedAudio && typeof window !== "undefined" && "speechSynthesis" in window) {
+          await new Promise<void>((resolve) => {
+            try {
+              window.speechSynthesis.cancel();
+              const u = new SpeechSynthesisUtterance(script);
+              u.rate = 1.04;
+              const safety = setTimeout(resolve, 12000);
+              u.onend = () => {
+                clearTimeout(safety);
+                resolve();
+              };
+              u.onerror = () => {
+                clearTimeout(safety);
+                resolve();
+              };
+              window.speechSynthesis.speak(u);
+            } catch {
+              resolve();
+            }
+          });
+        }
+      } finally {
+        setDjSpeaking(false);
+      }
+
+      // 4) Reset counter & drop smoothly into the next track!
+      setTracksPlayedSinceBreak(0);
+      await skipNext();
+      if (playerRef.current) {
+        await rampVolume(20, savedVol, 700);
+      }
+    } finally {
+      radioBreakRunningRef.current = false;
+    }
+  }, [
+    rampVolume,
+    buildKiteContextString,
+    effectiveApiKey,
+    workspaceConfig.aiProvider,
+    workspaceConfig.nvidiaModel,
+    workspaceConfig.nvidiaApiKey,
+    djVoice,
+    onShowToast,
+    skipNext,
+  ]);
+
+  // Automatic Radio Break every N songs (default 3) right as the Nth song wraps up!
+  useEffect(() => {
+    if (
+      !radioMode ||
+      !playback.isPlaying ||
+      !playback.track?.uri ||
+      playback.durationMs < 25_000 ||
+      tracksPlayedSinceBreak < radioInterval ||
+      radioBreakRunningRef.current ||
+      djBusy ||
+      djSpeaking
+    ) {
+      return;
+    }
+    const remainingMs = playback.durationMs - playback.positionMs;
+    const uri = playback.track.uri;
+    if (
+      remainingMs > 600 &&
+      remainingMs <= 3600 &&
+      radioBreakUriRef.current !== uri
+    ) {
+      radioBreakUriRef.current = uri;
+      triggerRadioBreakNow();
+    }
+  }, [
+    radioMode,
+    playback.isPlaying,
+    playback.track?.uri,
+    playback.positionMs,
+    playback.durationMs,
+    tracksPlayedSinceBreak,
+    radioInterval,
+    djBusy,
+    djSpeaking,
+    triggerRadioBreakNow,
+  ]);
+
   return (
     <SpotifyContext.Provider
       value={{
@@ -1600,6 +1812,10 @@ export const SpotifyProvider: React.FC<SpotifyProviderProps> = ({
         infiniteRadio,
         setInfiniteRadio,
         autoRefilling,
+        radioMode,
+        setRadioMode,
+        tracksUntilRadioBreak,
+        triggerRadioBreakNow,
         handsFreeEnabled,
         setHandsFreeEnabled,
         voiceReplyEnabled,

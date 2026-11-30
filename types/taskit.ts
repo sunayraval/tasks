@@ -899,6 +899,12 @@ export function getWorkspaceConfig(profile: UserProfile): WorkspaceConfig {
             includeThrowbacks: raw.spotifyDjPrefs.includeThrowbacks !== false,
             useKiteContext: raw.spotifyDjPrefs.useKiteContext !== false,
             useSkipFeedback: raw.spotifyDjPrefs.useSkipFeedback !== false,
+            radioBreakInterval:
+              typeof raw.spotifyDjPrefs.radioBreakInterval === "number" &&
+              raw.spotifyDjPrefs.radioBreakInterval >= 2 &&
+              raw.spotifyDjPrefs.radioBreakInterval <= 6
+                ? Math.round(raw.spotifyDjPrefs.radioBreakInterval)
+                : 3,
             lastFmApiKey:
               typeof raw.spotifyDjPrefs.lastFmApiKey === "string"
                 ? raw.spotifyDjPrefs.lastFmApiKey
