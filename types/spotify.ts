@@ -62,6 +62,31 @@ export interface SpotifyPlaybackSnapshot {
   updatedAt: number;
 }
 
+export interface SpotifyAlbum {
+  id: string;
+  uri: string;
+  name: string;
+  artists: string[];
+  imageUrl: string;
+  releaseDate?: string;
+  totalTracks?: number;
+}
+
+export interface SpotifyArtist {
+  id: string;
+  uri: string;
+  name: string;
+  imageUrl: string;
+  genres: string[];
+  followers?: number;
+}
+
+export interface SpotifyDJTurn {
+  role: "user" | "dj";
+  text: string;
+  timestamp: number;
+}
+
 export interface SpotifyPendingTransition {
   type: "play_tracks" | "play_playlist";
   uris?: string[];

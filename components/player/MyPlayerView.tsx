@@ -2,6 +2,8 @@
 
 import React, { useCallback, useEffect, useState } from "react";
 import {
+  SpotifyAlbum,
+  SpotifyArtist,
   SpotifyDJVoice,
   SpotifyPlaylist,
   SpotifyTrack,
@@ -10,16 +12,22 @@ import {
 import { useSpotify } from "@/components/player/SpotifyProvider";
 import { getSpotifyRedirectUri } from "@/utils/spotify/auth";
 import {
+  getAlbumTracks,
   getLikedTracks,
   getPlaylistTracks,
   getRecentlyPlayedTracks,
+  getUserTopTracks,
+  searchSpotifyAlbums,
+  searchSpotifyArtists,
   searchSpotifyTracks,
 } from "@/utils/spotify/api";
 import {
+  AudioWaveform,
   Check,
   Clock,
   Copy,
   Disc3,
+  Flame,
   Heart,
   Laptop2,
   ListMusic,
@@ -30,7 +38,6 @@ import {
   Pause,
   Play,
   Plus,
-  Radio,
   RefreshCw,
   Repeat,
   Repeat1,
@@ -56,7 +63,10 @@ function formatMs(ms: number): string {
   return `${m}:${String(s).padStart(2, "0")}`;
 }
 
-type BrowseMode = "search" | "liked" | "recent" | "playlist";
+type BrowseMode = "search" | "liked" | "recent" | "top" | "playlist" | "album";
+type CommandMode = "dj" | "search";
+
+const BLEND_STEPS: Array<0 | 4 | 6 | 8> = [0, 4, 6, 8];
 
 export const MyPlayerView: React.FC<MyPlayerViewProps> = React.memo(
   ({ workspaceConfig, onShowToast }) => {
@@ -69,11 +79,15 @@ export const MyPlayerView: React.FC<MyPlayerViewProps> = React.memo(
       devices,
       playlists,
       queue,
+      likedTrackIds,
       djBusy,
       djSpeaking,
       lastDjMessage,
+      djHistory,
       djVoice,
       setDjVoice,
+      blendSeconds,
+      setBlendSeconds,
       handsFreeEnabled,
       setHandsFreeEnabled,
       voiceReplyEnabled,
@@ -92,6 +106,7 @@ export const MyPlayerView: React.FC<MyPlayerViewProps> = React.memo(
       playTrack,
       playPlaylist,
       enqueueTrack,
+      toggleLikeTrack,
       togglePlayPause,
       skipNext,
       skipPrev,
@@ -105,21 +120,24 @@ export const MyPlayerView: React.FC<MyPlayerViewProps> = React.memo(
 
     // Setup state
     const [clientIdDraft, setClientIdDraft] = useState(
-      workspaceConfig.spotifyClientId || auth?.clientId || ""
+      workspaceConfig.spotifyClientId || ""
     );
-    const [connecting, setConnecting] = useState(false);
     const [copiedRedirect, setCopiedRedirect] = useState(false);
 
-    // Browse / Search / DJ state
+    // Command bar mode: AI DJ vs Multi-Entity Spotify Search
+    const [commandMode, setCommandMode] = useState<CommandMode>("dj");
+    const [djInput, setDjInput] = useState("");
+    const [searchQuery, setSearchQuery] = useState("");
+
+    // Library & search results state
     const [browseMode, setBrowseMode] = useState<BrowseMode>("recent");
     const [activePlaylist, setActivePlaylist] =
       useState<SpotifyPlaylist | null>(null);
+    const [activeAlbum, setActiveAlbum] = useState<SpotifyAlbum | null>(null);
     const [tracks, setTracks] = useState<SpotifyTrack[]>([]);
+    const [searchArtists, setSearchArtists] = useState<SpotifyArtist[]>([]);
+    const [searchAlbums, setSearchAlbums] = useState<SpotifyAlbum[]>([]);
     const [loadingTracks, setLoadingTracks] = useState(false);
-    const [searchQuery, setSearchQuery] = useState("");
-    const [djPrompt, setDjPrompt] = useState("");
-
-    const redirectUri = getSpotifyRedirectUri();
 
     useEffect(() => {
       if (workspaceConfig.spotifyClientId && !clientIdDraft) {
@@ -127,12 +145,14 @@ export const MyPlayerView: React.FC<MyPlayerViewProps> = React.memo(
       }
     }, [workspaceConfig.spotifyClientId, clientIdDraft]);
 
+    const redirectUri = getSpotifyRedirectUri();
+
     const loadRecent = useCallback(async () => {
       const token = await getValidAccessToken();
       if (!token) return;
       setLoadingTracks(true);
       try {
-        const list = await getRecentlyPlayedTracks(token, 20);
+        const list = await getRecentlyPlayedTracks(token, 24);
         setTracks(list);
       } finally {
         setLoadingTracks(false);
@@ -151,11 +171,24 @@ export const MyPlayerView: React.FC<MyPlayerViewProps> = React.memo(
       }
     }, [getValidAccessToken]);
 
-    const loadPlaylistItems = useCallback(
+    const loadTop = useCallback(async () => {
+      const token = await getValidAccessToken();
+      if (!token) return;
+      setLoadingTracks(true);
+      try {
+        const list = await getUserTopTracks(token, 20, "short_term");
+        setTracks(list);
+      } finally {
+        setLoadingTracks(false);
+      }
+    }, [getValidAccessToken]);
+
+    const loadPlaylist = useCallback(
       async (pl: SpotifyPlaylist) => {
         const token = await getValidAccessToken();
         if (!token) return;
         setActivePlaylist(pl);
+        setActiveAlbum(null);
         setBrowseMode("playlist");
         setLoadingTracks(true);
         try {
@@ -168,21 +201,53 @@ export const MyPlayerView: React.FC<MyPlayerViewProps> = React.memo(
       [getValidAccessToken]
     );
 
-    const handleSearchTracks = async (e: React.FormEvent) => {
-      e.preventDefault();
-      if (!searchQuery.trim()) return;
-      const token = await getValidAccessToken();
-      if (!token) return;
-      setBrowseMode("search");
-      setActivePlaylist(null);
-      setLoadingTracks(true);
-      try {
-        const list = await searchSpotifyTracks(token, searchQuery.trim(), 10);
-        setTracks(list);
-      } finally {
-        setLoadingTracks(false);
-      }
-    };
+    const loadAlbum = useCallback(
+      async (album: SpotifyAlbum) => {
+        const token = await getValidAccessToken();
+        if (!token) return;
+        setActiveAlbum(album);
+        setActivePlaylist(null);
+        setBrowseMode("album");
+        setLoadingTracks(true);
+        try {
+          const list = await getAlbumTracks(
+            token,
+            album.id,
+            album.name,
+            album.imageUrl
+          );
+          setTracks(list);
+        } finally {
+          setLoadingTracks(false);
+        }
+      },
+      [getValidAccessToken]
+    );
+
+    const runMultiSearch = useCallback(
+      async (qOverride?: string) => {
+        const q = (qOverride ?? searchQuery).trim();
+        const token = await getValidAccessToken();
+        if (!token || !q) return;
+        setBrowseMode("search");
+        setActivePlaylist(null);
+        setActiveAlbum(null);
+        setLoadingTracks(true);
+        try {
+          const [tList, aList, alList] = await Promise.all([
+            searchSpotifyTracks(token, q, 10),
+            searchSpotifyArtists(token, q, 5),
+            searchSpotifyAlbums(token, q, 6),
+          ]);
+          setTracks(tList);
+          setSearchArtists(aList);
+          setSearchAlbums(alList);
+        } finally {
+          setLoadingTracks(false);
+        }
+      },
+      [getValidAccessToken, searchQuery]
+    );
 
     useEffect(() => {
       if (isConnected) {
@@ -190,134 +255,174 @@ export const MyPlayerView: React.FC<MyPlayerViewProps> = React.memo(
       }
     }, [isConnected, loadRecent]);
 
-    const handleConnectClick = async (e: React.FormEvent) => {
+    // Tactile player keyboard shortcuts when not typing in an input
+    useEffect(() => {
+      if (!isConnected) return;
+      const onKey = (e: KeyboardEvent) => {
+        const tag = (e.target as HTMLElement | null)?.tagName?.toLowerCase();
+        if (tag === "input" || tag === "textarea" || tag === "select") return;
+        if (e.altKey || e.metaKey || e.ctrlKey) return;
+
+        if (e.code === "Space") {
+          e.preventDefault();
+          togglePlayPause();
+        } else if (e.key === "l" || e.key === "L") {
+          if (playback.track?.id) {
+            toggleLikeTrack(playback.track.id, playback.track.name);
+          }
+        } else if (e.shiftKey && e.code === "ArrowRight") {
+          e.preventDefault();
+          skipNext();
+        } else if (e.shiftKey && e.code === "ArrowLeft") {
+          e.preventDefault();
+          skipPrev();
+        } else if (e.code === "ArrowRight" && playback.durationMs > 0) {
+          e.preventDefault();
+          seekTo(Math.min(playback.durationMs, playback.positionMs + 10_000));
+        } else if (e.code === "ArrowLeft" && playback.durationMs > 0) {
+          e.preventDefault();
+          seekTo(Math.max(0, playback.positionMs - 10_000));
+        }
+      };
+      window.addEventListener("keydown", onKey);
+      return () => window.removeEventListener("keydown", onKey);
+    }, [
+      isConnected,
+      togglePlayPause,
+      toggleLikeTrack,
+      skipNext,
+      skipPrev,
+      seekTo,
+      playback.track?.id,
+      playback.track?.name,
+      playback.durationMs,
+      playback.positionMs,
+    ]);
+
+    const handleConnect = async (e: React.FormEvent) => {
       e.preventDefault();
-      if (!clientIdDraft.trim()) {
-        onShowToast("Enter your Spotify Developer Client ID first.");
+      const clean = clientIdDraft.trim();
+      if (!clean || clean.length < 16) {
+        onShowToast("Paste your Spotify Developer Client ID first.");
         return;
       }
-      setConnecting(true);
-      try {
-        await connectWithClientId(clientIdDraft.trim());
-      } catch (err) {
-        setConnecting(false);
-        onShowToast(
-          err instanceof Error ? err.message : "Failed to start Spotify login."
-        );
-      }
-    };
-
-    const handleDJSubmit = async (e: React.FormEvent) => {
-      e.preventDefault();
-      if (!djPrompt.trim() || djBusy) return;
-      const prompt = djPrompt.trim();
-      setDjPrompt("");
-      await executeDJCommand(prompt);
+      await connectWithClientId(clean);
     };
 
     const handleCopyRedirect = () => {
-      navigator.clipboard?.writeText(redirectUri);
+      navigator.clipboard?.writeText(redirectUri).catch(() => {});
       setCopiedRedirect(true);
+      onShowToast("Copied Redirect URI to clipboard");
       setTimeout(() => setCopiedRedirect(false), 1800);
     };
 
-    // -------------------------------------------------------------------------
-    // DISCONNECTED STATE: Clean BYO Spotify Client ID PKCE Setup
-    // -------------------------------------------------------------------------
+    const handleDjSubmit = async (e: React.FormEvent) => {
+      e.preventDefault();
+      if (!djInput.trim() || djBusy) return;
+      const prompt = djInput.trim();
+      setDjInput("");
+      await executeDJCommand(prompt);
+    };
+
+    const handleCycleBlend = () => {
+      const idx = BLEND_STEPS.indexOf(blendSeconds);
+      const next = BLEND_STEPS[(idx + 1) % BLEND_STEPS.length];
+      setBlendSeconds(next);
+      onShowToast(
+        next === 0
+          ? "Auto-Blend turned off"
+          : `Auto-Blend set to ${next}s smooth fade`
+      );
+    };
+
+    // ─── DISCONNECTED / BYO CLIENT ID SETUP ─────────────────────────────────
     if (!isConnected) {
       return (
-        <div className="flex-1 flex items-center justify-center py-8 px-3">
-          <div className="w-full max-w-xl rounded-3xl border theme-panel p-6 sm:p-8 space-y-6">
+        <div className="flex-1 flex flex-col items-center justify-center py-8 px-2">
+          <div className="w-full max-w-2xl rounded-3xl border theme-panel p-6 sm:p-8 shadow-2xl space-y-6">
             <div className="flex items-center gap-3.5">
-              <div className="flex h-12 w-12 items-center justify-center rounded-2xl bg-emerald-500/20 border border-emerald-400/40 text-emerald-300 shrink-0">
-                <Music className="w-6 h-6" />
+              <div className="w-12 h-12 rounded-2xl bg-emerald-500/20 border border-emerald-400/35 flex items-center justify-center">
+                <Music className="w-6 h-6 text-emerald-300" />
               </div>
               <div>
-                <span className="text-[11px] font-semibold uppercase tracking-wider text-emerald-300">
-                  my player · Spotify + Hands-Free DJ
-                </span>
-                <h1 className="text-xl sm:text-2xl font-bold text-white tracking-tight">
-                  Connect Your Spotify Account
+                <h1 className="text-xl sm:text-2xl font-bold tracking-tight text-white">
+                  my player
                 </h1>
+                <p className="text-xs sm:text-sm text-white/60">
+                  Studio Spotify player · Autonomous AI DJ · Auto-Blend · NVIDIA NIM Voice
+                </p>
               </div>
             </div>
 
-            <p className="text-xs sm:text-sm text-white/65 leading-relaxed">
-              Play music directly inside Kite, let the AI DJ queue tracks for
-              your focus sessions, and turn on{" "}
-              <strong className="text-white">Hands-Free Listening</strong> so
-              saying <strong className="text-highlight">&ldquo;Hey Kite&rdquo;</strong>{" "}
-              controls Spotify without lifting a finger.
-            </p>
-
-            {/* Step 1: Redirect URI */}
-            <div className="rounded-2xl border border-white/12 bg-black/35 p-4 space-y-2">
-              <div className="flex items-center justify-between text-xs">
-                <span className="font-semibold text-white">
-                  1. Add this Redirect URI in Spotify Developer Dashboard
-                </span>
-                <a
-                  href="https://developer.spotify.com/dashboard"
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="text-primary hover:underline text-[11px] font-medium"
-                >
-                  Open Dashboard ↗
-                </a>
+            <div className="rounded-2xl border border-white/10 bg-black/30 p-4 space-y-3">
+              <div className="text-xs font-semibold uppercase tracking-wider text-white/75">
+                Quick 2-Step Spotify Developer Setup (PKCE — No Client Secret Needed)
               </div>
-              <p className="text-[11px] text-white/55">
-                Create an app (enable <strong>Web API</strong> &amp;{" "}
-                <strong>Web Playback SDK</strong>), paste this Redirect URI, and
-                copy your <strong>Client ID</strong> (no Client Secret needed!):
-              </p>
-              <div className="flex items-center gap-2 rounded-xl bg-black/55 border border-white/10 px-3 py-2 font-mono text-[11px] text-highlight">
-                <span className="truncate flex-1">{redirectUri}</span>
+              <ol className="text-xs text-white/70 space-y-2 list-decimal list-inside leading-relaxed">
+                <li>
+                  Open{" "}
+                  <a
+                    href="https://developer.spotify.com/dashboard"
+                    target="_blank"
+                    rel="noreferrer"
+                    className="text-emerald-300 underline hover:text-emerald-200"
+                  >
+                    Spotify Developer Dashboard
+                  </a>{" "}
+                  → create/open your app → check <strong>Web API</strong> &amp;{" "}
+                  <strong>Web Playback SDK</strong> → paste this exact{" "}
+                  <strong>Redirect URI</strong>:
+                </li>
+              </ol>
+
+              <div className="flex items-center gap-2 rounded-xl border border-white/10 bg-black/50 px-3 py-2">
+                <code className="flex-1 text-[11px] text-emerald-200 truncate font-mono">
+                  {redirectUri}
+                </code>
                 <button
                   type="button"
                   onClick={handleCopyRedirect}
-                  className="text-white/60 hover:text-white shrink-0"
-                  title="Copy Redirect URI"
+                  className="inline-flex items-center gap-1 rounded-lg bg-white/10 hover:bg-white/20 px-2.5 py-1 text-[11px] font-medium text-white transition-colors shrink-0"
                 >
                   {copiedRedirect ? (
-                    <Check className="w-4 h-4 text-emerald-400" />
+                    <>
+                      <Check className="w-3.5 h-3.5 text-emerald-300" />
+                      Copied
+                    </>
                   ) : (
-                    <Copy className="w-4 h-4" />
+                    <>
+                      <Copy className="w-3.5 h-3.5" />
+                      Copy
+                    </>
                   )}
                 </button>
               </div>
+
+              <p className="text-[11px] text-white/50">
+                2. Copy your app&apos;s <strong>Client ID</strong> below and click Connect Spotify.
+              </p>
             </div>
 
-            {/* Step 2: Client ID Form */}
-            <form onSubmit={handleConnectClick} className="space-y-3">
+            <form onSubmit={handleConnect} className="space-y-3">
               <label className="block space-y-1.5">
-                <span className="text-xs font-semibold text-white">
-                  2. Paste your Spotify Client ID
+                <span className="text-xs font-medium text-white/80">
+                  Spotify Client ID
                 </span>
                 <input
                   type="text"
                   value={clientIdDraft}
                   onChange={(e) => setClientIdDraft(e.target.value)}
-                  placeholder="e.g. 4a1b2c3d4e5f6a7b8c9d0e1f2a3b4c5d"
-                  className="w-full rounded-xl border theme-input px-3.5 py-2.5 text-sm font-mono focus:outline-none"
+                  placeholder="e.g. 4a9c2f1e8b3d4a0fb7c29e1d5a8b3c4e"
+                  className="w-full rounded-xl border border-white/15 bg-black/45 px-3.5 py-2.5 text-sm text-white placeholder:text-white/30 focus:border-emerald-400/60 focus:outline-none font-mono"
                 />
               </label>
 
               <button
                 type="submit"
-                disabled={connecting || !clientIdDraft.trim()}
-                className="w-full inline-flex items-center justify-center gap-2 rounded-xl bg-emerald-500 hover:bg-emerald-400 disabled:opacity-45 px-5 py-3 text-sm font-bold text-black transition-all shadow-lg"
+                className="w-full flex items-center justify-center gap-2 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-zinc-950 font-bold text-sm py-3 transition-colors shadow-lg"
               >
-                {connecting ? (
-                  <>
-                    <Loader2 className="w-4 h-4 animate-spin" />
-                    <span>Redirecting to Spotify…</span>
-                  </>
-                ) : (
-                  <>
-                    <Music className="w-4 h-4" />
-                    <span>Connect Spotify</span>
-                  </>
-                )}
+                <Music className="w-4 h-4" />
+                Connect Spotify Account
               </button>
             </form>
           </div>
@@ -325,106 +430,92 @@ export const MyPlayerView: React.FC<MyPlayerViewProps> = React.memo(
       );
     }
 
-    // -------------------------------------------------------------------------
-    // CONNECTED STATE: Full Spotify-Style Player + AI DJ + Hands-Free Listening
-    // -------------------------------------------------------------------------
+    // ─── CONNECTED STUDIO PLAYER ────────────────────────────────────────────
+    const progressPct =
+      playback.durationMs > 0
+        ? Math.min(100, (playback.positionMs / playback.durationMs) * 100)
+        : 0;
+    const isNowLiked = Boolean(
+      playback.track?.id && likedTrackIds[playback.track.id]
+    );
+
+    const collectionTitle =
+      browseMode === "playlist" && activePlaylist
+        ? activePlaylist.name
+        : browseMode === "album" && activeAlbum
+        ? `${activeAlbum.name} — ${activeAlbum.artists.join(", ")}`
+        : browseMode === "liked"
+        ? "Liked Songs"
+        : browseMode === "top"
+        ? "Your Top Tracks"
+        : browseMode === "search"
+        ? `Search: "${searchQuery}"`
+        : "Recently Played";
+
     return (
-      <div className="flex flex-col gap-4 pb-8">
-        {/* Top Bar: Identity, Device Picker, Hands-Free DJ Control */}
-        <div className="rounded-2xl border theme-panel px-4 py-3 flex flex-wrap items-center justify-between gap-3">
-          <div className="flex flex-wrap items-center gap-2.5">
-            <div className="flex items-center gap-2">
-              <Music className="w-4 h-4 text-emerald-400" />
-              <h1 className="text-sm sm:text-base font-bold text-white">
-                my player
-              </h1>
+      <div className="flex-1 flex flex-col gap-3.5 pb-6 max-w-[1440px] w-full mx-auto">
+        {/* Compact Studio Header */}
+        <div className="flex flex-wrap items-center justify-between gap-2.5 rounded-2xl border theme-panel px-4 py-2.5">
+          <div className="flex items-center gap-3 min-w-0">
+            <div className="w-8 h-8 rounded-xl bg-emerald-500/20 border border-emerald-400/30 flex items-center justify-center shrink-0">
+              <Music className="w-4 h-4 text-emerald-300" />
             </div>
-
-            {auth?.user?.display_name && (
-              <span className="inline-flex items-center gap-1.5 rounded-full border border-emerald-400/30 bg-emerald-500/15 px-2.5 py-0.5 text-[11px] font-medium text-emerald-200">
-                <span className="h-1.5 w-1.5 rounded-full bg-emerald-400" />
-                <span>{auth.user.display_name}</span>
-              </span>
-            )}
-
-            {sdkReady ? (
-              <span className="hidden sm:inline-flex items-center gap-1 text-[11px] text-white/55">
-                <Radio className="w-3.5 h-3.5 text-emerald-400" />
-                <span>In-Kite Audio Ready</span>
-              </span>
-            ) : !isPremium ? (
-              <span className="text-[11px] text-amber-300">
-                Free Tier (Premium needed for in-browser audio)
-              </span>
-            ) : null}
+            <div className="min-w-0">
+              <div className="flex items-center gap-2">
+                <h1 className="text-sm font-bold text-white tracking-tight">
+                  my player
+                </h1>
+                <span className="inline-flex items-center gap-1.5 rounded-full bg-white/[0.06] border border-white/10 px-2 py-0.5 text-[10px] font-medium text-white/75">
+                  <span
+                    className={`w-1.5 h-1.5 rounded-full ${
+                      sdkReady ? "bg-emerald-400" : "bg-amber-400"
+                    }`}
+                  />
+                  {playback.activeDeviceName ||
+                    (sdkReady ? "kite player" : "connecting…")}
+                </span>
+                {!isPremium && (
+                  <span className="text-[10px] text-amber-300/90 font-medium">
+                    Free Account
+                  </span>
+                )}
+              </div>
+              <p className="text-[11px] text-white/45 truncate">
+                {auth?.user?.display_name || "Spotify Connected"}
+              </p>
+            </div>
           </div>
 
-          <div className="flex flex-wrap items-center gap-2">
-            {/* 1-Click Push-to-Talk ("Speak to DJ") */}
-            {voiceSupported && (
-              <button
-                type="button"
-                onClick={() => triggerVoiceListen()}
-                className={`inline-flex items-center gap-1.5 rounded-xl border px-3 py-1.5 text-xs font-semibold transition-all ${
-                  voiceStatus === "awake"
-                    ? "border-emerald-400 bg-emerald-500/25 text-emerald-100 animate-pulse"
-                    : "border-primary/40 bg-primary/15 text-highlight hover:bg-primary/25"
-                }`}
-                title="Click or press Option+Space to speak to Kite DJ (keeps mic closed during playback for full HD stereo)"
-              >
-                <Mic className="w-3.5 h-3.5" />
-                <span>
-                  {voiceStatus === "awake" ? "Listening…" : "Talk to DJ (⌥Space)"}
-                </span>
-              </button>
-            )}
+          {/* Right Controls: Auto-Blend | DJ Voice (NIM TTS) | Talk (⌥Space) | Hands-Free | Utilities */}
+          <div className="flex flex-wrap items-center gap-1.5">
+            {/* Auto-Blend Crossfade Pill */}
+            <button
+              type="button"
+              onClick={handleCycleBlend}
+              className={`inline-flex items-center gap-1.5 rounded-xl border px-2.5 py-1.5 text-xs font-semibold transition-all ${
+                blendSeconds > 0
+                  ? "border-emerald-400/40 bg-emerald-500/15 text-emerald-200 hover:bg-emerald-500/20"
+                  : "border-white/12 bg-white/[0.04] text-white/55 hover:text-white"
+              }`}
+              title="Smooth cosine fade transition between songs (click to cycle Off / 4s / 6s / 8s)"
+            >
+              <AudioWaveform className="w-3.5 h-3.5" />
+              <span>{blendSeconds > 0 ? `Blend ${blendSeconds}s` : "Blend Off"}</span>
+            </button>
 
-            {/* Hands-Free Wake-Word Toggle ("Hey Kite") */}
-            {voiceSupported && (
-              <button
-                type="button"
-                onClick={() => setHandsFreeEnabled(!handsFreeEnabled)}
-                className={`inline-flex items-center gap-2 rounded-xl border px-3 py-1.5 text-xs font-semibold transition-all ${
-                  voiceStatus === "processing"
-                    ? "border-primary bg-primary/25 text-highlight"
-                    : handsFreeEnabled
-                    ? "border-emerald-400/50 bg-emerald-500/15 text-emerald-200"
-                    : "border-white/15 bg-white/[0.05] text-white/75 hover:text-white"
-                }`}
-                title='Keep mic listening for "Hey Kite, queue Drake" or "Kite, skip"'
-              >
-                {handsFreeEnabled ? (
-                  <Mic className="w-3.5 h-3.5 text-emerald-300" />
-                ) : (
-                  <MicOff className="w-3.5 h-3.5 text-white/50" />
-                )}
-                <span>
-                  {voiceStatus === "processing"
-                    ? "DJ Working…"
-                    : handsFreeEnabled
-                    ? 'Hands-Free ON ("Kite")'
-                    : "Hands-Free DJ"}
-                </span>
-              </button>
-            )}
-
-            {/* DJ Voice Mode Toggle (Streamed NVIDIA NIM Magpie-TTS before track transition) */}
-            <div className="inline-flex items-center gap-1 rounded-xl border border-white/12 bg-black/35 p-0.5">
+            {/* DJ Voice Mode (NVIDIA NIM TTS) */}
+            <div className="inline-flex items-center gap-0.5 rounded-xl border border-white/12 bg-black/35 p-0.5">
               <button
                 type="button"
                 onClick={() => setVoiceReplyEnabled(!voiceReplyEnabled)}
                 className={`inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1 text-xs font-semibold transition-all ${
                   djSpeaking
-                    ? "bg-primary/30 text-highlight animate-pulse"
+                    ? "bg-primary/35 text-highlight animate-pulse"
                     : voiceReplyEnabled
                     ? "bg-primary/20 text-highlight"
-                    : "text-white/55 hover:text-white"
+                    : "text-white/50 hover:text-white"
                 }`}
-                title={
-                  voiceReplyEnabled
-                    ? "DJ Voice Mode ON: streams NVIDIA NIM TTS intro before transitioning tracks"
-                    : "DJ Voice Mode OFF: silent transitions"
-                }
+                title="Stream short NVIDIA NIM TTS DJ intro before track transitions"
               >
                 {voiceReplyEnabled ? (
                   <Volume2 className="w-3.5 h-3.5" />
@@ -433,20 +524,18 @@ export const MyPlayerView: React.FC<MyPlayerViewProps> = React.memo(
                 )}
                 <span>
                   {djSpeaking
-                    ? "DJ Speaking…"
+                    ? "Speaking…"
                     : voiceReplyEnabled
                     ? "DJ Voice"
                     : "Voice Off"}
                 </span>
               </button>
-
               {voiceReplyEnabled && (
                 <select
                   value={djVoice}
                   onChange={(e) => setDjVoice(e.target.value as SpotifyDJVoice)}
-                  className="bg-transparent text-[11px] text-white/80 pr-1.5 py-1 focus:outline-none cursor-pointer"
-                  aria-label="NVIDIA NIM DJ voice"
-                  title="NVIDIA NIM Magpie-TTS voice"
+                  className="bg-transparent text-[11px] text-white/75 pr-1.5 py-1 focus:outline-none cursor-pointer"
+                  aria-label="NVIDIA NIM DJ Voice"
                 >
                   <option value="Magpie-Multilingual.EN-US.Leo">Leo</option>
                   <option value="Magpie-Multilingual.EN-US.Aria">Aria</option>
@@ -457,32 +546,51 @@ export const MyPlayerView: React.FC<MyPlayerViewProps> = React.memo(
               )}
             </div>
 
-            {/* Device Picker */}
-            {devices.length > 0 && (
-              <div className="inline-flex items-center gap-1.5 rounded-xl border border-white/12 bg-black/35 px-2.5 py-1 text-xs">
-                <Laptop2 className="w-3.5 h-3.5 text-primary shrink-0" />
-                <select
-                  value={playback.activeDeviceId || ""}
-                  onChange={(e) => {
-                    if (e.target.value) selectDevice(e.target.value);
-                  }}
-                  className="bg-transparent text-xs text-white/85 focus:outline-none max-w-[140px]"
-                  aria-label="Playback device"
-                >
-                  {devices.map((d) => (
-                    <option key={d.id} value={d.id}>
-                      {d.name}
-                    </option>
-                  ))}
-                </select>
-              </div>
+            {/* Push-to-Talk (⌥Space) */}
+            {voiceSupported && (
+              <button
+                type="button"
+                onClick={() => triggerVoiceListen()}
+                className={`inline-flex items-center gap-1.5 rounded-xl border px-2.5 py-1.5 text-xs font-semibold transition-all ${
+                  voiceStatus === "awake"
+                    ? "border-emerald-400 bg-emerald-500/25 text-emerald-100 animate-pulse"
+                    : "border-primary/40 bg-primary/15 text-highlight hover:bg-primary/25"
+                }`}
+                title="Speak a DJ command now (or press Option+Space from any tab)"
+              >
+                <Mic className="w-3.5 h-3.5" />
+                <span>{voiceStatus === "awake" ? "Listening…" : "Talk (⌥Space)"}</span>
+              </button>
+            )}
+
+            {/* Continuous Hands-Free Toggle */}
+            {voiceSupported && (
+              <button
+                type="button"
+                onClick={() => setHandsFreeEnabled(!handsFreeEnabled)}
+                className={`inline-flex items-center gap-1.5 rounded-xl border px-2.5 py-1.5 text-xs font-medium transition-all ${
+                  handsFreeEnabled
+                    ? "border-emerald-400/50 bg-emerald-500/15 text-emerald-200"
+                    : "border-white/12 bg-white/[0.04] text-white/60 hover:text-white"
+                }`}
+                title='Always-on "Hey Kite" wake word'
+              >
+                {handsFreeEnabled ? (
+                  <Mic className="w-3.5 h-3.5 text-emerald-300" />
+                ) : (
+                  <MicOff className="w-3.5 h-3.5" />
+                )}
+                <span className="hidden sm:inline">
+                  {handsFreeEnabled ? "Hands-Free ON" : "Hands-Free"}
+                </span>
+              </button>
             )}
 
             <button
               type="button"
               onClick={refreshLibraryAndQueue}
-              className="rounded-xl border border-white/12 bg-white/[0.04] hover:bg-white/10 p-1.5 text-white/70 hover:text-white transition-colors"
-              title="Refresh playlists, devices & queue"
+              className="rounded-xl border border-white/12 bg-white/[0.04] hover:bg-white/10 p-1.5 text-white/65 hover:text-white transition-colors"
+              title="Refresh Spotify library & queue"
             >
               <RefreshCw className="w-3.5 h-3.5" />
             </button>
@@ -490,7 +598,7 @@ export const MyPlayerView: React.FC<MyPlayerViewProps> = React.memo(
             <button
               type="button"
               onClick={disconnect}
-              className="rounded-xl border border-white/12 bg-white/[0.04] hover:bg-rose-500/20 hover:border-rose-400/40 p-1.5 text-white/60 hover:text-rose-200 transition-colors"
+              className="rounded-xl border border-white/12 bg-white/[0.04] hover:bg-rose-500/20 hover:border-rose-400/40 p-1.5 text-white/55 hover:text-rose-200 transition-colors"
               title="Disconnect Spotify"
             >
               <Unlink className="w-3.5 h-3.5" />
@@ -498,89 +606,77 @@ export const MyPlayerView: React.FC<MyPlayerViewProps> = React.memo(
           </div>
         </div>
 
-        {/* Live Voice Status, DJ Speaking (NIM TTS), Errors & Heard Transcript Banner */}
+        {/* Live Voice / NIM TTS Status Strip (only visible when active or error) */}
         {(djSpeaking ||
           voiceError ||
           handsFreeEnabled ||
           voiceStatus === "awake" ||
           voiceStatus === "processing") && (
           <div
-            className={`rounded-xl border px-4 py-2 space-y-1 text-xs transition-colors ${
+            className={`rounded-xl border px-3.5 py-2 flex items-center justify-between gap-2 text-xs ${
               voiceError
                 ? "border-rose-400/45 bg-rose-500/15 text-rose-100"
                 : djSpeaking
-                ? "border-primary/60 bg-primary/20"
+                ? "border-primary/55 bg-primary/20 text-highlight"
                 : voiceStatus === "awake"
-                ? "border-emerald-400/50 bg-emerald-500/15"
-                : "border-primary/30 bg-primary/10"
+                ? "border-emerald-400/50 bg-emerald-500/15 text-emerald-100"
+                : "border-white/15 bg-white/[0.04] text-white/80"
             }`}
           >
-            <div className="flex items-center justify-between gap-2">
-              <span className="font-medium truncate flex items-center gap-2">
-                {(djSpeaking || (voiceMicActive && !voiceError)) && (
-                  <span
-                    className={`w-2 h-2 rounded-full animate-pulse shrink-0 ${
-                      djSpeaking ? "bg-primary" : "bg-emerald-400"
-                    }`}
-                  />
-                )}
-                <span className={voiceError ? "text-rose-100" : "text-highlight"}>
-                  {voiceError
-                    ? `⚠️ ${voiceError}`
-                    : djSpeaking
-                    ? `🔊 Kite DJ (NIM TTS): ${lastDjMessage || "Introducing next tracks…"}`
-                    : voiceStatus === "awake"
-                    ? `🎙 ${voiceTranscript || "Listening… speak your DJ request now"}`
-                    : voiceStatus === "processing"
-                    ? `⚡ DJ Working: "${voiceTranscript}"`
-                    : voiceHeardPreview
-                    ? `🎙 Mic hears: "${voiceHeardPreview}"`
-                    : lastDjMessage
-                    ? `🎧 Kite DJ: ${lastDjMessage}`
-                    : voiceMicActive
-                    ? '🎙 Mic live — say "Hey Kite, find some John Summit" or press ⌥Space'
-                    : "🎙 Connecting microphone…"}
-                </span>
-              </span>
-              <span className="text-[10px] font-mono text-white/55 shrink-0">
+            <div className="flex items-center gap-2 min-w-0">
+              {(djSpeaking || (voiceMicActive && !voiceError)) && (
+                <span
+                  className={`w-2 h-2 rounded-full animate-pulse shrink-0 ${
+                    djSpeaking ? "bg-primary" : "bg-emerald-400"
+                  }`}
+                />
+              )}
+              <span className="truncate font-medium">
                 {voiceError
-                  ? "VOICE"
+                  ? voiceError
                   : djSpeaking
-                  ? "NIM TTS"
+                  ? `Kite DJ: "${lastDjMessage}"`
                   : voiceStatus === "awake"
-                  ? "AWAKE"
-                  : voiceMicActive
-                  ? "MIC LIVE"
-                  : "STARTING"}
+                  ? voiceTranscript || "Listening… speak your DJ request"
+                  : voiceStatus === "processing"
+                  ? `Curating: "${voiceTranscript}"`
+                  : voiceHeardPreview
+                  ? `Hearing: "${voiceHeardPreview}"`
+                  : 'Mic live — say "Hey Kite…" (on AirPods, use MacBook Mic input or ⌥Space for HD stereo)'}
               </span>
             </div>
-            {handsFreeEnabled && !voiceError && !djSpeaking && (
-              <p className="text-[11px] text-white/55">
-                Tip: If Bluetooth headphones sound muffled while Hands-Free is ON, macOS switches Bluetooth mics to call-quality audio — set your Mac&apos;s built-in mic as Input in System Settings → Sound, or turn Hands-Free OFF and press <span className="font-mono text-white/80">⌥ Space</span> for full HD stereo.
-              </p>
-            )}
+            <span className="text-[10px] font-mono opacity-65 shrink-0">
+              {voiceError
+                ? "ERROR"
+                : djSpeaking
+                ? "NIM TTS"
+                : voiceStatus === "awake"
+                ? "AWAKE"
+                : "LIVE"}
+            </span>
           </div>
         )}
 
-        {/* 3-Column Spotify Workspace */}
-        <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 items-start">
-          {/* LEFT: Library & Playlists */}
-          <aside className="lg:col-span-3 rounded-2xl border theme-panel p-3.5 space-y-3 max-h-[680px] overflow-y-auto">
-            <div className="space-y-1">
+        {/* Main 3-Pane Studio Layout */}
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-3.5 items-stretch">
+          {/* LEFT PANE: Library & Playlists */}
+          <aside className="lg:col-span-3 rounded-2xl border theme-panel p-3 flex flex-col gap-3 max-h-[600px] overflow-y-auto">
+            <div className="space-y-0.5">
               <button
                 type="button"
                 onClick={() => {
                   setBrowseMode("recent");
                   setActivePlaylist(null);
+                  setActiveAlbum(null);
                   loadRecent();
                 }}
                 className={`w-full flex items-center gap-2.5 rounded-xl px-3 py-2 text-xs font-semibold transition-colors ${
                   browseMode === "recent"
                     ? "bg-white/15 text-white"
-                    : "text-white/70 hover:text-white hover:bg-white/[0.06]"
+                    : "text-white/65 hover:text-white hover:bg-white/[0.06]"
                 }`}
               >
-                <Clock className="w-4 h-4 text-primary" />
+                <Clock className="w-3.5 h-3.5 text-primary" />
                 <span>Recently Played</span>
               </button>
 
@@ -589,25 +685,44 @@ export const MyPlayerView: React.FC<MyPlayerViewProps> = React.memo(
                 onClick={() => {
                   setBrowseMode("liked");
                   setActivePlaylist(null);
+                  setActiveAlbum(null);
                   loadLiked();
                 }}
                 className={`w-full flex items-center gap-2.5 rounded-xl px-3 py-2 text-xs font-semibold transition-colors ${
                   browseMode === "liked"
                     ? "bg-white/15 text-white"
-                    : "text-white/70 hover:text-white hover:bg-white/[0.06]"
+                    : "text-white/65 hover:text-white hover:bg-white/[0.06]"
                 }`}
               >
-                <Heart className="w-4 h-4 text-rose-400" />
+                <Heart className="w-3.5 h-3.5 text-rose-400" />
                 <span>Liked Songs</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => {
+                  setBrowseMode("top");
+                  setActivePlaylist(null);
+                  setActiveAlbum(null);
+                  loadTop();
+                }}
+                className={`w-full flex items-center gap-2.5 rounded-xl px-3 py-2 text-xs font-semibold transition-colors ${
+                  browseMode === "top"
+                    ? "bg-white/15 text-white"
+                    : "text-white/65 hover:text-white hover:bg-white/[0.06]"
+                }`}
+              >
+                <Flame className="w-3.5 h-3.5 text-amber-400" />
+                <span>Your Top Tracks</span>
               </button>
             </div>
 
-            <div className="border-t border-white/10 pt-3 space-y-1.5">
-              <div className="px-2 text-[10px] font-semibold uppercase tracking-widest text-white/45">
-                Your Playlists ({playlists.length})
+            <div className="border-t border-white/10 pt-2.5 space-y-1 flex-1 min-h-0">
+              <div className="px-2 pb-1 text-[10px] font-semibold uppercase tracking-widest text-white/40">
+                Playlists ({playlists.length})
               </div>
               {playlists.length === 0 ? (
-                <p className="px-2 py-3 text-xs text-white/45">
+                <p className="px-2 py-3 text-xs text-white/40">
                   No playlists loaded yet.
                 </p>
               ) : (
@@ -619,43 +734,42 @@ export const MyPlayerView: React.FC<MyPlayerViewProps> = React.memo(
                       key={pl.id}
                       className={`group flex items-center gap-2.5 rounded-xl px-2 py-1.5 transition-colors ${
                         isActive
-                          ? "bg-primary/15 border border-primary/35"
+                          ? "bg-primary/15 border border-primary/30"
                           : "hover:bg-white/[0.06] border border-transparent"
                       }`}
                     >
                       <button
                         type="button"
-                        onClick={() => loadPlaylistItems(pl)}
-                        className="flex items-center gap-2.5 min-w-0 flex-1 text-left"
+                        onClick={() => loadPlaylist(pl)}
+                        className="flex items-center gap-2.5 flex-1 min-w-0 text-left"
                       >
                         {pl.imageUrl ? (
-                          // eslint-disable-next-line @next/next/no-img-element
                           <img
                             src={pl.imageUrl}
                             alt={pl.name}
-                            className="h-9 w-9 rounded-lg object-cover shrink-0 border border-white/10"
+                            className="w-8 h-8 rounded-lg object-cover shrink-0"
                           />
                         ) : (
-                          <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-white/10 text-white/50">
-                            <ListMusic className="w-4 h-4" />
+                          <div className="w-8 h-8 rounded-lg bg-white/10 flex items-center justify-center shrink-0">
+                            <ListMusic className="w-3.5 h-3.5 text-white/45" />
                           </div>
                         )}
                         <div className="min-w-0">
-                          <p className="text-xs font-semibold text-white truncate">
+                          <div className="text-xs font-medium text-white truncate">
                             {pl.name}
-                          </p>
-                          <p className="text-[10px] text-white/45">
+                          </div>
+                          <div className="text-[10px] text-white/40 truncate">
                             {pl.trackCount} tracks
-                          </p>
+                          </div>
                         </div>
                       </button>
                       <button
                         type="button"
                         onClick={() => playPlaylist(pl.uri)}
-                        className="opacity-0 group-hover:opacity-100 flex h-7 w-7 items-center justify-center rounded-full bg-emerald-500 text-black shrink-0 transition-opacity"
+                        className="opacity-0 group-hover:opacity-100 rounded-full bg-emerald-500 hover:bg-emerald-400 text-zinc-950 p-1.5 transition-all shrink-0"
                         title={`Play ${pl.name}`}
                       >
-                        <Play className="w-3.5 h-3.5 fill-current ml-0.5" />
+                        <Play className="w-3 h-3 fill-current" />
                       </button>
                     </div>
                   );
@@ -664,115 +778,250 @@ export const MyPlayerView: React.FC<MyPlayerViewProps> = React.memo(
             </div>
           </aside>
 
-          {/* CENTER: AI DJ Prompt + Spotify Search + Track List */}
-          <section className="lg:col-span-5 rounded-2xl border theme-panel p-4 space-y-4">
-            {/* AI DJ Box */}
-            <div className="rounded-2xl border border-primary/30 bg-primary/[0.07] p-3.5 space-y-2.5">
-              <div className="flex items-center justify-between">
-                <span className="inline-flex items-center gap-1.5 text-xs font-bold text-highlight">
-                  <Sparkles className="w-3.5 h-3.5 text-primary" />
-                  <span>Kite AI DJ</span>
-                </span>
-                <span className="text-[10px] text-white/50">
-                  Type or say &ldquo;Hey Kite…&rdquo;
-                </span>
-              </div>
-
-              <form onSubmit={handleDJSubmit} className="flex gap-2">
-                <input
-                  type="text"
-                  value={djPrompt}
-                  onChange={(e) => setDjPrompt(e.target.value)}
-                  placeholder='e.g. "queue 4 chill Frank Ocean songs" or "play lo-fi study beats"'
-                  className="flex-1 rounded-xl border theme-input px-3 py-2 text-xs focus:outline-none"
-                />
-                <button
-                  type="submit"
-                  disabled={djBusy || !djPrompt.trim()}
-                  className="inline-flex items-center gap-1.5 rounded-xl bg-primary px-3.5 py-2 text-xs font-bold text-black hover:brightness-110 disabled:opacity-45 shrink-0"
-                >
-                  {djBusy ? (
-                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                  ) : (
-                    <Sparkles className="w-3.5 h-3.5" />
-                  )}
-                  <span>Spin</span>
-                </button>
-              </form>
-
-              <div className="flex flex-wrap gap-1.5">
-                {[
-                  "Queue 4 chill lo-fi study tracks",
-                  "Play late-night R&B vibes",
-                  "Queue 4 hype gym rap songs",
-                  "Play ambient focus instrumentals",
-                ].map((chip) => (
+          {/* CENTER PANE: Unified AI DJ / Multi-Entity Search + Tracklist */}
+          <section className="lg:col-span-6 rounded-2xl border theme-panel p-4 flex flex-col gap-3.5 max-h-[600px] overflow-y-auto">
+            {/* Segmented Command Bar */}
+            <div className="space-y-2.5">
+              <div className="flex items-center justify-between gap-2">
+                <div className="inline-flex rounded-xl bg-black/40 border border-white/10 p-0.5">
                   <button
-                    key={chip}
                     type="button"
-                    disabled={djBusy}
-                    onClick={() => executeDJCommand(chip)}
-                    className="rounded-full border border-white/12 bg-white/[0.04] hover:bg-white/10 px-2.5 py-0.5 text-[10px] text-white/70 hover:text-white transition-colors"
+                    onClick={() => setCommandMode("dj")}
+                    className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1 text-xs font-semibold transition-all ${
+                      commandMode === "dj"
+                        ? "bg-primary/25 text-highlight"
+                        : "text-white/55 hover:text-white"
+                    }`}
                   >
-                    {chip}
+                    <Sparkles className="w-3.5 h-3.5" />
+                    Kite DJ Agent
                   </button>
-                ))}
+                  <button
+                    type="button"
+                    onClick={() => setCommandMode("search")}
+                    className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1 text-xs font-semibold transition-all ${
+                      commandMode === "search"
+                        ? "bg-white/15 text-white"
+                        : "text-white/55 hover:text-white"
+                    }`}
+                  >
+                    <Search className="w-3.5 h-3.5" />
+                    Search Spotify
+                  </button>
+                </div>
+
+                {commandMode === "dj" && djHistory.length > 0 && (
+                  <span className="text-[11px] text-white/45 truncate max-w-[260px]">
+                    {djHistory[djHistory.length - 1]?.text}
+                  </span>
+                )}
+              </div>
+
+              {commandMode === "dj" ? (
+                <div className="space-y-2">
+                  <form onSubmit={handleDjSubmit} className="flex gap-2">
+                    <div className="relative flex-1">
+                      <Sparkles className="w-4 h-4 text-primary absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+                      <input
+                        type="text"
+                        value={djInput}
+                        onChange={(e) => setDjInput(e.target.value)}
+                        placeholder='Ask Kite DJ — "find some John Summit", "more upbeat", "save this mix as a playlist"'
+                        className="w-full rounded-xl border border-primary/30 bg-black/45 pl-10 pr-3.5 py-2.5 text-xs text-white placeholder:text-white/40 focus:border-primary/70 focus:outline-none"
+                      />
+                    </div>
+                    <button
+                      type="submit"
+                      disabled={djBusy || !djInput.trim()}
+                      className="rounded-xl bg-primary hover:opacity-90 disabled:opacity-40 px-4 py-2.5 text-xs font-bold text-zinc-950 transition-all shrink-0 inline-flex items-center gap-1.5"
+                    >
+                      {djBusy ? (
+                        <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                      ) : (
+                        <Sparkles className="w-3.5 h-3.5" />
+                      )}
+                      {djBusy ? "Curating" : "Go"}
+                    </button>
+                  </form>
+
+                  <div className="flex flex-wrap gap-1.5">
+                    {[
+                      "Match my top taste",
+                      "Deep focus instrumental",
+                      "More upbeat",
+                      "Save mix as a playlist",
+                      "Like this song",
+                    ].map((chip) => (
+                      <button
+                        key={chip}
+                        type="button"
+                        disabled={djBusy}
+                        onClick={() => executeDJCommand(chip)}
+                        className="rounded-lg border border-white/10 bg-white/[0.04] hover:bg-primary/15 hover:border-primary/35 px-2.5 py-1 text-[11px] text-white/70 hover:text-highlight transition-colors disabled:opacity-40"
+                      >
+                        {chip}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              ) : (
+                <form
+                  onSubmit={(e) => {
+                    e.preventDefault();
+                    runMultiSearch();
+                  }}
+                  className="flex gap-2"
+                >
+                  <div className="relative flex-1">
+                    <Search className="w-4 h-4 text-white/40 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+                    <input
+                      type="text"
+                      value={searchQuery}
+                      onChange={(e) => setSearchQuery(e.target.value)}
+                      placeholder="Search songs, artists, or full albums on Spotify…"
+                      className="w-full rounded-xl border border-white/15 bg-black/45 pl-10 pr-3.5 py-2.5 text-xs text-white placeholder:text-white/40 focus:border-white/35 focus:outline-none"
+                    />
+                  </div>
+                  <button
+                    type="submit"
+                    className="rounded-xl border border-white/15 bg-white/10 hover:bg-white/20 px-4 py-2.5 text-xs font-semibold text-white transition-colors shrink-0"
+                  >
+                    Search
+                  </button>
+                </form>
+              )}
+            </div>
+
+            {/* Multi-Entity Search Shelf: Artists & Albums */}
+            {browseMode === "search" &&
+              !loadingTracks &&
+              (searchArtists.length > 0 || searchAlbums.length > 0) && (
+                <div className="space-y-3 border-b border-white/10 pb-3">
+                  {searchArtists.length > 0 && (
+                    <div className="space-y-1.5">
+                      <div className="text-[10px] font-semibold uppercase tracking-widest text-white/40">
+                        Artists
+                      </div>
+                      <div className="flex gap-2 overflow-x-auto pb-1">
+                        {searchArtists.map((artist) => (
+                          <button
+                            key={artist.id}
+                            type="button"
+                            onClick={() => {
+                              setSearchQuery(artist.name);
+                              runMultiSearch(artist.name);
+                            }}
+                            className="flex items-center gap-2 rounded-xl border border-white/10 bg-white/[0.04] hover:bg-white/10 px-2.5 py-1.5 shrink-0 transition-colors"
+                          >
+                            {artist.imageUrl ? (
+                              <img
+                                src={artist.imageUrl}
+                                alt={artist.name}
+                                className="w-7 h-7 rounded-full object-cover"
+                              />
+                            ) : (
+                              <div className="w-7 h-7 rounded-full bg-white/10 flex items-center justify-center">
+                                <Music className="w-3.5 h-3.5 text-white/45" />
+                              </div>
+                            )}
+                            <span className="text-xs font-medium text-white">
+                              {artist.name}
+                            </span>
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+
+                  {searchAlbums.length > 0 && (
+                    <div className="space-y-1.5">
+                      <div className="text-[10px] font-semibold uppercase tracking-widest text-white/40">
+                        Albums
+                      </div>
+                      <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
+                        {searchAlbums.slice(0, 6).map((album) => (
+                          <button
+                            key={album.id}
+                            type="button"
+                            onClick={() => loadAlbum(album)}
+                            className="flex items-center gap-2 rounded-xl border border-white/10 bg-white/[0.04] hover:bg-white/10 p-1.5 text-left transition-colors min-w-0"
+                          >
+                            {album.imageUrl ? (
+                              <img
+                                src={album.imageUrl}
+                                alt={album.name}
+                                className="w-9 h-9 rounded-lg object-cover shrink-0"
+                              />
+                            ) : (
+                              <div className="w-9 h-9 rounded-lg bg-white/10 shrink-0" />
+                            )}
+                            <div className="min-w-0">
+                              <div className="text-[11px] font-semibold text-white truncate">
+                                {album.name}
+                              </div>
+                              <div className="text-[10px] text-white/45 truncate">
+                                {album.artists.join(", ")}
+                              </div>
+                            </div>
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+                </div>
+              )}
+
+            {/* Tracklist Header */}
+            <div className="flex items-center justify-between">
+              <h2 className="text-xs font-bold uppercase tracking-wider text-white/75 truncate">
+                {collectionTitle}
+              </h2>
+              <div className="flex items-center gap-2 shrink-0">
+                {browseMode === "playlist" && activePlaylist && (
+                  <button
+                    type="button"
+                    onClick={() => playPlaylist(activePlaylist.uri)}
+                    className="inline-flex items-center gap-1 rounded-full bg-emerald-500 hover:bg-emerald-400 text-zinc-950 px-3 py-1 text-[11px] font-bold transition-colors"
+                  >
+                    <Play className="w-3 h-3 fill-current" />
+                    Play Playlist
+                  </button>
+                )}
+                {browseMode === "album" && activeAlbum && (
+                  <button
+                    type="button"
+                    onClick={() => playPlaylist(activeAlbum.uri)}
+                    className="inline-flex items-center gap-1 rounded-full bg-emerald-500 hover:bg-emerald-400 text-zinc-950 px-3 py-1 text-[11px] font-bold transition-colors"
+                  >
+                    <Play className="w-3 h-3 fill-current" />
+                    Play Album
+                  </button>
+                )}
               </div>
             </div>
 
-            {/* Direct Track Search */}
-            <form onSubmit={handleSearchTracks} className="relative">
-              <Search className="w-3.5 h-3.5 text-white/45 absolute left-3 top-1/2 -translate-y-1/2" />
-              <input
-                type="text"
-                value={searchQuery}
-                onChange={(e) => setSearchQuery(e.target.value)}
-                placeholder="Search Spotify songs or artists…"
-                className="w-full rounded-xl border theme-input pl-9 pr-20 py-2 text-xs focus:outline-none"
-              />
-              <button
-                type="submit"
-                className="absolute right-1.5 top-1/2 -translate-y-1/2 rounded-lg bg-white/10 hover:bg-white/20 px-2.5 py-1 text-[11px] font-semibold text-white transition-colors"
-              >
-                Search
-              </button>
-            </form>
-
-            {/* Section Heading */}
-            <div className="flex items-center justify-between text-xs text-white/60">
-              <span className="font-semibold text-white">
-                {browseMode === "playlist" && activePlaylist
-                  ? activePlaylist.name
-                  : browseMode === "liked"
-                  ? "Liked Songs"
-                  : browseMode === "search"
-                  ? `Search results for "${searchQuery}"`
-                  : "Recently Played"}
-              </span>
-              <span className="font-mono text-[11px]">
-                {tracks.length} tracks
-              </span>
-            </div>
-
-            {/* Track List */}
-            <div className="max-h-[420px] overflow-y-auto divide-y divide-white/[0.06] pr-1">
-              {loadingTracks ? (
-                <div className="flex items-center justify-center py-14 gap-2 text-xs text-white/55">
-                  <Loader2 className="w-4 h-4 animate-spin text-primary" />
-                  <span>Loading tracks…</span>
-                </div>
-              ) : tracks.length === 0 ? (
-                <p className="py-12 text-center text-xs text-white/50">
-                  No tracks to display. Search above or ask Kite AI DJ!
-                </p>
-              ) : (
-                tracks.map((track, idx) => {
+            {/* Track Rows */}
+            {loadingTracks ? (
+              <div className="py-14 flex items-center justify-center text-white/50 gap-2 text-xs">
+                <Loader2 className="w-4 h-4 animate-spin text-primary" />
+                Loading tracks…
+              </div>
+            ) : tracks.length === 0 ? (
+              <div className="py-12 text-center text-xs text-white/45">
+                No tracks found. Ask Kite DJ above or search Spotify!
+              </div>
+            ) : (
+              <div className="space-y-0.5">
+                {tracks.map((track, idx) => {
                   const isCurrent = playback.track?.uri === track.uri;
+                  const isLiked = Boolean(likedTrackIds[track.id]);
                   return (
                     <div
                       key={`${track.uri}-${idx}`}
-                      className={`group flex items-center gap-3 py-2.5 px-2 rounded-xl transition-colors ${
-                        isCurrent ? "bg-primary/15" : "hover:bg-white/[0.05]"
+                      className={`group flex items-center gap-2.5 rounded-xl px-2.5 py-2 transition-colors ${
+                        isCurrent
+                          ? "bg-emerald-500/15 border border-emerald-400/30"
+                          : "hover:bg-white/[0.06] border border-transparent"
                       }`}
                     >
                       <button
@@ -783,159 +1032,286 @@ export const MyPlayerView: React.FC<MyPlayerViewProps> = React.memo(
                             tracks.slice(idx, idx + 15).map((t) => t.uri)
                           )
                         }
-                        className="relative h-10 w-10 rounded-lg overflow-hidden shrink-0 border border-white/10 bg-white/5"
+                        className="w-6 flex items-center justify-center shrink-0 text-[11px] text-white/40 group-hover:text-emerald-300"
                         title={`Play ${track.name}`}
                       >
-                        {track.albumArt ? (
-                          // eslint-disable-next-line @next/next/no-img-element
-                          <img
-                            src={track.albumArt}
-                            alt={track.name}
-                            className="h-full w-full object-cover"
-                          />
+                        {isCurrent && playback.isPlaying ? (
+                          <span className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse" />
                         ) : (
-                          <Music className="w-4 h-4 text-white/40 m-auto" />
+                          <>
+                            <span className="group-hover:hidden">{idx + 1}</span>
+                            <Play className="w-3.5 h-3.5 hidden group-hover:block fill-current" />
+                          </>
                         )}
-                        <div className="absolute inset-0 bg-black/50 opacity-0 group-hover:opacity-100 flex items-center justify-center transition-opacity">
-                          <Play className="w-4 h-4 text-white fill-current ml-0.5" />
-                        </div>
                       </button>
 
-                      <div className="min-w-0 flex-1">
-                        <p
+                      {track.albumArt ? (
+                        <img
+                          src={track.albumArt}
+                          alt={track.name}
+                          className="w-9 h-9 rounded-lg object-cover shrink-0"
+                        />
+                      ) : (
+                        <div className="w-9 h-9 rounded-lg bg-white/10 flex items-center justify-center shrink-0">
+                          <Disc3 className="w-4 h-4 text-white/40" />
+                        </div>
+                      )}
+
+                      <button
+                        type="button"
+                        onClick={() =>
+                          playTrack(
+                            track,
+                            tracks.slice(idx, idx + 15).map((t) => t.uri)
+                          )
+                        }
+                        className="flex-1 min-w-0 text-left"
+                      >
+                        <div
                           className={`text-xs font-semibold truncate ${
-                            isCurrent ? "text-highlight" : "text-white"
+                            isCurrent ? "text-emerald-300" : "text-white"
                           }`}
                         >
                           {track.name}
-                        </p>
-                        <p className="text-[11px] text-white/55 truncate">
+                        </div>
+                        <div className="text-[11px] text-white/50 truncate">
                           {track.artists.join(", ")}
-                        </p>
-                      </div>
+                        </div>
+                      </button>
 
-                      <span className="text-[11px] font-mono text-white/45 shrink-0">
-                        {formatMs(track.durationMs)}
-                      </span>
+                      <button
+                        type="button"
+                        onClick={() => toggleLikeTrack(track.id, track.name)}
+                        className={`p-1.5 rounded-lg transition-colors shrink-0 ${
+                          isLiked
+                            ? "text-rose-400"
+                            : "opacity-0 group-hover:opacity-100 text-white/45 hover:text-rose-300"
+                        }`}
+                        title={isLiked ? "Remove from Liked Songs" : "Save to Liked Songs"}
+                      >
+                        <Heart
+                          className={`w-3.5 h-3.5 ${isLiked ? "fill-current" : ""}`}
+                        />
+                      </button>
 
                       <button
                         type="button"
                         onClick={() => enqueueTrack(track)}
-                        className="rounded-lg border border-white/12 bg-white/[0.04] hover:bg-primary/20 hover:border-primary/40 px-2 py-1 text-[10px] font-semibold text-white/75 hover:text-highlight shrink-0 transition-colors"
-                        title="Add to Spotify queue"
+                        className="opacity-0 group-hover:opacity-100 rounded-lg border border-white/12 bg-white/[0.06] hover:bg-white/15 px-2 py-1 text-[10px] font-medium text-white/80 hover:text-white inline-flex items-center gap-1 transition-all shrink-0"
+                        title="Add to queue"
                       >
-                        <Plus className="w-3 h-3 inline mr-0.5" />
+                        <Plus className="w-3 h-3" />
                         Queue
                       </button>
+
+                      <span className="text-[11px] font-mono text-white/35 w-9 text-right shrink-0">
+                        {formatMs(track.durationMs)}
+                      </span>
                     </div>
                   );
-                })
-              )}
-            </div>
+                })}
+              </div>
+            )}
           </section>
 
-          {/* RIGHT: Now Playing Deck + Up Next Queue */}
-          <aside className="lg:col-span-4 rounded-2xl border theme-panel p-5 space-y-5">
-            {/* Album Art */}
-            <div className="flex flex-col items-center text-center space-y-3">
-              {playback.track?.albumArt ? (
-                // eslint-disable-next-line @next/next/no-img-element
-                <img
-                  src={playback.track.albumArt}
-                  alt={playback.track.name}
-                  className="w-full max-w-[240px] aspect-square rounded-2xl object-cover shadow-2xl border border-white/15"
-                />
-              ) : (
-                <div className="w-full max-w-[240px] aspect-square rounded-2xl bg-black/35 border border-white/10 flex flex-col items-center justify-center gap-2 text-white/35">
-                  <Disc3
-                    className={`w-14 h-14 ${
-                      playback.isPlaying ? "animate-spin text-primary" : ""
-                    }`}
+          {/* RIGHT PANE: Now Playing Stage & Clickable Up Next Queue */}
+          <aside className="lg:col-span-3 rounded-2xl border theme-panel p-4 flex flex-col gap-4 max-h-[600px] overflow-y-auto">
+            {/* Now Playing Art + Info */}
+            <div className="space-y-3">
+              <div className="flex items-center justify-between">
+                <span className="text-[10px] font-semibold uppercase tracking-widest text-white/45">
+                  Now Playing
+                </span>
+                {blendSeconds > 0 && (
+                  <span className="inline-flex items-center gap-1 text-[10px] font-medium text-emerald-300/90">
+                    <AudioWaveform className="w-3 h-3" />
+                    {blendSeconds}s blend
+                  </span>
+                )}
+              </div>
+
+              <div className="w-full aspect-square max-w-[220px] mx-auto rounded-2xl overflow-hidden border border-white/15 bg-black/50 flex items-center justify-center shadow-2xl">
+                {playback.track?.albumArt ? (
+                  <img
+                    src={playback.track.albumArt}
+                    alt={playback.track.name}
+                    className="w-full h-full object-cover"
                   />
-                  <span className="text-xs">Nothing playing yet</span>
+                ) : (
+                  <Disc3 className="w-14 h-14 text-white/15" />
+                )}
+              </div>
+
+              <div className="flex items-start justify-between gap-2">
+                <div className="min-w-0">
+                  <div className="text-sm font-bold text-white truncate">
+                    {playback.track?.name || "Nothing playing"}
+                  </div>
+                  <div className="text-xs text-white/55 truncate">
+                    {playback.track?.artists.join(", ") ||
+                      "Pick a track or ask Kite DJ"}
+                  </div>
+                </div>
+                {playback.track?.id && (
+                  <button
+                    type="button"
+                    onClick={() =>
+                      toggleLikeTrack(playback.track!.id, playback.track!.name)
+                    }
+                    className={`p-1.5 rounded-lg transition-colors shrink-0 ${
+                      isNowLiked
+                        ? "text-rose-400"
+                        : "text-white/45 hover:text-rose-300"
+                    }`}
+                    title="Like / Unlike (L)"
+                  >
+                    <Heart
+                      className={`w-4 h-4 ${isNowLiked ? "fill-current" : ""}`}
+                    />
+                  </button>
+                )}
+              </div>
+            </div>
+
+            {/* Interactive Up Next Queue */}
+            <div className="border-t border-white/10 pt-3 flex-1 min-h-0 space-y-2">
+              <div className="flex items-center justify-between">
+                <span className="text-[10px] font-semibold uppercase tracking-widest text-white/45">
+                  Up Next ({queue.length})
+                </span>
+                {queue.length > 0 && (
+                  <button
+                    type="button"
+                    onClick={() =>
+                      executeDJCommand("Save my current mix as a playlist")
+                    }
+                    className="text-[10px] text-primary hover:underline font-medium"
+                    title="Ask Kite DJ to save this mix as a Spotify playlist"
+                  >
+                    Save as playlist
+                  </button>
+                )}
+              </div>
+
+              {queue.length === 0 ? (
+                <p className="text-[11px] text-white/40 py-2">
+                  Queue is empty — click + Queue or ask Kite DJ to line up tracks.
+                </p>
+              ) : (
+                <div className="space-y-1">
+                  {queue.slice(0, 12).map((qTrack, idx) => (
+                    <button
+                      key={`${qTrack.uri}-${idx}`}
+                      type="button"
+                      onClick={() =>
+                        playTrack(
+                          qTrack,
+                          queue.slice(idx, idx + 12).map((t) => t.uri)
+                        )
+                      }
+                      className="w-full group flex items-center gap-2 rounded-lg px-1.5 py-1 hover:bg-white/[0.07] text-left transition-colors"
+                      title={`Jump to ${qTrack.name}`}
+                    >
+                      {qTrack.albumArt ? (
+                        <img
+                          src={qTrack.albumArt}
+                          alt={qTrack.name}
+                          className="w-7 h-7 rounded object-cover shrink-0"
+                        />
+                      ) : (
+                        <div className="w-7 h-7 rounded bg-white/10 shrink-0" />
+                      )}
+                      <div className="min-w-0 flex-1">
+                        <div className="text-[11px] font-medium text-white/90 group-hover:text-emerald-300 truncate">
+                          {qTrack.name}
+                        </div>
+                        <div className="text-[10px] text-white/45 truncate">
+                          {qTrack.artists.join(", ")}
+                        </div>
+                      </div>
+                    </button>
+                  ))}
                 </div>
               )}
-
-              <div className="w-full min-w-0">
-                <h2 className="text-base font-bold text-white truncate">
-                  {playback.track?.name || "Pick a track or ask Kite DJ"}
-                </h2>
-                <p className="text-xs text-white/60 truncate mt-0.5">
-                  {playback.track?.artists.join(", ") || "Spotify Web Player"}
-                </p>
-              </div>
             </div>
+          </aside>
+        </div>
 
-            {/* Scrubber */}
-            <div className="space-y-1">
-              <input
-                type="range"
-                min={0}
-                max={Math.max(1000, playback.durationMs)}
-                value={Math.min(playback.positionMs, playback.durationMs)}
-                onChange={(e) => seekTo(Number(e.target.value))}
-                className="w-full accent-[var(--primary)] cursor-pointer h-1.5"
-                aria-label="Seek position"
+        {/* Full-Width Studio Transport Dock */}
+        <div className="rounded-2xl border theme-panel px-4 py-3 grid grid-cols-1 md:grid-cols-12 items-center gap-3">
+          {/* Left: Mini Now Playing */}
+          <div className="md:col-span-3 flex items-center gap-2.5 min-w-0">
+            {playback.track?.albumArt ? (
+              <img
+                src={playback.track.albumArt}
+                alt={playback.track.name}
+                className="w-10 h-10 rounded-lg object-cover shrink-0 border border-white/10"
               />
-              <div className="flex justify-between text-[10px] font-mono text-white/50">
-                <span>{formatMs(playback.positionMs)}</span>
-                <span>{formatMs(playback.durationMs)}</span>
+            ) : (
+              <div className="w-10 h-10 rounded-lg bg-white/10 flex items-center justify-center shrink-0">
+                <Disc3 className="w-5 h-5 text-white/30" />
+              </div>
+            )}
+            <div className="min-w-0 flex-1">
+              <div className="text-xs font-semibold text-white truncate">
+                {playback.track?.name || "Ready to play"}
+              </div>
+              <div className="text-[11px] text-white/50 truncate">
+                {playback.track?.artists.join(", ") || "kite player"}
               </div>
             </div>
+          </div>
 
-            {/* Transport Controls */}
-            <div className="flex items-center justify-center gap-3">
+          {/* Center: Transport Controls + Interactive Scrub Bar */}
+          <div className="md:col-span-6 flex flex-col items-center gap-1.5">
+            <div className="flex items-center gap-4">
               <button
                 type="button"
                 onClick={toggleShuffle}
-                className={`rounded-lg p-2 transition-colors ${
+                className={`transition-colors ${
                   playback.shuffleState
-                    ? "text-primary bg-primary/15"
-                    : "text-white/55 hover:text-white"
+                    ? "text-emerald-400"
+                    : "text-white/45 hover:text-white"
                 }`}
-                title="Toggle Shuffle"
+                title="Shuffle"
               >
                 <Shuffle className="w-4 h-4" />
               </button>
-
               <button
                 type="button"
                 onClick={skipPrev}
-                className="rounded-lg p-2 text-white/80 hover:text-white hover:bg-white/10 transition-colors"
-                title="Previous"
+                className="text-white/75 hover:text-white transition-colors"
+                title="Previous (Shift+←)"
               >
-                <SkipBack className="w-5 h-5" />
+                <SkipBack className="w-4 h-4 fill-current" />
               </button>
-
               <button
                 type="button"
                 onClick={togglePlayPause}
-                className="flex h-12 w-12 items-center justify-center rounded-full bg-primary text-black hover:brightness-110 shadow-neon transition-all"
-                title={playback.isPlaying ? "Pause" : "Play"}
+                className="w-9 h-9 rounded-full bg-white text-zinc-950 hover:scale-105 active:scale-95 transition-transform flex items-center justify-center shadow-lg"
+                title="Play / Pause (Space)"
               >
                 {playback.isPlaying ? (
-                  <Pause className="w-5 h-5 fill-current" />
+                  <Pause className="w-4 h-4 fill-current" />
                 ) : (
-                  <Play className="w-5 h-5 fill-current ml-0.5" />
+                  <Play className="w-4 h-4 fill-current ml-0.5" />
                 )}
               </button>
-
               <button
                 type="button"
                 onClick={skipNext}
-                className="rounded-lg p-2 text-white/80 hover:text-white hover:bg-white/10 transition-colors"
-                title="Next"
+                className="text-white/75 hover:text-white transition-colors"
+                title="Next (Shift+→)"
               >
-                <SkipForward className="w-5 h-5" />
+                <SkipForward className="w-4 h-4 fill-current" />
               </button>
-
               <button
                 type="button"
                 onClick={cycleRepeat}
-                className={`rounded-lg p-2 transition-colors ${
+                className={`transition-colors ${
                   playback.repeatState !== "off"
-                    ? "text-primary bg-primary/15"
-                    : "text-white/55 hover:text-white"
+                    ? "text-emerald-400"
+                    : "text-white/45 hover:text-white"
                 }`}
                 title={`Repeat: ${playback.repeatState}`}
               >
@@ -947,66 +1323,60 @@ export const MyPlayerView: React.FC<MyPlayerViewProps> = React.memo(
               </button>
             </div>
 
-            {/* Volume */}
-            <div className="flex items-center gap-2.5">
-              <Volume2 className="w-4 h-4 text-white/55 shrink-0" />
+            <div className="w-full max-w-lg flex items-center gap-2.5">
+              <span className="text-[10px] font-mono text-white/45 w-8 text-right">
+                {formatMs(playback.positionMs)}
+              </span>
+              <input
+                type="range"
+                min={0}
+                max={Math.max(1, playback.durationMs)}
+                value={Math.min(playback.positionMs, playback.durationMs)}
+                onChange={(e) => seekTo(Number(e.target.value))}
+                className="flex-1 accent-emerald-400 h-1 cursor-pointer"
+                aria-label="Track progress"
+              />
+              <span className="text-[10px] font-mono text-white/45 w-8">
+                {formatMs(playback.durationMs)}
+              </span>
+            </div>
+          </div>
+
+          {/* Right: Device Picker + Volume */}
+          <div className="md:col-span-3 flex items-center justify-end gap-2.5">
+            {devices.length > 0 && (
+              <div className="inline-flex items-center gap-1 rounded-lg border border-white/10 bg-black/35 px-2 py-1 text-[11px] max-w-[125px]">
+                <Laptop2 className="w-3 h-3 text-emerald-300 shrink-0" />
+                <select
+                  value={playback.activeDeviceId || ""}
+                  onChange={(e) => {
+                    if (e.target.value) selectDevice(e.target.value);
+                  }}
+                  className="bg-transparent text-[11px] text-white/80 focus:outline-none truncate w-full"
+                  aria-label="Spotify playback device"
+                >
+                  {devices.map((d) => (
+                    <option key={d.id} value={d.id}>
+                      {d.name}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            )}
+
+            <div className="flex items-center gap-1.5 w-24">
+              <Volume2 className="w-3.5 h-3.5 text-white/55 shrink-0" />
               <input
                 type="range"
                 min={0}
                 max={100}
                 value={playback.volumePercent}
                 onChange={(e) => changeVolume(Number(e.target.value))}
-                className="flex-1 accent-[var(--primary)] cursor-pointer h-1.5"
+                className="w-full accent-emerald-400 h-1 cursor-pointer"
                 aria-label="Volume"
               />
-              <span className="text-[10px] font-mono text-white/50 w-7 text-right">
-                {playback.volumePercent}%
-              </span>
             </div>
-
-            {/* Up Next Queue */}
-            <div className="border-t border-white/10 pt-3.5 space-y-2">
-              <div className="flex items-center justify-between text-[11px]">
-                <span className="font-bold uppercase tracking-wider text-white/60">
-                  Up Next Queue
-                </span>
-                <span className="font-mono text-white/40">
-                  {queue.length} queued
-                </span>
-              </div>
-              {queue.length === 0 ? (
-                <p className="text-xs text-white/45 py-2">
-                  Queue is empty — click + Queue or ask Kite AI DJ!
-                </p>
-              ) : (
-                <div className="max-h-44 overflow-y-auto space-y-1.5 pr-1">
-                  {queue.slice(0, 8).map((qTrack, i) => (
-                    <div
-                      key={`${qTrack.uri}-${i}`}
-                      className="flex items-center gap-2.5 rounded-lg px-2 py-1 hover:bg-white/[0.04]"
-                    >
-                      {qTrack.albumArt && (
-                        // eslint-disable-next-line @next/next/no-img-element
-                        <img
-                          src={qTrack.albumArt}
-                          alt={qTrack.name}
-                          className="h-7 w-7 rounded object-cover shrink-0"
-                        />
-                      )}
-                      <div className="min-w-0 flex-1">
-                        <p className="text-xs font-medium text-white/90 truncate">
-                          {qTrack.name}
-                        </p>
-                        <p className="text-[10px] text-white/50 truncate">
-                          {qTrack.artists.join(", ")}
-                        </p>
-                      </div>
-                    </div>
-                  ))}
-                </div>
-              )}
-            </div>
-          </aside>
+          </div>
         </div>
       </div>
     );

@@ -13,6 +13,7 @@ import {
   SpotifyAuthState,
   SpotifyDevice,
   SpotifyDJResponse,
+  SpotifyDJTurn,
   SpotifyDJVoice,
   SpotifyPlaybackSnapshot,
   SpotifyPlaylist,
@@ -27,6 +28,7 @@ import {
   startSpotifyPKCELogin,
 } from "@/utils/spotify/auth";
 import {
+  checkSavedTracks,
   getSpotifyDevices,
   getSpotifyQueue,
   getUserPlaylists,
@@ -35,6 +37,8 @@ import {
   playSpotify,
   prevSpotifyTrack,
   queueSpotifyTrack,
+  removeSpotifyTrack,
+  saveSpotifyTrack,
   seekSpotifyPosition,
   setSpotifyRepeat,
   setSpotifyShuffle,
@@ -81,11 +85,15 @@ interface SpotifyContextValue {
   devices: SpotifyDevice[];
   playlists: SpotifyPlaylist[];
   queue: SpotifyTrack[];
+  likedTrackIds: Record<string, boolean>;
   djBusy: boolean;
   djSpeaking: boolean;
   lastDjMessage: string | null;
+  djHistory: SpotifyDJTurn[];
   djVoice: SpotifyDJVoice;
   setDjVoice: (v: SpotifyDJVoice) => void;
+  blendSeconds: 0 | 4 | 6 | 8;
+  setBlendSeconds: (s: 0 | 4 | 6 | 8) => void;
   // Hands-free wake-word DJ
   handsFreeEnabled: boolean;
   setHandsFreeEnabled: (v: boolean) => void;
@@ -106,6 +114,7 @@ interface SpotifyContextValue {
   playTrack: (track: SpotifyTrack, queueUris?: string[]) => Promise<void>;
   playPlaylist: (playlistUri: string) => Promise<void>;
   enqueueTrack: (track: SpotifyTrack) => Promise<void>;
+  toggleLikeTrack: (trackId: string, trackName?: string) => Promise<void>;
   togglePlayPause: () => Promise<void>;
   skipNext: () => Promise<void>;
   skipPrev: () => Promise<void>;
@@ -166,20 +175,26 @@ export const SpotifyProvider: React.FC<SpotifyProviderProps> = ({
   const [devices, setDevices] = useState<SpotifyDevice[]>([]);
   const [playlists, setPlaylists] = useState<SpotifyPlaylist[]>([]);
   const [queue, setQueue] = useState<SpotifyTrack[]>([]);
+  const [likedTrackIds, setLikedTrackIds] = useState<Record<string, boolean>>({});
   const [djBusy, setDjBusy] = useState(false);
   const [djSpeaking, setDjSpeaking] = useState(false);
   const [lastDjMessage, setLastDjMessage] = useState<string | null>(null);
+  const [djHistory, setDjHistory] = useState<SpotifyDJTurn[]>([]);
   const [handsFreeEnabled, setHandsFreeEnabled] = useState(false);
   const [voiceReplyEnabled, setVoiceReplyEnabled] = useState(true);
   const [djVoice, setDjVoice] = useState<SpotifyDJVoice>(
     "Magpie-Multilingual.EN-US.Leo"
   );
+  const [blendSeconds, setBlendSeconds] = useState<0 | 4 | 6 | 8>(6);
 
   const authRef = useRef<SpotifyAuthState | null>(null);
   authRef.current = auth;
   const playerRef = useRef<SpotifySDKPlayer | null>(null);
   const ttsAudioRef = useRef<HTMLAudioElement | null>(null);
   const preDuckVolumeRef = useRef<number | null>(null);
+  const blendingTrackUriRef = useRef<string | null>(null);
+  const djHistoryRef = useRef<SpotifyDJTurn[]>([]);
+  djHistoryRef.current = djHistory;
   const playbackRef = useRef(playback);
   playbackRef.current = playback;
   const playlistsRef = useRef(playlists);
@@ -445,6 +460,129 @@ export const SpotifyProvider: React.FC<SpotifyProviderProps> = ({
     }, 1000);
     return () => clearInterval(t);
   }, [playback.isPlaying]);
+
+  // Smooth cosine volume ramp for studio-grade blending & DJ voice ducking
+  const rampVolume = useCallback(
+    async (fromPct: number, toPct: number, durationMs: number): Promise<void> => {
+      const player = playerRef.current;
+      if (!player || durationMs <= 0) {
+        if (player) await player.setVolume(Math.min(1, Math.max(0, toPct / 100))).catch(() => {});
+        return;
+      }
+      const steps = Math.max(4, Math.round(durationMs / 55));
+      const stepMs = durationMs / steps;
+      for (let i = 1; i <= steps; i++) {
+        const t = i / steps;
+        // Equal-power / cosine ease-in-out curve
+        const eased = 0.5 * (1 - Math.cos(Math.PI * t));
+        const curr = fromPct + (toPct - fromPct) * eased;
+        player.setVolume(Math.min(1, Math.max(0, curr / 100))).catch(() => {});
+        await new Promise((r) => setTimeout(r, stepMs));
+      }
+    },
+    []
+  );
+
+  // Automatic Track-End Auto-Blend: smoothly fades outgoing song out, skips dead outro silence,
+  // and swells incoming song back up to target volume!
+  useEffect(() => {
+    if (
+      blendSeconds <= 0 ||
+      !playback.isPlaying ||
+      !sdkReady ||
+      !playerRef.current ||
+      !playback.track?.uri ||
+      playback.durationMs < 25_000 ||
+      playback.repeatState === "track"
+    ) {
+      return;
+    }
+    const remainingMs = playback.durationMs - playback.positionMs;
+    const triggerWindowMs = blendSeconds * 1000;
+    const trackUri = playback.track.uri;
+
+    if (
+      remainingMs > 1200 &&
+      remainingMs <= triggerWindowMs &&
+      blendingTrackUriRef.current !== trackUri
+    ) {
+      blendingTrackUriRef.current = trackUri;
+      const targetVol = playbackRef.current.volumePercent;
+      const fadeOutMs = Math.max(1200, Math.min(remainingMs - 900, (blendSeconds - 1) * 1000));
+
+      (async () => {
+        try {
+          await rampVolume(targetVol, 4, fadeOutMs);
+          if (
+            playerRef.current &&
+            playbackRef.current.isPlaying &&
+            playbackRef.current.track?.uri === trackUri
+          ) {
+            await playerRef.current.nextTrack();
+            await new Promise((r) => setTimeout(r, 320));
+            await rampVolume(10, targetVol, 2200);
+          } else if (playerRef.current) {
+            await playerRef.current.setVolume(targetVol / 100).catch(() => {});
+          }
+        } catch {
+          if (playerRef.current) {
+            playerRef.current.setVolume(targetVol / 100).catch(() => {});
+          }
+        }
+      })();
+    }
+  }, [
+    blendSeconds,
+    playback.isPlaying,
+    playback.positionMs,
+    playback.durationMs,
+    playback.track?.uri,
+    playback.repeatState,
+    sdkReady,
+    rampVolume,
+  ]);
+
+  // Keep Liked state synced for currently playing track
+  useEffect(() => {
+    const trackId = playback.track?.id;
+    if (!trackId || !auth?.accessToken) return;
+    if (likedTrackIds[trackId] !== undefined) return;
+    let active = true;
+    getValidAccessToken().then((token) => {
+      if (!token || !active) return;
+      checkSavedTracks(token, [trackId]).then((map) => {
+        if (active && Object.keys(map).length > 0) {
+          setLikedTrackIds((prev) => ({ ...prev, ...map }));
+        }
+      });
+    });
+    return () => {
+      active = false;
+    };
+  }, [playback.track?.id, auth?.accessToken, getValidAccessToken, likedTrackIds]);
+
+  const toggleLikeTrack = useCallback(
+    async (trackId: string, trackName?: string) => {
+      const token = await getValidAccessToken();
+      if (!token || !trackId) return;
+      const currentlyLiked = Boolean(likedTrackIds[trackId]);
+      setLikedTrackIds((prev) => ({ ...prev, [trackId]: !currentlyLiked }));
+      const ok = currentlyLiked
+        ? await removeSpotifyTrack(token, trackId)
+        : await saveSpotifyTrack(token, trackId);
+      if (!ok) {
+        setLikedTrackIds((prev) => ({ ...prev, [trackId]: currentlyLiked }));
+        onShowToast("Reconnect Spotify once to enable Like/Save permissions.");
+      } else {
+        onShowToast(
+          currentlyLiked
+            ? `Removed ${trackName ? `"${trackName}"` : "track"} from Liked Songs`
+            : `Saved ${trackName ? `"${trackName}"` : "track"} to Liked Songs`
+        );
+      }
+    },
+    [getValidAccessToken, likedTrackIds, onShowToast]
+  );
 
   const getTargetDeviceId = useCallback((): string | null => {
     if (playbackRef.current.activeDeviceId) {
@@ -754,8 +892,11 @@ export const SpotifyProvider: React.FC<SpotifyProviderProps> = ({
         return { success: true, action: "volume", message: msg };
       }
 
-      // Helper: stream NVIDIA NIM Magpie-TTS voiceover (with Web Speech fallback) while ducking music
-      const streamNimTtsAndWait = async (text: string): Promise<void> => {
+      // Helper: stream NVIDIA NIM Magpie-TTS voiceover with buttery cosine fade-down & fade-up
+      const streamNimTtsAndWait = async (
+        text: string,
+        hasTransitionAfter: boolean
+      ): Promise<void> => {
         const clean = text.trim();
         if (!clean) return;
 
@@ -763,11 +904,10 @@ export const SpotifyProvider: React.FC<SpotifyProviderProps> = ({
         const shouldDuck = Boolean(
           playerRef.current && playbackRef.current.isPlaying
         );
-        if (shouldDuck && playerRef.current) {
-          playerRef.current.setVolume(0.18).catch(() => {});
+        if (shouldDuck) {
+          await rampVolume(savedVol, 16, 420);
         }
 
-        // Stop any previous DJ voiceover
         if (ttsAudioRef.current) {
           try {
             ttsAudioRef.current.pause();
@@ -809,7 +949,7 @@ export const SpotifyProvider: React.FC<SpotifyProviderProps> = ({
                   }
                   resolve();
                 };
-                const safetyTimer = setTimeout(finish, 15000);
+                const safetyTimer = setTimeout(finish, 12000);
                 audio.onended = () => {
                   clearTimeout(safetyTimer);
                   finish();
@@ -827,7 +967,7 @@ export const SpotifyProvider: React.FC<SpotifyProviderProps> = ({
             }
           }
 
-          // Graceful fallback to browser SpeechSynthesis if NVIDIA NIM TTS is unavailable
+          // Graceful fallback to browser SpeechSynthesis
           await new Promise<void>((resolve) => {
             if (typeof window === "undefined" || !("speechSynthesis" in window)) {
               resolve();
@@ -836,9 +976,9 @@ export const SpotifyProvider: React.FC<SpotifyProviderProps> = ({
             try {
               window.speechSynthesis.cancel();
               const utter = new SpeechSynthesisUtterance(clean);
-              utter.rate = 1.05;
+              utter.rate = 1.06;
               utter.volume = 0.9;
-              const safety = setTimeout(resolve, 10000);
+              const safety = setTimeout(resolve, 9000);
               utter.onend = () => {
                 clearTimeout(safety);
                 resolve();
@@ -854,8 +994,8 @@ export const SpotifyProvider: React.FC<SpotifyProviderProps> = ({
           });
         } finally {
           setDjSpeaking(false);
-          if (shouldDuck && playerRef.current) {
-            playerRef.current.setVolume(savedVol / 100).catch(() => {});
+          if (shouldDuck && !hasTransitionAfter) {
+            rampVolume(16, savedVol, 700).catch(() => {});
           }
         }
       };
@@ -864,6 +1004,7 @@ export const SpotifyProvider: React.FC<SpotifyProviderProps> = ({
       setDjBusy(true);
       try {
         const devId = getTargetDeviceId();
+        const savedVol = playbackRef.current.volumePercent;
         const res = await fetch("/api/spotify/dj", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
@@ -875,7 +1016,9 @@ export const SpotifyProvider: React.FC<SpotifyProviderProps> = ({
             currentTrackName: playbackRef.current.track
               ? `${playbackRef.current.track.name} by ${playbackRef.current.track.artists.join(", ")}`
               : "",
+            currentTrackId: playbackRef.current.track?.id || "",
             deferPlayback: voiceReplyEnabled,
+            history: djHistoryRef.current.slice(-6),
             playlists: playlistsRef.current,
             customApiKey: effectiveApiKey,
             aiProvider: workspaceConfig.aiProvider || "nvidia",
@@ -884,15 +1027,22 @@ export const SpotifyProvider: React.FC<SpotifyProviderProps> = ({
         });
         const data: SpotifyDJResponse = await res.json();
         setLastDjMessage(data.message);
+        setDjHistory((prev) => [
+          ...prev.slice(-10),
+          { role: "user", text: prompt, timestamp: Date.now() },
+          { role: "dj", text: data.message, timestamp: Date.now() + 1 },
+        ]);
         onShowToast(data.message);
+
+        const hasTransition = Boolean(data.success && data.pendingTransition);
 
         // Stream NVIDIA NIM TTS DJ intro BEFORE executing track/playlist transition!
         if (voiceReplyEnabled && data.message) {
-          await streamNimTtsAndWait(data.message);
+          await streamNimTtsAndWait(data.message, hasTransition);
         }
 
-        // Execute deferred transition right after DJ finishes speaking (radio-style drop!)
-        if (data.success && data.pendingTransition) {
+        // Execute deferred transition right after DJ finishes speaking & swell volume smoothly!
+        if (hasTransition && data.pendingTransition) {
           const pt = data.pendingTransition;
           if (pt.type === "play_tracks" && pt.uris && pt.uris.length > 0) {
             let ok = await playSpotify(token, {
@@ -915,6 +1065,10 @@ export const SpotifyProvider: React.FC<SpotifyProviderProps> = ({
                 contextUri: pt.contextUri,
               });
             }
+          }
+          // Smooth swell into the incoming track
+          if (playerRef.current && voiceReplyEnabled) {
+            await rampVolume(16, savedVol, 850);
           }
         }
 
@@ -961,6 +1115,7 @@ export const SpotifyProvider: React.FC<SpotifyProviderProps> = ({
       workspaceConfig.nvidiaApiKey,
       voiceReplyEnabled,
       djVoice,
+      rampVolume,
       onShowToast,
       refreshLibraryAndQueue,
     ]
@@ -985,7 +1140,7 @@ export const SpotifyProvider: React.FC<SpotifyProviderProps> = ({
     onWakeDetected: () => {
       if (playerRef.current && playbackRef.current.isPlaying) {
         preDuckVolumeRef.current = playbackRef.current.volumePercent;
-        playerRef.current.setVolume(0.2).catch(() => {});
+        rampVolume(playbackRef.current.volumePercent, 18, 300).catch(() => {});
       }
     },
     onCommandCaptured: async (cmd) => {
@@ -995,7 +1150,7 @@ export const SpotifyProvider: React.FC<SpotifyProviderProps> = ({
       if (preDuckVolumeRef.current !== null && playerRef.current) {
         const restore = preDuckVolumeRef.current;
         preDuckVolumeRef.current = null;
-        playerRef.current.setVolume(restore / 100).catch(() => {});
+        rampVolume(18, restore, 500).catch(() => {});
       }
     },
     onError: (msg) => {
@@ -1031,11 +1186,15 @@ export const SpotifyProvider: React.FC<SpotifyProviderProps> = ({
         devices,
         playlists,
         queue,
+        likedTrackIds,
         djBusy,
         djSpeaking,
         lastDjMessage,
+        djHistory,
         djVoice,
         setDjVoice,
+        blendSeconds,
+        setBlendSeconds,
         handsFreeEnabled,
         setHandsFreeEnabled,
         voiceReplyEnabled,
@@ -1054,6 +1213,7 @@ export const SpotifyProvider: React.FC<SpotifyProviderProps> = ({
         playTrack,
         playPlaylist,
         enqueueTrack,
+        toggleLikeTrack,
         togglePlayPause,
         skipNext,
         skipPrev,

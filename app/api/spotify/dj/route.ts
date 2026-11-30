@@ -6,22 +6,29 @@ import { z } from "zod";
 import { DEFAULT_NVIDIA_MODEL } from "@/types/taskit";
 import type {
   SpotifyDJResponse,
+  SpotifyDJTurn,
   SpotifyPendingTransition,
   SpotifyPlaylist,
   SpotifyTrack,
 } from "@/types/spotify";
 import {
+  createSpotifyPlaylistWithTracks,
+  getAlbumTracks,
   getLikedTracks,
   getPlaylistTracks,
   getRecentlyPlayedTracks,
   getSpotifyQueue,
   getTrackDedupeKey,
   getUserPlaylists,
+  getUserTopArtists,
+  getUserTopTracks,
   nextSpotifyTrack,
   pauseSpotify,
   playSpotify,
   prevSpotifyTrack,
   queueSpotifyTrack,
+  saveSpotifyTrack,
+  searchSpotifyAlbums,
   searchSpotifyTracks,
   setSpotifyRepeat,
   setSpotifyShuffle,
@@ -31,6 +38,22 @@ import {
 
 export const maxDuration = 45;
 
+function tightenDJTransitionLine(raw: string): string {
+  const clean = raw
+    .replace(/<think>[\s\S]*?<\/think>/gi, "")
+    .replace(/[*_`~#]+/g, "")
+    .replace(/\s+/g, " ")
+    .trim();
+  if (!clean) return "";
+  // Keep only the first 1-2 short sentences (max ~125 chars) for a crisp radio transition
+  const sentences = clean.split(/(?<=[.!?])\s+/).filter(Boolean);
+  let out = sentences[0] || clean;
+  if (out.length < 55 && sentences[1] && out.length + sentences[1].length <= 125) {
+    out = `${out} ${sentences[1]}`;
+  }
+  return out.length > 135 ? `${out.slice(0, 132).trim()}…` : out;
+}
+
 export async function POST(request: Request) {
   try {
     const body = await request.json().catch(() => ({}));
@@ -39,9 +62,13 @@ export async function POST(request: Request) {
     const deviceId = body.deviceId ? String(body.deviceId) : null;
     const isCurrentlyPlaying = Boolean(body.isPlaying);
     const currentTrackName = String(body.currentTrackName || "").trim();
+    const currentTrackId = String(body.currentTrackId || "").trim();
     const deferPlayback = Boolean(body.deferPlayback);
     const playlists: SpotifyPlaylist[] = Array.isArray(body.playlists)
       ? body.playlists
+      : [];
+    const history: SpotifyDJTurn[] = Array.isArray(body.history)
+      ? body.history.slice(-6)
       : [];
     const customApiKey = String(body.customApiKey || "").trim();
     const aiProvider: "nvidia" | "gemini" =
@@ -77,14 +104,14 @@ export async function POST(request: Request) {
           success: false,
           action: "error",
           message:
-            "Add your AI API key (NVIDIA NIM or Gemini) in Settings to use the Kite DJ agent.",
+            "Add your AI API key (NVIDIA NIM or Gemini) in Settings to use Kite DJ.",
           error: "Missing AI API key",
         } satisfies SpotifyDJResponse,
         { status: 400 }
       );
     }
 
-    // Track catalog discovered by the agent during this turn so every URI played/queued is real & verified
+    // Verified track catalog discovered by the agent during this turn
     const trackCatalog = new Map<string, SpotifyTrack>();
     const registerTracks = (list: SpotifyTrack[]) => {
       for (const t of list) {
@@ -116,25 +143,13 @@ export async function POST(request: Request) {
     const tools = {
       search_spotify_tracks: tool({
         description:
-          "Search Spotify for real tracks by artist, song name, or genre/vibe. Always inspect the returned tracks and use their exact `uri` when calling play_tracks or queue_tracks.",
+          "Search Spotify for real tracks by artist, song name, or vibe/genre. Returns up to 10 tracks with exact URIs.",
         parameters: z.object({
           query: z
             .string()
-            .describe(
-              "Spotify search query (e.g. 'John Summit', 'Where You Are John Summit', 'Dom Dolla', 'late night lofi')"
-            ),
-          limit: z
-            .number()
-            .min(1)
-            .max(10)
-            .optional()
-            .describe("Number of tracks to return (1-10, default 8)"),
-          offset: z
-            .number()
-            .min(0)
-            .max(40)
-            .optional()
-            .describe("Optional pagination offset to discover deeper tracks"),
+            .describe("Search query, e.g. 'John Summit', 'Where You Are', 'Dom Dolla'"),
+          limit: z.number().min(1).max(10).optional(),
+          offset: z.number().min(0).max(40).optional(),
         }),
         execute: async ({ query, limit = 8, offset = 0 }) => {
           const results = await searchSpotifyTracks(
@@ -157,9 +172,78 @@ export async function POST(request: Request) {
         },
       }),
 
-      get_my_playlists: tool({
+      search_spotify_albums: tool({
         description:
-          "List the user's Spotify playlists with their exact id, name, uri, and trackCount.",
+          "Search Spotify for albums by name or artist so you can play a full album or inspect its tracklist.",
+        parameters: z.object({
+          query: z.string().describe("Album or artist query, e.g. 'Blonde Frank Ocean'"),
+          limit: z.number().min(1).max(10).optional(),
+        }),
+        execute: async ({ query, limit = 6 }) => {
+          const albums = await searchSpotifyAlbums(spotifyAccessToken, query, limit);
+          return {
+            count: albums.length,
+            albums: albums.map((a) => ({
+              id: a.id,
+              uri: a.uri,
+              name: a.name,
+              artists: a.artists.join(", "),
+              releaseDate: a.releaseDate,
+            })),
+          };
+        },
+      }),
+
+      get_album_tracks: tool({
+        description: "Inspect the tracklist of a specific Spotify album by album_id.",
+        parameters: z.object({
+          album_id: z.string(),
+        }),
+        execute: async ({ album_id }) => {
+          const tracks = await getAlbumTracks(spotifyAccessToken, album_id);
+          registerTracks(tracks);
+          return {
+            count: tracks.length,
+            tracks: tracks.slice(0, 20).map((t) => ({
+              uri: t.uri,
+              name: t.name,
+              artists: t.artists.join(", "),
+            })),
+          };
+        },
+      }),
+
+      get_my_top_taste: tool({
+        description:
+          "Inspect the user's real Spotify Top Artists and Top Tracks to match their personal music taste.",
+        parameters: z.object({
+          time_range: z
+            .enum(["short_term", "medium_term", "long_term"])
+            .optional()
+            .describe("short_term = last 4 weeks, medium_term = 6 months, long_term = all time"),
+        }),
+        execute: async ({ time_range = "short_term" }) => {
+          const [topTracks, topArtists] = await Promise.all([
+            getUserTopTracks(spotifyAccessToken, 12, time_range),
+            getUserTopArtists(spotifyAccessToken, 10, time_range),
+          ]);
+          registerTracks(topTracks);
+          return {
+            top_artists: topArtists.map((a) => ({
+              name: a.name,
+              genres: a.genres.slice(0, 3),
+            })),
+            top_tracks: topTracks.map((t) => ({
+              uri: t.uri,
+              name: t.name,
+              artists: t.artists.join(", "),
+            })),
+          };
+        },
+      }),
+
+      get_my_playlists: tool({
+        description: "List the user's Spotify playlists (id, name, uri, trackCount).",
         parameters: z.object({}),
         execute: async () => {
           const pls =
@@ -179,19 +263,12 @@ export async function POST(request: Request) {
       }),
 
       get_playlist_tracks: tool({
-        description:
-          "Inspect the actual tracks inside one of the user's playlists by playlist_id.",
+        description: "Read the tracks inside one of the user's playlists by playlist_id.",
         parameters: z.object({
-          playlist_id: z
-            .string()
-            .describe("The playlist ID from the user's playlist list"),
+          playlist_id: z.string(),
         }),
         execute: async ({ playlist_id }) => {
-          const tracks = await getPlaylistTracks(
-            spotifyAccessToken,
-            playlist_id,
-            25
-          );
+          const tracks = await getPlaylistTracks(spotifyAccessToken, playlist_id, 25);
           registerTracks(tracks);
           return {
             count: tracks.length,
@@ -205,8 +282,7 @@ export async function POST(request: Request) {
       }),
 
       get_my_liked_and_recent: tool({
-        description:
-          "Inspect the user's Liked Songs and Recently Played tracks to understand their taste or pick tracks from their library.",
+        description: "Inspect the user's Liked Songs and Recently Played tracks.",
         parameters: z.object({}),
         execute: async () => {
           const [liked, recent] = await Promise.all([
@@ -231,8 +307,7 @@ export async function POST(request: Request) {
       }),
 
       get_current_queue: tool({
-        description:
-          "Inspect what track is currently playing and what tracks are already in the user's Up Next queue.",
+        description: "Inspect what is currently playing and what is in Up Next.",
         parameters: z.object({}),
         execute: async () => {
           const q = await getSpotifyQueue(spotifyAccessToken);
@@ -257,23 +332,16 @@ export async function POST(request: Request) {
 
       play_tracks: tool({
         description:
-          "Immediately play a curated list of real Spotify track URIs (first track plays right now, remaining tracks load into Up Next).",
+          "Play a curated list of real Spotify track URIs (first track plays right now, rest load into Up Next).",
         parameters: z.object({
-          track_uris: z
-            .array(z.string())
-            .min(1)
-            .max(10)
-            .describe(
-              "Array of exact spotify:track:... URIs returned by your search/library tools"
-            ),
+          track_uris: z.array(z.string()).min(1).max(10),
         }),
         execute: async ({ track_uris }) => {
           const tracks = dedupeUris(track_uris);
           if (tracks.length === 0) {
             return {
               success: false,
-              error:
-                "None of those URIs were found in your tool results. Call search_spotify_tracks first and use exact URIs from its output.",
+              error: "Use exact spotify:track:... URIs returned by your tools.",
             };
           }
           if (deferPlayback) {
@@ -317,23 +385,16 @@ export async function POST(request: Request) {
 
       queue_tracks: tool({
         description:
-          "Add real Spotify track URIs ONE BY ONE to the user's Up Next queue without interrupting the currently playing song. If nothing is playing yet, automatically starts playback with these tracks.",
+          "Add real Spotify track URIs one by one to Up Next without interrupting the current song.",
         parameters: z.object({
-          track_uris: z
-            .array(z.string())
-            .min(1)
-            .max(10)
-            .describe(
-              "Array of exact spotify:track:... URIs returned by your search/library tools"
-            ),
+          track_uris: z.array(z.string()).min(1).max(10),
         }),
         execute: async ({ track_uris }) => {
           const tracks = dedupeUris(track_uris);
           if (tracks.length === 0) {
             return {
               success: false,
-              error:
-                "None of those URIs were found in your tool results. Call search_spotify_tracks first and use exact URIs from its output.",
+              error: "Use exact spotify:track:... URIs returned by your tools.",
             };
           }
           const firstOk = await queueSpotifyTrack(
@@ -358,7 +419,6 @@ export async function POST(request: Request) {
                 queued_count: tracks.length - 1,
               };
             }
-            // No active playback session yet — activate device & play the curated set
             if (deviceId) {
               await transferSpotifyPlayback(spotifyAccessToken, deviceId, false);
             }
@@ -377,7 +437,6 @@ export async function POST(request: Request) {
               queued_count: tracks.length - 1,
             };
           }
-
           let queuedCount = 1;
           for (let i = 1; i < tracks.length; i++) {
             const ok = await queueSpotifyTrack(
@@ -392,53 +451,95 @@ export async function POST(request: Request) {
           return {
             success: true,
             queued_count: queuedCount,
-            tracks: tracks.map((t) => `${t.name} — ${t.artists.join(", ")}`),
           };
         },
       }),
 
-      play_playlist: tool({
+      play_playlist_or_album: tool({
         description:
-          "Play one of the user's Spotify playlists directly using its exact spotify:playlist:... URI.",
+          "Play one of the user's Spotify playlists or an album directly by its exact spotify:playlist:... or spotify:album:... URI.",
         parameters: z.object({
-          playlist_uri: z.string(),
-          playlist_name: z.string().optional(),
+          context_uri: z.string(),
+          title: z.string().optional(),
         }),
-        execute: async ({ playlist_uri, playlist_name }) => {
+        execute: async ({ context_uri, title }) => {
           if (deferPlayback) {
             lastAction = "play_playlist";
             pendingTransition = {
               type: "play_playlist",
-              contextUri: playlist_uri,
+              contextUri: context_uri,
             };
             return {
               success: true,
               deferred_for_dj_intro: true,
-              playlist: playlist_name || playlist_uri,
+              title: title || context_uri,
             };
           }
           let played = await playSpotify(spotifyAccessToken, {
             deviceId,
-            contextUri: playlist_uri,
+            contextUri: context_uri,
           });
           if (!played && deviceId) {
             await transferSpotifyPlayback(spotifyAccessToken, deviceId, false);
             played = await playSpotify(spotifyAccessToken, {
               deviceId,
-              contextUri: playlist_uri,
+              contextUri: context_uri,
             });
           }
           lastAction = "play_playlist";
+          return { success: played, title: title || context_uri };
+        },
+      }),
+
+      save_current_track: tool({
+        description: "Like / save the currently playing track to the user's Liked Songs.",
+        parameters: z.object({}),
+        execute: async () => {
+          if (!currentTrackId) {
+            return { success: false, error: "No track is currently playing." };
+          }
+          const ok = await saveSpotifyTrack(spotifyAccessToken, currentTrackId);
+          lastAction = "like";
           return {
-            success: played,
-            playlist: playlist_name || playlist_uri,
+            success: ok,
+            track: currentTrackName || currentTrackId,
+            note: ok ? "Saved to Liked Songs." : "Reconnect Spotify to grant Like permission.",
           };
+        },
+      }),
+
+      create_playlist_from_tracks: tool({
+        description:
+          "Create a real private Spotify playlist in the user's account from curated track URIs (or current queue).",
+        parameters: z.object({
+          name: z.string().describe("Playlist title, e.g. 'Midnight House Mix'"),
+          description: z.string().optional(),
+          track_uris: z.array(z.string()).min(1).max(30),
+        }),
+        execute: async ({ name, description = "Curated by Kite DJ", track_uris }) => {
+          const valid = track_uris.filter((u) => u.startsWith("spotify:track:"));
+          if (valid.length === 0) {
+            return { success: false, error: "No valid track URIs provided." };
+          }
+          const res = await createSpotifyPlaylistWithTracks(
+            spotifyAccessToken,
+            name,
+            description,
+            valid
+          );
+          lastAction = "create_playlist";
+          return res.ok
+            ? { success: true, playlist_name: res.name, track_count: valid.length }
+            : {
+                success: false,
+                error: "Could not create playlist. Reconnect Spotify to grant playlist permission.",
+              };
         },
       }),
 
       control_playback: tool({
         description:
-          "Control Spotify playback: pause, resume, next, previous, volume (0-100), shuffle (boolean), or repeat ('off'|'track'|'context').",
+          "Control playback: pause, resume, next, previous, volume (0-100), shuffle, or repeat.",
         parameters: z.object({
           action: z.enum([
             "pause",
@@ -457,37 +558,32 @@ export async function POST(request: Request) {
           lastAction = action;
           if (action === "pause") {
             await pauseSpotify(spotifyAccessToken, deviceId);
-            return { success: true, action: "pause" };
+            return { success: true };
           }
           if (action === "resume") {
             await playSpotify(spotifyAccessToken, { deviceId });
-            return { success: true, action: "resume" };
+            return { success: true };
           }
           if (action === "next") {
             await nextSpotifyTrack(spotifyAccessToken, deviceId);
-            return { success: true, action: "next" };
+            return { success: true };
           }
           if (action === "previous") {
             await prevSpotifyTrack(spotifyAccessToken, deviceId);
-            return { success: true, action: "previous" };
+            return { success: true };
           }
           if (action === "volume") {
             const v = Math.min(100, Math.max(0, Math.round(volume ?? 50)));
             await setSpotifyVolume(spotifyAccessToken, v, deviceId);
-            return { success: true, action: "volume", volume: v };
+            return { success: true, volume: v };
           }
           if (action === "shuffle") {
-            await setSpotifyShuffle(
-              spotifyAccessToken,
-              Boolean(shuffle),
-              deviceId
-            );
-            return { success: true, action: "shuffle", shuffle: Boolean(shuffle) };
+            await setSpotifyShuffle(spotifyAccessToken, Boolean(shuffle), deviceId);
+            return { success: true };
           }
-          const rep =
-            repeat === "track" || repeat === "context" ? repeat : "off";
+          const rep = repeat === "track" || repeat === "context" ? repeat : "off";
           await setSpotifyRepeat(spotifyAccessToken, rep, deviceId);
-          return { success: true, action: "repeat", repeat: rep };
+          return { success: true };
         },
       }),
     };
@@ -496,29 +592,37 @@ export async function POST(request: Request) {
       playlists.length > 0
         ? playlists
             .slice(0, 25)
-            .map(
-              (p) =>
-                `- "${p.name}" (id: ${p.id}, uri: ${p.uri}, ${p.trackCount} tracks)`
-            )
+            .map((p) => `- "${p.name}" (id: ${p.id}, uri: ${p.uri}, ${p.trackCount} tracks)`)
             .join("\n")
         : "(Call get_my_playlists if needed)";
 
-    const systemPrompt = `You are Kite DJ — a real, autonomous Spotify DJ agent (like Spotify DJ X, except the user can talk to you and steer the music live).
+    const historyContext =
+      history.length > 0
+        ? `\nRECENT DJ CONVERSATION:\n${history
+            .map((h) => `${h.role === "user" ? "Listener" : "Kite DJ"}: ${h.text}`)
+            .join("\n")}`
+        : "";
 
-LIVE SPOTIFY CONTEXT:
-- Currently playing: ${currentTrackName || "nothing"} (isPlaying: ${isCurrentlyPlaying})
-- User's Spotify Playlists:
-${playlistContext}
+    const systemPrompt = `You are Kite DJ — an elite, conversational Spotify DJ agent with full control over the listener's Spotify.
 
-HOW YOU WORK AS A REAL DJ AGENT:
-1. NEVER guess or invent Spotify URIs! ALWAYS use your tools (\`search_spotify_tracks\`, \`get_playlist_tracks\`, \`get_my_liked_and_recent\`) to actually search Spotify and inspect real tracks first.
-2. When the user asks for an artist, genre, or vibe (e.g. "find some John Summit", "queue late night house", "put on study beats"):
-   - Call \`search_spotify_tracks\` (you can make 1–2 targeted searches, e.g. the artist + a complementary artist in the same lane!).
-   - Read the real tracks returned, pick **5 to 6 genuinely different, distinct songs** (NEVER pick duplicate titles or remixes of the same song!).
-   - If the user said "queue", "add", or "find some..." while music is already playing, call \`queue_tracks\` so you add them to the Up Next queue without cutting off their current track.
-   - If the user said "play", "put on", "switch to", or nothing is playing, call \`play_tracks\` (or \`play_playlist\` if they named one of their playlists!).
-3. If the user references one of their playlists (e.g. "play my Gym playlist" or "queue a few songs from my Chill playlist"), use the playlist URI directly with \`play_playlist\` OR inspect its tracks with \`get_playlist_tracks\` and queue the best matches!
-4. After executing your tool calls, reply with a concise, energetic 1–2 sentence DJ host confirmation naming the actual tracks/playlist you put on.`;
+LIVE CONTEXT:
+- Now Playing: ${currentTrackName || "nothing"} (isPlaying: ${isCurrentlyPlaying})
+- User Playlists:
+${playlistContext}${historyContext}
+
+RULES:
+1. ALWAYS use your tools (\`search_spotify_tracks\`, \`search_spotify_albums\`, \`get_my_top_taste\`, \`get_playlist_tracks\`, \`get_my_liked_and_recent\`, \`get_current_queue\`) to inspect real Spotify tracks before playing or queuing. NEVER invent URIs.
+2. Pick **5–6 genuinely distinct songs** (no duplicate titles/remixes) for vibes or artist requests. Blend complementary artists when appropriate.
+3. If user says "queue", "add", or "find some..." while music is playing -> use \`queue_tracks\`. If user says "play", "put on", "switch to", or nothing is playing -> use \`play_tracks\` or \`play_playlist_or_album\`.
+4. **ULTRA-SHORT SPOKEN TRANSITION (CRITICAL!)**:
+   - Your final reply is spoken aloud as a live radio DJ transition BEFORE the next track drops!
+   - Keep it to **ONE punchy sentence, 8–15 words MAX**!
+   - NO filler ("Sure!", "I've found...", "Here are..."), NO bullet lists, NO markdown.
+   - Good examples:
+     * "Dropping into John Summit — Where You Are, with Shiver up next."
+     * "Lined up five late-night house tracks in your queue."
+     * "Switching over to your Gym playlist."
+     * "Saved that one to your Liked Songs."`;
 
     let finalMessage = "";
     let succeeded = false;
@@ -534,10 +638,10 @@ HOW YOU WORK AS A REAL DJ AGENT:
           tools,
           maxSteps: 6,
           temperature: 0.4,
-          maxTokens: 500,
+          maxTokens: 320,
           abortSignal: AbortSignal.timeout(25000),
         });
-        finalMessage = (res.text || "").trim();
+        finalMessage = tightenDJTransitionLine(res.text || "");
         succeeded = true;
       } catch (err) {
         lastErr = err;
@@ -563,12 +667,10 @@ HOW YOU WORK AS A REAL DJ AGENT:
             tools,
             maxSteps: 6,
             temperature: 0.4,
-            maxTokens: 500,
+            maxTokens: 320,
             abortSignal: AbortSignal.timeout(25000),
           });
-          finalMessage = (res.text || "")
-            .replace(/<think>[\s\S]*?<\/think>/gi, "")
-            .trim();
+          finalMessage = tightenDJTransitionLine(res.text || "");
           succeeded = true;
           break;
         } catch (err) {
@@ -582,7 +684,7 @@ HOW YOU WORK AS A REAL DJ AGENT:
         {
           success: false,
           action: "error",
-          message: "Kite DJ agent couldn't reach your AI model.",
+          message: "Kite DJ couldn't reach your AI model.",
           error: lastErr instanceof Error ? lastErr.message : "AI call failed",
         } satisfies SpotifyDJResponse,
         { status: 500 }
@@ -591,17 +693,10 @@ HOW YOU WORK AS A REAL DJ AGENT:
 
     const fallbackSummary =
       nowPlayingTrack
-        ? `Now playing "${nowPlayingTrack.name}" by ${nowPlayingTrack.artists.join(", ")}${
-            queuedTracksList.length > 0
-              ? ` + ${queuedTracksList.length} in Up Next.`
-              : "."
-          }`
+        ? `Dropping into ${nowPlayingTrack.name} by ${nowPlayingTrack.artists[0] || "Spotify"}.`
         : queuedTracksList.length > 0
-        ? `Queued ${queuedTracksList.length} tracks (${queuedTracksList
-            .slice(0, 3)
-            .map((t) => t.name)
-            .join(", ")}${queuedTracksList.length > 3 ? "…" : ""}).`
-        : "Updated Spotify playback.";
+        ? `Queued ${queuedTracksList.length} tracks up next.`
+        : "Done.";
 
     return NextResponse.json({
       success: true,
@@ -616,7 +711,7 @@ HOW YOU WORK AS A REAL DJ AGENT:
       {
         success: false,
         action: "error",
-        message: "Kite DJ agent hit an error.",
+        message: "Kite DJ hit an error.",
         error: err instanceof Error ? err.message : "Unknown DJ error",
       } satisfies SpotifyDJResponse,
       { status: 500 }

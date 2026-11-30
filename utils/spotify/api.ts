@@ -365,3 +365,246 @@ export async function seekSpotifyPosition(
   );
   return res.ok || res.status === 204;
 }
+
+export async function searchSpotifyAlbums(
+  accessToken: string,
+  query: string,
+  limit = 8
+): Promise<import("@/types/spotify").SpotifyAlbum[]> {
+  if (!query.trim()) return [];
+  const safeLimit = Math.min(10, Math.max(1, Math.round(limit)));
+  const params = new URLSearchParams({
+    q: query.trim(),
+    type: "album",
+    limit: String(safeLimit),
+  });
+  const res = await spotifyFetch(accessToken, `/search?${params.toString()}`);
+  if (!res.ok) return [];
+  const data = await res.json();
+  const items = Array.isArray(data?.albums?.items) ? data.albums.items : [];
+  return items.map(
+    (a: {
+      id: string;
+      uri: string;
+      name: string;
+      artists?: Array<{ name?: string }>;
+      images?: Array<{ url?: string }>;
+      release_date?: string;
+      total_tracks?: number;
+    }) => ({
+      id: a.id,
+      uri: a.uri,
+      name: a.name,
+      artists: (a.artists || []).map((x) => x.name || "").filter(Boolean),
+      imageUrl: a.images?.[1]?.url || a.images?.[0]?.url || "",
+      releaseDate: a.release_date,
+      totalTracks: a.total_tracks,
+    })
+  );
+}
+
+export async function searchSpotifyArtists(
+  accessToken: string,
+  query: string,
+  limit = 6
+): Promise<import("@/types/spotify").SpotifyArtist[]> {
+  if (!query.trim()) return [];
+  const safeLimit = Math.min(10, Math.max(1, Math.round(limit)));
+  const params = new URLSearchParams({
+    q: query.trim(),
+    type: "artist",
+    limit: String(safeLimit),
+  });
+  const res = await spotifyFetch(accessToken, `/search?${params.toString()}`);
+  if (!res.ok) return [];
+  const data = await res.json();
+  const items = Array.isArray(data?.artists?.items) ? data.artists.items : [];
+  return items.map(
+    (a: {
+      id: string;
+      uri: string;
+      name: string;
+      images?: Array<{ url?: string }>;
+      genres?: string[];
+      followers?: { total?: number };
+    }) => ({
+      id: a.id,
+      uri: a.uri,
+      name: a.name,
+      imageUrl: a.images?.[1]?.url || a.images?.[0]?.url || "",
+      genres: Array.isArray(a.genres) ? a.genres : [],
+      followers: a.followers?.total,
+    })
+  );
+}
+
+export async function getAlbumTracks(
+  accessToken: string,
+  albumId: string,
+  albumName = "",
+  albumArt = ""
+): Promise<SpotifyTrack[]> {
+  const res = await spotifyFetch(
+    accessToken,
+    `/albums/${encodeURIComponent(albumId)}/tracks?limit=30`
+  );
+  if (!res.ok) return [];
+  const data = await res.json();
+  const items = Array.isArray(data?.items) ? data.items : [];
+  return items
+    .filter((i: { uri?: string; name?: string }) => Boolean(i?.uri && i?.name))
+    .map(
+      (i: {
+        id?: string;
+        uri: string;
+        name: string;
+        artists?: Array<{ name?: string }>;
+        duration_ms?: number;
+      }): SpotifyTrack => ({
+        id: i.id || i.uri,
+        uri: i.uri,
+        name: i.name,
+        artists: (i.artists || []).map((a) => a.name || "").filter(Boolean),
+        albumName,
+        albumArt,
+        durationMs: Number(i.duration_ms) || 0,
+      })
+    );
+}
+
+export async function getUserTopTracks(
+  accessToken: string,
+  limit = 15,
+  timeRange: "short_term" | "medium_term" | "long_term" = "short_term"
+): Promise<SpotifyTrack[]> {
+  const res = await spotifyFetch(
+    accessToken,
+    `/me/top/tracks?limit=${Math.min(20, Math.max(1, limit))}&time_range=${timeRange}`
+  );
+  if (!res.ok) return [];
+  const data = await res.json();
+  const items: RawSpotifyTrack[] = Array.isArray(data?.items) ? data.items : [];
+  return items
+    .map(normalizeSpotifyTrack)
+    .filter((t): t is SpotifyTrack => t !== null);
+}
+
+export async function getUserTopArtists(
+  accessToken: string,
+  limit = 10,
+  timeRange: "short_term" | "medium_term" | "long_term" = "short_term"
+): Promise<import("@/types/spotify").SpotifyArtist[]> {
+  const res = await spotifyFetch(
+    accessToken,
+    `/me/top/artists?limit=${Math.min(20, Math.max(1, limit))}&time_range=${timeRange}`
+  );
+  if (!res.ok) return [];
+  const data = await res.json();
+  const items = Array.isArray(data?.items) ? data.items : [];
+  return items.map(
+    (a: {
+      id: string;
+      uri: string;
+      name: string;
+      images?: Array<{ url?: string }>;
+      genres?: string[];
+      followers?: { total?: number };
+    }) => ({
+      id: a.id,
+      uri: a.uri,
+      name: a.name,
+      imageUrl: a.images?.[1]?.url || a.images?.[0]?.url || "",
+      genres: Array.isArray(a.genres) ? a.genres : [],
+      followers: a.followers?.total,
+    })
+  );
+}
+
+export async function checkSavedTracks(
+  accessToken: string,
+  trackIds: string[]
+): Promise<Record<string, boolean>> {
+  const clean = trackIds.filter(Boolean).slice(0, 50);
+  if (clean.length === 0) return {};
+  const res = await spotifyFetch(
+    accessToken,
+    `/me/tracks/contains?ids=${encodeURIComponent(clean.join(","))}`
+  );
+  if (!res.ok) return {};
+  const flags: boolean[] = await res.json();
+  const map: Record<string, boolean> = {};
+  clean.forEach((id, i) => {
+    map[id] = Boolean(flags[i]);
+  });
+  return map;
+}
+
+export async function saveSpotifyTrack(
+  accessToken: string,
+  trackId: string
+): Promise<boolean> {
+  if (!trackId) return false;
+  const res = await spotifyFetch(
+    accessToken,
+    `/me/tracks?ids=${encodeURIComponent(trackId)}`,
+    { method: "PUT" }
+  );
+  return res.ok || res.status === 204;
+}
+
+export async function removeSpotifyTrack(
+  accessToken: string,
+  trackId: string
+): Promise<boolean> {
+  if (!trackId) return false;
+  const res = await spotifyFetch(
+    accessToken,
+    `/me/tracks?ids=${encodeURIComponent(trackId)}`,
+    { method: "DELETE" }
+  );
+  return res.ok || res.status === 204;
+}
+
+export async function createSpotifyPlaylistWithTracks(
+  accessToken: string,
+  name: string,
+  description: string,
+  trackUris: string[]
+): Promise<{ ok: boolean; id?: string; uri?: string; name?: string }> {
+  const meRes = await spotifyFetch(accessToken, "/me");
+  if (!meRes.ok) return { ok: false };
+  const me = await meRes.json();
+  const userId = me?.id;
+  if (!userId) return { ok: false };
+
+  const createRes = await spotifyFetch(
+    accessToken,
+    `/users/${encodeURIComponent(userId)}/playlists`,
+    {
+      method: "POST",
+      body: JSON.stringify({
+        name: name.trim() || "Kite DJ Mix",
+        description: description.trim() || "Curated by Kite DJ",
+        public: false,
+      }),
+    }
+  );
+  if (!createRes.ok) return { ok: false };
+  const created = await createRes.json();
+  if (created?.id && trackUris.length > 0) {
+    await spotifyFetch(
+      accessToken,
+      `/playlists/${encodeURIComponent(created.id)}/tracks`,
+      {
+        method: "POST",
+        body: JSON.stringify({ uris: trackUris.slice(0, 50) }),
+      }
+    );
+  }
+  return {
+    ok: true,
+    id: created?.id,
+    uri: created?.uri,
+    name: created?.name,
+  };
+}
