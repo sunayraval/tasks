@@ -453,12 +453,22 @@ export async function POST(request: Request) {
 
       queue_music: tool({
         description:
-          "Add real Spotify track URIs to Up Next without interrupting the current song.",
+          "Add real Spotify track URIs to Up Next without interrupting the current song. Set replace_queue: true when the listener asks to clear/replace the queue or play 'more like this' up next.",
         parameters: z.object({
           track_uris: z.array(z.string()).min(1).max(10),
+          replace_queue: z
+            .boolean()
+            .optional()
+            .describe(
+              "Set true to clear existing Up Next and replace it with these curated tracks."
+            ),
           allow_recently_played: z.boolean().optional(),
         }),
-        execute: async ({ track_uris, allow_recently_played = false }) => {
+        execute: async ({
+          track_uris,
+          replace_queue = false,
+          allow_recently_played = false,
+        }) => {
           const tracks = dedupeUris(track_uris, allow_recently_played);
           if (tracks.length === 0) {
             return {
@@ -466,6 +476,20 @@ export async function POST(request: Request) {
               error: "Pass exact spotify:track:... URIs returned by search_tracks or get_library.",
             };
           }
+          // When replacing Up Next while a song is already playing, Kite replaces the local Up Next queue
+          // and takes over seamlessly at track end (and also queues on Spotify if not replacing).
+          if (replace_queue && isCurrentlyPlaying) {
+            lastAction = "replace_queue";
+            queuedTracksList.length = 0;
+            queuedTracksList.push(...tracks);
+            return {
+              success: true,
+              replaced_queue: true,
+              up_next_count: tracks.length,
+              next_up: `${tracks[0].name} — ${tracks[0].artists.join(", ")}`,
+            };
+          }
+
           const firstOk = await queueSpotifyTrack(
             spotifyAccessToken,
             tracks[0].uri,
@@ -525,7 +549,7 @@ export async function POST(request: Request) {
 
       player_action: tool({
         description:
-          "Control playback or library: pause, resume, next, previous, volume (0-100), shuffle, repeat, like (save current track), or create_playlist.",
+          "Control playback or library: pause, resume, next, previous, volume (0-100), shuffle, repeat, clear_queue, like (save current track), or create_playlist.",
         parameters: z.object({
           action: z.enum([
             "pause",
@@ -535,6 +559,7 @@ export async function POST(request: Request) {
             "volume",
             "shuffle",
             "repeat",
+            "clear_queue",
             "like",
             "create_playlist",
           ]),
@@ -584,6 +609,10 @@ export async function POST(request: Request) {
               repeat === "track" || repeat === "context" ? repeat : "off";
             await setSpotifyRepeat(spotifyAccessToken, rep, deviceId);
             return { success: true };
+          }
+          if (action === "clear_queue") {
+            queuedTracksList.length = 0;
+            return { success: true, cleared: true };
           }
           if (action === "like") {
             if (!currentTrackId) {
@@ -678,7 +707,7 @@ export async function POST(request: Request) {
             .join("\n")}`
         : "";
 
-    const systemPrompt = `You are Kite DJ — a fast, elite Spotify music curator. Execute the listener's request cleanly using your tools.
+    const systemPrompt = `You are Kite DJ — a sharp, conversational, elite Spotify DJ who actually listens and follows complex instructions.
 
 CONTEXT:
 - Now Playing: ${currentTrackName || "nothing"} (isPlaying: ${isCurrentlyPlaying})
@@ -701,11 +730,27 @@ TUNER:
         : ""
     }
 
-RULES:
-1. ALWAYS call \`search_tracks\` (or \`get_library\`) to get REAL \`spotify:track:...\` URIs, then call \`play_music\` (or \`queue_music\`) with 4–6 sequenced tracks. Never invent URIs!
-2. If the user asks to play one of their listed playlists directly, call \`play_music({ context_uri })\` immediately.
-3. Keep tool calls minimal (1–2 searches + 1 play/queue call) so response is snappy.
-4. FINAL REPLY: ONE punchy spoken DJ line, 8–15 words MAX, no markdown or lists. Example: "Dropping into John Summit — Where You Are, with Dom Dolla up next."`;
+HOW TO RESPOND:
+1. **CASUAL CHAT & QUESTIONS (NO MUSIC ACTION):**
+   - If the listener is just greeting you ("hi", "yo", "what's up", "how are you"), chatting casually, or asking a question ("what song is this?", "who's singing?", "what's in my queue?"):
+   - **DO NOT call \`play_music\` or \`queue_music\`!** Never search Spotify for "hi" or hijack their music.
+   - Only call \`get_library\` if you need to check their queue/taste to answer their question. Reply naturally like a chill radio DJ friend.
+2. **COMPLEX DJ & CURATION REQUESTS:**
+   - **"Play more music like this" / "clear the queue and add songs like this"**: Look at \`Now Playing\`, run 2–3 \`search_tracks\` calls across *complementary/similar artists and sub-genres* (not just the same artist!), pick 6–8 fresh non-recent tracks, and call:
+     - \`queue_music({ track_uris, replace_queue: true })\` if a song is currently playing and they want to keep it going with a brand-new Up Next queue, OR
+     - \`play_music({ track_uris })\` if they want to switch right now (which also replaces the queue).
+   - **"Vibe of my [X] playlist (but fresh)"**: Call \`get_library({ mode: "playlist_dna", playlist_id })\`, then search for *new* tracks by those artists & adjacent collaborators, and play/replace queue.
+   - **"Clear the queue"**: Call \`player_action({ action: "clear_queue" })\`.
+   - **Play a listed playlist directly**: Call \`play_music({ context_uri })\`.
+   - Always use REAL \`spotify:track:...\` URIs returned by \`search_tracks\` or \`get_library\`. Never invent URIs!
+3. **SPOKEN STYLE:**
+   - Reply in 1–2 punchy, natural spoken sentences (10–24 words max), zero markdown, zero bullet lists.`;
+
+    // Detect if the prompt is actually asking to play/queue/curate music (vs casual chat like "hi")
+    const looksLikePlaybackRequest =
+      /\b(play|put on|spin|queue|up next|more like|similar to|songs like|music like|vibe of|build a set|drop some|throw on|switch to)\b/i.test(
+        prompt
+      );
 
     let finalMessage = "";
     let succeeded = false;
@@ -726,10 +771,10 @@ RULES:
             system: systemPrompt,
             prompt,
             tools,
-            maxSteps: 5,
-            temperature: 0.4,
-            maxTokens: 900,
-            abortSignal: AbortSignal.timeout(22000),
+            maxSteps: 7,
+            temperature: 0.45,
+            maxTokens: 1000,
+            abortSignal: AbortSignal.timeout(25000),
           });
           finalMessage = tightenDJTransitionLine(res.text || "");
           succeeded = true;
@@ -756,14 +801,18 @@ RULES:
             system: systemPrompt,
             prompt,
             tools,
-            maxSteps: 5,
-            temperature: 0.4,
-            maxTokens: 900,
-            abortSignal: AbortSignal.timeout(22000),
+            maxSteps: 7,
+            temperature: 0.45,
+            maxTokens: 1000,
+            abortSignal: AbortSignal.timeout(25000),
           });
           finalMessage = tightenDJTransitionLine(res.text || "");
           succeeded = true;
-          if (lastAction !== "none" || playbackFailed) {
+          if (
+            lastAction !== "none" ||
+            playbackFailed ||
+            (!looksLikePlaybackRequest && finalMessage.length > 0)
+          ) {
             break;
           }
         } catch (err) {
@@ -783,9 +832,9 @@ RULES:
       } satisfies SpotifyDJResponse);
     }
 
-    // Guaranteed Action Safety Net: if the LLM stopped before calling play_music/queue_music,
-    // use discovered tracks (or a fresh Spotify search) so DJ NEVER says "Done." without playing!
-    if (lastAction === "none" && !playbackFailed) {
+    // Guaranteed Action Safety Net: ONLY runs if the listener actually asked to play/queue music
+    // (or the model already searched tracks and forgot to call play/queue) — NEVER hijacks casual chat like "hi"!
+    if (lastAction === "none" && !playbackFailed && looksLikePlaybackRequest) {
       let candidatesList = Array.from(trackCatalog.values());
       if (candidatesList.length === 0) {
         const cleanedQuery = prompt

@@ -1711,9 +1711,19 @@ export const SpotifyProvider: React.FC<SpotifyProviderProps> = ({
               durationMs: data.nowPlaying?.durationMs || prev.durationMs,
             }));
           }
-          if (Array.isArray(data.tracksQueued) && data.tracksQueued.length > 0) {
-            if (data.action === "play_tracks") {
+          if (data.action === "clear_queue") {
+            setQueue([]);
+            setQueueDirty(true);
+          } else if (
+            Array.isArray(data.tracksQueued) &&
+            data.tracksQueued.length > 0
+          ) {
+            if (data.action === "replace_queue") {
               setQueue(data.tracksQueued);
+              setQueueDirty(true);
+            } else if (data.action === "play_tracks") {
+              setQueue(data.tracksQueued);
+              setQueueDirty(false);
             } else {
               setQueue((prev) => [...prev, ...(data.tracksQueued || [])]);
             }
