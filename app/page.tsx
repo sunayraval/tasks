@@ -242,6 +242,8 @@ export default function KiteWorkspacePage() {
 
   // Persistent tracking of deleted task IDs to eliminate any re-query flicker
   const deletedTaskIdsRef = useRef<Set<string>>(new Set());
+  // Tracks newly created or edited tasks whose Supabase write is still in-flight or retrying
+  const pendingLocalTasksRef = useRef<Map<string, TaskItem>>(new Map());
   const hasAutoPromptedSetupRef = useRef<boolean>(false);
   const chatHydratedRef = useRef<boolean>(false);
   const lastLocalProfileWriteRef = useRef<number>(0);
@@ -538,14 +540,19 @@ export default function KiteWorkspacePage() {
             }));
           }
 
-          // 2. Fetch Tasks & synchronize with movable section headers + filter stale past-due items
-          const { data: dbTasks } = await supabase
+          // 2. Fetch Tasks & synchronize with movable section headers (NEVER wipe tasks on transient DB error)
+          const { data: dbTasks, error: dbTasksError } = await supabase
             .from("tasks")
             .select("*")
             .eq("user_id", user.id)
             .order("order_index", { ascending: true });
 
-          const rawLoadedTasks = ((dbTasks || []) as TaskItem[])
+          if (dbTasksError) {
+            console.warn("Tasks fetch failed (preserving local list):", dbTasksError.message);
+            return;
+          }
+
+          const dbTaskList = ((dbTasks || []) as TaskItem[])
             .map((t) => ({
               ...t,
               subtasks: Array.isArray(t.subtasks)
@@ -554,10 +561,64 @@ export default function KiteWorkspacePage() {
                 ? (t.custom_properties.subtasks as SubTask[])
                 : [],
             }))
-            .filter((t) => {
-              if (deletedTaskIdsRef.current.has(t.id)) return false;
-              return true;
-            });
+            .filter((t) => !deletedTaskIdsRef.current.has(t.id));
+
+          // Merge any still-pending local creates/edits so a tab-wake refetch NEVER drops unsaved work
+          const mergedById = new Map<string, TaskItem>();
+          for (const t of dbTaskList) {
+            mergedById.set(t.id, t);
+          }
+          const pendingEntries = Array.from(pendingLocalTasksRef.current.values());
+          for (const pending of pendingEntries) {
+            if (deletedTaskIdsRef.current.has(pending.id)) {
+              pendingLocalTasksRef.current.delete(pending.id);
+              continue;
+            }
+            mergedById.set(pending.id, pending);
+            // Retry flushing this pending task to Supabase in the background
+            supabase
+              .from("tasks")
+              .upsert(
+                {
+                  id: pending.id,
+                  user_id: user.id,
+                  title: pending.title,
+                  content: pending.content,
+                  status: pending.status,
+                  type: pending.type,
+                  priority: pending.priority,
+                  due_date: pending.due_date,
+                  estimated_minutes: pending.estimated_minutes,
+                  tags: pending.tags,
+                  notes: pending.notes,
+                  is_canvas_assignment: pending.is_canvas_assignment,
+                  canvas_course_code: pending.canvas_course_code,
+                  custom_properties: {
+                    ...(pending.custom_properties || {}),
+                    ...(pending.subtasks?.length
+                      ? { subtasks: pending.subtasks }
+                      : {}),
+                  },
+                  section_group: pending.section_group,
+                  order_index: pending.order_index,
+                  completed_at: pending.completed_at,
+                  updated_at: pending.updated_at,
+                },
+                { onConflict: "id" }
+              )
+              .then(({ error }) => {
+                if (!error) {
+                  const latest = pendingLocalTasksRef.current.get(pending.id);
+                  if (latest && latest.updated_at === pending.updated_at) {
+                    pendingLocalTasksRef.current.delete(pending.id);
+                  }
+                }
+              });
+          }
+
+          const rawLoadedTasks = Array.from(mergedById.values()).sort(
+            (a, b) => (a.order_index ?? 0) - (b.order_index ?? 0)
+          );
 
           const activeSections =
             getWorkspaceConfig(dbProfile || DEFAULT_PROFILE).sections ||
@@ -653,6 +714,7 @@ export default function KiteWorkspacePage() {
                   if (payload.eventType === "INSERT") {
                     const rawNew = payload.new as TaskItem;
                     if (deletedTaskIdsRef.current.has(rawNew.id)) return;
+                    if (pendingLocalTasksRef.current.has(rawNew.id)) return;
                     const newTask: TaskItem = {
                       ...rawNew,
                       subtasks: Array.isArray(rawNew.subtasks)
@@ -671,6 +733,7 @@ export default function KiteWorkspacePage() {
                   } else if (payload.eventType === "UPDATE") {
                     const rawUpdated = payload.new as TaskItem;
                     if (deletedTaskIdsRef.current.has(rawUpdated.id)) return;
+                    if (pendingLocalTasksRef.current.has(rawUpdated.id)) return;
                     const normalizedSubtasks = Array.isArray(rawUpdated.subtasks)
                       ? rawUpdated.subtasks
                       : Array.isArray(rawUpdated.custom_properties?.subtasks)
@@ -706,6 +769,7 @@ export default function KiteWorkspacePage() {
                     const delId = (payload.old as { id?: string })?.id;
                     if (delId) {
                       deletedTaskIdsRef.current.add(delId);
+                      pendingLocalTasksRef.current.delete(delId);
                       setTasks((prev) => prev.filter((t) => t.id !== delId));
                     }
                   }
@@ -979,6 +1043,106 @@ export default function KiteWorkspacePage() {
     [isAuthenticated]
   );
 
+  // Atomic, race-free Supabase persistence helper for any created or edited task/header row.
+  // Uses upsert(onConflict: "id") so rapid inline edits right after "+ New Task" NEVER race and hit 0 rows,
+  // and keeps the task in pendingLocalTasksRef until Supabase confirms the write!
+  const persistTaskRowToSupabase = useCallback(
+    async (task: TaskItem, attempt = 0): Promise<void> => {
+      if (!isSupabaseConfigured() || !isAuthenticated) return;
+      if (deletedTaskIdsRef.current.has(task.id)) {
+        pendingLocalTasksRef.current.delete(task.id);
+        return;
+      }
+      pendingLocalTasksRef.current.set(task.id, task);
+
+      try {
+        const supabase = createClient();
+        let targetUserId =
+          authUserIdRef.current ||
+          (profileRef.current.id !== "user-default"
+            ? profileRef.current.id
+            : null);
+        if (!targetUserId) {
+          const {
+            data: { user },
+          } = await supabase.auth.getUser();
+          targetUserId = user?.id || null;
+          if (targetUserId) authUserIdRef.current = targetUserId;
+        }
+        if (!targetUserId) return;
+
+        // Always persist the LATEST local version of this task in case another edit arrived while awaiting auth
+        const latest = pendingLocalTasksRef.current.get(task.id) || task;
+        if (deletedTaskIdsRef.current.has(latest.id)) {
+          pendingLocalTasksRef.current.delete(latest.id);
+          return;
+        }
+
+        const mergedCustomProps: Record<string, unknown> = {
+          ...(latest.custom_properties || {}),
+          ...(latest.subtasks?.length ? { subtasks: latest.subtasks } : {}),
+        };
+
+        const { error } = await supabase.from("tasks").upsert(
+          {
+            id: latest.id,
+            user_id: targetUserId,
+            title: latest.title,
+            content: latest.content,
+            status: latest.status,
+            type: latest.type,
+            priority: latest.priority,
+            due_date: latest.due_date,
+            estimated_minutes: latest.estimated_minutes,
+            tags: latest.tags,
+            notes: latest.notes,
+            is_canvas_assignment: latest.is_canvas_assignment,
+            canvas_course_code: latest.canvas_course_code,
+            custom_properties: mergedCustomProps,
+            section_group: latest.section_group,
+            order_index: latest.order_index,
+            completed_at: latest.completed_at,
+            updated_at: latest.updated_at,
+          },
+          { onConflict: "id" }
+        );
+
+        if (error) {
+          console.warn(
+            `Task upsert error (attempt ${attempt + 1}):`,
+            error.message
+          );
+          if (attempt < 2) {
+            setTimeout(() => {
+              const curr = pendingLocalTasksRef.current.get(latest.id);
+              if (curr && !deletedTaskIdsRef.current.has(latest.id)) {
+                persistTaskRowToSupabase(curr, attempt + 1);
+              }
+            }, 1500 * (attempt + 1));
+          }
+          return;
+        }
+
+        // Only clear pending status if no newer edit has arrived while this request was in flight
+        const after = pendingLocalTasksRef.current.get(latest.id);
+        if (after && after.updated_at === latest.updated_at) {
+          pendingLocalTasksRef.current.delete(latest.id);
+        }
+      } catch (err) {
+        console.warn("Task upsert exception:", err);
+        if (attempt < 2) {
+          setTimeout(() => {
+            const curr = pendingLocalTasksRef.current.get(task.id);
+            if (curr && !deletedTaskIdsRef.current.has(task.id)) {
+              persistTaskRowToSupabase(curr, attempt + 1);
+            }
+          }, 1500 * (attempt + 1));
+        }
+      }
+    },
+    [isAuthenticated]
+  );
+
   // 5. Create Task (from Modal, Journey, or Copilot) with real UUID
   const handleCreateTask = useCallback(
     async (newTaskInput: Omit<TaskItem, "id" | "created_at" | "updated_at">) => {
@@ -992,80 +1156,40 @@ export default function KiteWorkspacePage() {
       };
 
       const targetSection = (created.section_group || "TODAY").toUpperCase();
-      let insertedList: TaskItem[] = [];
-      let syncedCreated: TaskItem = created;
-
-      setTasks((prev) => {
-        const copy = [...prev];
-        const headerIdx = copy.findIndex(
-          (t) =>
-            Boolean(t.custom_properties?.is_header) &&
-            (t.section_group || "").toUpperCase() === targetSection
-        );
-        if (headerIdx !== -1) {
-          let insertIdx = copy.length;
-          for (let i = headerIdx + 1; i < copy.length; i++) {
-            if (copy[i].custom_properties?.is_header) {
-              insertIdx = i;
-              break;
-            }
+      const copy = [...tasksRef.current];
+      const headerIdx = copy.findIndex(
+        (t) =>
+          Boolean(t.custom_properties?.is_header) &&
+          (t.section_group || "").toUpperCase() === targetSection
+      );
+      if (headerIdx !== -1) {
+        let insertIdx = copy.length;
+        for (let i = headerIdx + 1; i < copy.length; i++) {
+          if (copy[i].custom_properties?.is_header) {
+            insertIdx = i;
+            break;
           }
-          copy.splice(insertIdx, 0, created);
-        } else {
-          copy.push(created);
         }
-        insertedList = syncTasksWithHeadersAndFilter(copy, {
-          filterPastDue: false,
-          hideCompleted: false,
-          defaultSectionGroup: workspaceConfig.sections[0]?.id || "TODAY",
-        });
-        syncedCreated =
-          insertedList.find((t) => t.id === newUuid) || created;
-        return insertedList;
-      });
-
-      showToast(`Added to my tasks: "${created.title}"`);
-
-      if (isSupabaseConfigured() && isAuthenticated) {
-        try {
-          const supabase = createClient();
-          const {
-            data: { user },
-          } = await supabase.auth.getUser();
-          const targetUserId =
-            user?.id || (profile.id !== "user-default" ? profile.id : null);
-          if (targetUserId) {
-            const insertCustomProps: Record<string, unknown> = {
-              ...(syncedCreated.custom_properties || {}),
-              ...(syncedCreated.subtasks?.length
-                ? { subtasks: syncedCreated.subtasks }
-                : {}),
-            };
-            await supabase.from("tasks").insert({
-              id: newUuid,
-              user_id: targetUserId,
-              title: syncedCreated.title,
-              content: syncedCreated.content,
-              status: syncedCreated.status,
-              type: syncedCreated.type,
-              priority: syncedCreated.priority,
-              due_date: syncedCreated.due_date,
-              estimated_minutes: syncedCreated.estimated_minutes,
-              tags: syncedCreated.tags,
-              notes: syncedCreated.notes,
-              is_canvas_assignment: syncedCreated.is_canvas_assignment,
-              canvas_course_code: syncedCreated.canvas_course_code,
-              custom_properties: insertCustomProps,
-              section_group: syncedCreated.section_group,
-              order_index: syncedCreated.order_index,
-            });
-          }
-        } catch (err) {
-          console.error("Create task error:", err);
-        }
+        copy.splice(insertIdx, 0, created);
+      } else {
+        copy.push(created);
       }
+
+      const insertedList = syncTasksWithHeadersAndFilter(copy, {
+        filterPastDue: false,
+        hideCompleted: false,
+        defaultSectionGroup: workspaceConfig.sections[0]?.id || "TODAY",
+      });
+      const syncedCreated =
+        insertedList.find((t) => t.id === newUuid) || created;
+
+      tasksRef.current = insertedList;
+      setTasks(insertedList);
+      showToast(`Added to my tasks: "${syncedCreated.title}"`);
+
+      await persistTaskRowToSupabase(syncedCreated);
     },
-    [showToast, isAuthenticated, profile.id, workspaceConfig.sections]
+    [showToast, workspaceConfig.sections, persistTaskRowToSupabase]
   );
 
   // 6a. Inline Create Task Row directly in Table (at bottom or right after a specific row/header)
@@ -1077,9 +1201,10 @@ export default function KiteWorkspacePage() {
       const defaultType = workspaceConfig.types[0]?.label || "General";
       const defaultPriority = workspaceConfig.priorities[2]?.label || "Medium";
 
-      let insertOrderIndex = tasks.length;
+      const currentList = tasksRef.current;
+      let insertOrderIndex = currentList.length;
       const afterIdx = afterRowId
-        ? tasks.findIndex((t) => t.id === afterRowId)
+        ? currentList.findIndex((t) => t.id === afterRowId)
         : -1;
       if (afterIdx !== -1) {
         insertOrderIndex = afterIdx + 1;
@@ -1087,7 +1212,7 @@ export default function KiteWorkspacePage() {
 
       const created: TaskItem = {
         id: newUuid,
-        user_id: profile.id,
+        user_id: authUserIdRef.current || profile.id,
         title: "New Task",
         content: "",
         status: defaultStatus,
@@ -1108,7 +1233,7 @@ export default function KiteWorkspacePage() {
         subtasks: [],
       };
 
-      const rawCopy = [...tasks];
+      const rawCopy = [...currentList];
       if (afterIdx !== -1) {
         rawCopy.splice(afterIdx + 1, 0, created);
       } else {
@@ -1124,42 +1249,13 @@ export default function KiteWorkspacePage() {
       const syncedCreated =
         nextList.find((item) => item.id === newUuid) || created;
 
+      tasksRef.current = nextList;
       setTasks(nextList);
-
-      if (isSupabaseConfigured() && isAuthenticated) {
-        const supabase = createClient();
-        supabase.auth.getUser().then(({ data: { user } }) => {
-          const targetUserId =
-            user?.id || (profile.id !== "user-default" ? profile.id : null);
-          if (targetUserId) {
-            supabase
-              .from("tasks")
-              .insert({
-                id: newUuid,
-                user_id: targetUserId,
-                title: syncedCreated.title,
-                content: syncedCreated.content,
-                status: syncedCreated.status,
-                type: syncedCreated.type,
-                priority: syncedCreated.priority,
-                due_date: syncedCreated.due_date,
-                estimated_minutes: syncedCreated.estimated_minutes,
-                tags: syncedCreated.tags,
-                notes: syncedCreated.notes,
-                is_canvas_assignment: syncedCreated.is_canvas_assignment,
-                canvas_course_code: syncedCreated.canvas_course_code,
-                custom_properties: {},
-                section_group: syncedCreated.section_group,
-                order_index: syncedCreated.order_index,
-              })
-              .then();
-          }
-        });
-      }
+      persistTaskRowToSupabase(syncedCreated);
 
       return newUuid;
     },
-    [workspaceConfig, profile.id, tasks, isAuthenticated]
+    [workspaceConfig, profile.id, persistTaskRowToSupabase]
   );
 
   // 6b. Inline Create Movable Header Row directly in Table
@@ -1169,9 +1265,10 @@ export default function KiteWorkspacePage() {
       const newUuid = generateUUID();
       const headerTitle = defaultTitle || "——— ✨ NEW HEADER ✨ ———";
 
-      let insertOrderIndex = tasks.length;
+      const currentList = tasksRef.current;
+      let insertOrderIndex = currentList.length;
       const afterIdx = afterRowId
-        ? tasks.findIndex((t) => t.id === afterRowId)
+        ? currentList.findIndex((t) => t.id === afterRowId)
         : -1;
       if (afterIdx !== -1) {
         insertOrderIndex = afterIdx + 1;
@@ -1179,7 +1276,7 @@ export default function KiteWorkspacePage() {
 
       const createdHeader: TaskItem = {
         id: newUuid,
-        user_id: profile.id,
+        user_id: authUserIdRef.current || profile.id,
         title: headerTitle,
         content: "",
         status: "To Do",
@@ -1200,7 +1297,7 @@ export default function KiteWorkspacePage() {
         subtasks: [],
       };
 
-      const rawCopy = [...tasks];
+      const rawCopy = [...currentList];
       if (afterIdx !== -1) {
         rawCopy.splice(afterIdx + 1, 0, createdHeader);
       } else {
@@ -1216,42 +1313,13 @@ export default function KiteWorkspacePage() {
       const syncedHeader =
         nextList.find((item) => item.id === newUuid) || createdHeader;
 
+      tasksRef.current = nextList;
       setTasks(nextList);
-
-      if (isSupabaseConfigured() && isAuthenticated) {
-        const supabase = createClient();
-        supabase.auth.getUser().then(({ data: { user } }) => {
-          const targetUserId =
-            user?.id || (profile.id !== "user-default" ? profile.id : null);
-          if (targetUserId) {
-            supabase
-              .from("tasks")
-              .insert({
-                id: newUuid,
-                user_id: targetUserId,
-                title: syncedHeader.title,
-                content: "",
-                status: syncedHeader.status,
-                type: syncedHeader.type,
-                priority: syncedHeader.priority,
-                due_date: null,
-                estimated_minutes: 0,
-                tags: [],
-                notes: "",
-                is_canvas_assignment: false,
-                canvas_course_code: null,
-                custom_properties: { is_header: true },
-                section_group: syncedHeader.section_group,
-                order_index: syncedHeader.order_index,
-              })
-              .then();
-          }
-        });
-      }
+      persistTaskRowToSupabase(syncedHeader);
 
       return newUuid;
     },
-    [profile.id, tasks, isAuthenticated, workspaceConfig.sections]
+    [profile.id, workspaceConfig.sections, persistTaskRowToSupabase]
   );
 
   // 7. Update Task or Header Row (and keep myDaySchedule synced!)
@@ -1261,18 +1329,16 @@ export default function KiteWorkspacePage() {
       if (deletedTaskIdsRef.current.has(taskId)) return;
 
       const nowISO = new Date().toISOString();
-      let updatedSnapshot: TaskItem[] = [];
-      setTasks((prev) => {
-        const mapped = prev.map((t) =>
-          t.id === taskId ? { ...t, ...updates, updated_at: nowISO } : t
-        );
-        updatedSnapshot = syncTasksWithHeadersAndFilter(mapped, {
-          filterPastDue: false,
-          hideCompleted: false,
-          defaultSectionGroup: workspaceConfig.sections[0]?.id || "TODAY",
-        });
-        return updatedSnapshot;
+      const mapped = tasksRef.current.map((t) =>
+        t.id === taskId ? { ...t, ...updates, updated_at: nowISO } : t
+      );
+      const updatedSnapshot = syncTasksWithHeadersAndFilter(mapped, {
+        filterPastDue: false,
+        hideCompleted: false,
+        defaultSectionGroup: workspaceConfig.sections[0]?.id || "TODAY",
       });
+      tasksRef.current = updatedSnapshot;
+      setTasks(updatedSnapshot);
 
       // Keep myDaySchedule blocks synchronized whenever a task's title, priority, type, or status changes
       if (workspaceConfig.myDaySchedule?.blocks?.length) {
@@ -1296,63 +1362,37 @@ export default function KiteWorkspacePage() {
         }
       }
 
-      if (isSupabaseConfigured() && isAuthenticated) {
-        try {
-          const supabase = createClient();
-          const { subtasks: updatedSubtasks, ...restUpdates } = updates;
-          const dbPayload: Record<string, unknown> = {
-            ...restUpdates,
-            updated_at: nowISO,
-          };
-          if (
-            updatedSubtasks !== undefined ||
-            updates.custom_properties !== undefined
-          ) {
-            const curr = tasksRef.current.find((t) => t.id === taskId);
-            dbPayload.custom_properties = {
-              ...(curr?.custom_properties || {}),
-              ...(updates.custom_properties || {}),
-              ...(updatedSubtasks !== undefined
-                ? { subtasks: updatedSubtasks }
-                : {}),
-            };
-          }
-          const { error: updateErr } = await supabase
-            .from("tasks")
-            .update(dbPayload)
-            .eq("id", taskId);
-          if (updateErr) {
-            console.warn("Task update error:", updateErr.message);
-          }
-        } catch (err) {
-          console.warn("Task update exception:", err);
-        }
+      const updatedTask = updatedSnapshot.find((t) => t.id === taskId);
+      if (updatedTask) {
+        await persistTaskRowToSupabase(updatedTask);
       }
     },
     [
-      isAuthenticated,
       workspaceConfig.sections,
       workspaceConfig.myDaySchedule,
       workspaceConfig.showCompletedTasks,
       handleUpdateWorkspaceConfig,
+      persistTaskRowToSupabase,
     ]
   );
 
-  // 8. Delete Task or Header Row - flicker-free, permanent, and synced with myDaySchedule
+  // 8. Delete Task or Header Row - exact ID delete only (NEVER deletes other tasks with the same title!)
   const handleDeleteTask = useCallback(
     async (taskId: string) => {
       // Instantly track in deleted set so no real-time or sync payload brings it back
       deletedTaskIdsRef.current.add(taskId);
+      pendingLocalTasksRef.current.delete(taskId);
 
-      const target = tasks.find((t) => t.id === taskId);
+      const target = tasksRef.current.find((t) => t.id === taskId);
       const remaining = syncTasksWithHeadersAndFilter(
-        tasks.filter((t) => t.id !== taskId),
+        tasksRef.current.filter((t) => t.id !== taskId),
         {
           filterPastDue: false,
           hideCompleted: false,
           defaultSectionGroup: workspaceConfig.sections[0]?.id || "TODAY",
         }
       );
+      tasksRef.current = remaining;
       setTasks(remaining);
 
       if (selectedTaskId === taskId) {
@@ -1391,21 +1431,8 @@ export default function KiteWorkspacePage() {
       if (isSupabaseConfigured() && isAuthenticated) {
         try {
           const supabase = createClient();
-          const isUuid =
-            /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(
-              taskId
-            );
-
-          if (isUuid) {
+          if (UUID_REGEX.test(taskId)) {
             await supabase.from("tasks").delete().eq("id", taskId);
-          }
-          if (target?.title) {
-            // Also ensure any duplicate or legacy rows with matching title/user are cleaned
-            await supabase
-              .from("tasks")
-              .delete()
-              .eq("user_id", profile.id)
-              .eq("title", target.title);
           }
         } catch (err) {
           console.error("Delete task error:", err);
@@ -1413,11 +1440,9 @@ export default function KiteWorkspacePage() {
       }
     },
     [
-      tasks,
       selectedTaskId,
       showToast,
       isAuthenticated,
-      profile.id,
       workspaceConfig.sections,
       workspaceConfig.myDaySchedule,
       workspaceConfig.showCompletedTasks,
@@ -1758,47 +1783,9 @@ export default function KiteWorkspacePage() {
 
           // 2) Persist newly added tasks & headers
           if (tm.addedTasks.length > 0) {
-            const persistAdded = async () => {
-              let targetUserId =
-                authUserIdRef.current ||
-                (profile.id !== "user-default" ? profile.id : null);
-              if (!targetUserId) {
-                const {
-                  data: { user },
-                } = await supabase.auth.getUser();
-                targetUserId = user?.id || null;
-              }
-              if (targetUserId) {
-                const insertPayload = tm.addedTasks.map((created) => ({
-                  id: created.id,
-                  user_id: targetUserId,
-                  title: created.title,
-                  content: created.content,
-                  status: created.status,
-                  type: created.type,
-                  priority: created.priority,
-                  due_date: created.due_date,
-                  estimated_minutes: created.estimated_minutes,
-                  tags: created.tags,
-                  notes: created.notes,
-                  is_canvas_assignment: created.is_canvas_assignment,
-                  canvas_course_code: created.canvas_course_code,
-                  custom_properties: {
-                    ...(created.custom_properties || {}),
-                    ...(created.subtasks?.length
-                      ? { subtasks: created.subtasks }
-                      : {}),
-                  },
-                  section_group: created.section_group,
-                  order_index: created.order_index,
-                }));
-                const { error } = await supabase
-                  .from("tasks")
-                  .insert(insertPayload);
-                if (error) console.warn("Agent insert error:", error.message);
-              }
-            };
-            persistAdded();
+            for (const created of tm.addedTasks) {
+              persistTaskRowToSupabase(created);
+            }
           }
 
           // 3) Persist modified tasks & headers
@@ -1897,6 +1884,7 @@ export default function KiteWorkspacePage() {
       handleUpdateProfile,
       handleUpdateWorkspaceConfig,
       handleSyncCanvasTasks,
+      persistTaskRowToSupabase,
       showToast,
     ]
   );
