@@ -120,6 +120,7 @@ export async function POST(request: Request) {
         ? "gemini"
         : "nvidia";
     const nvidiaModel = String(body.nvidiaModel || DEFAULT_NVIDIA_MODEL);
+    const geminiModel = String(body.geminiModel || "flash");
 
     if (!prompt) {
       return NextResponse.json(
@@ -711,22 +712,31 @@ RULES:
     let lastErr: unknown = null;
 
     if (aiProvider === "gemini") {
-      try {
-        const google = createGoogleGenerativeAI({ apiKey: effectiveKey });
-        const res = await generateText({
-          model: google("gemini-2.0-flash"),
-          system: systemPrompt,
-          prompt,
-          tools,
-          maxSteps: 5,
-          temperature: 0.4,
-          maxTokens: 900,
-          abortSignal: AbortSignal.timeout(22000),
-        });
-        finalMessage = tightenDJTransitionLine(res.text || "");
-        succeeded = true;
-      } catch (err) {
-        lastErr = err;
+      const google = createGoogleGenerativeAI({ apiKey: effectiveKey });
+      const gemCandidates =
+        geminiModel === "lite"
+          ? ["gemini-2.5-flash-lite", "gemini-2.0-flash-lite", "gemini-2.0-flash"]
+          : geminiModel === "pro"
+          ? ["gemini-1.5-pro", "gemini-2.0-flash"]
+          : ["gemini-2.0-flash", "gemini-2.5-flash-lite"];
+      for (const gemId of gemCandidates) {
+        try {
+          const res = await generateText({
+            model: google(gemId),
+            system: systemPrompt,
+            prompt,
+            tools,
+            maxSteps: 5,
+            temperature: 0.4,
+            maxTokens: 900,
+            abortSignal: AbortSignal.timeout(22000),
+          });
+          finalMessage = tightenDJTransitionLine(res.text || "");
+          succeeded = true;
+          break;
+        } catch (err) {
+          lastErr = err;
+        }
       }
     } else {
       const nvidia = createOpenAI({

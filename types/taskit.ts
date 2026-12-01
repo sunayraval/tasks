@@ -251,6 +251,7 @@ export interface WorkspaceConfig {
   nvidiaApiKey?: string | null;
   geminiApiKey?: string | null;
   nvidiaModel?: string;
+  geminiModel?: AIModelChoice;
   columnHeaders: ColumnHeadersConfig;
   sections: CustomSectionItem[];
   statuses: CustomOptionItem[];
@@ -280,7 +281,7 @@ export type WorkspaceTab =
   | "stats"
   | "study";
 
-export type AIModelChoice = "flash" | "pro";
+export type AIModelChoice = "lite" | "flash" | "pro";
 
 export interface UserProfile {
   id: string;
@@ -779,6 +780,7 @@ export const DEFAULT_WORKSPACE_CONFIG: WorkspaceConfig = {
   nvidiaApiKey: null,
   geminiApiKey: null,
   nvidiaModel: DEFAULT_NVIDIA_MODEL,
+  geminiModel: "flash",
   customThemeColors: null,
   myDaySchedule: null,
   memoryNotes: [],
@@ -819,6 +821,13 @@ export function getWorkspaceConfig(profile: UserProfile): WorkspaceConfig {
       ? "gemini"
       : "nvidia";
 
+  const resolvedGeminiModel: AIModelChoice =
+    raw.geminiModel === "lite" ||
+    raw.geminiModel === "flash" ||
+    raw.geminiModel === "pro"
+      ? raw.geminiModel
+      : "flash";
+
   return {
     workspaceTitle:
       typeof raw.workspaceTitle === "string"
@@ -844,6 +853,7 @@ export function getWorkspaceConfig(profile: UserProfile): WorkspaceConfig {
       typeof raw.nvidiaModel === "string" && raw.nvidiaModel.trim()
         ? raw.nvidiaModel.trim()
         : DEFAULT_NVIDIA_MODEL,
+    geminiModel: resolvedGeminiModel,
     columnHeaders: {
       ...DEFAULT_WORKSPACE_CONFIG.columnHeaders,
       ...(raw.columnHeaders || {}),

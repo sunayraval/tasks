@@ -831,7 +831,11 @@ ${taskLines}`;
       : [];
     const userId: string = body.userId || "user-default";
     const modelChoice: AIModelChoice =
-      body.modelChoice === "pro" ? "pro" : "flash";
+      body.modelChoice === "pro"
+        ? "pro"
+        : body.modelChoice === "lite"
+        ? "lite"
+        : "flash";
     const currentTheme: ThemeName = body.theme || "cyber_ocean";
     const requestedTone: AITone = body.tone || "locked_in";
     const tone: AITone =
@@ -4273,6 +4277,8 @@ ${serializedBoard || "(No tasks currently on the board)"}${qaSubmissionDirective
       const modelChain =
         modelChoice === "pro"
           ? ["gemini-1.5-pro", "gemini-2.0-flash"]
+          : modelChoice === "lite"
+          ? ["gemini-2.5-flash-lite", "gemini-2.0-flash-lite", "gemini-2.0-flash"]
           : ["gemini-2.0-flash", "gemini-1.5-flash"];
 
       usedModel = modelChain[0];

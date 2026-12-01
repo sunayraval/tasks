@@ -452,8 +452,12 @@ export async function POST(request: Request) {
         : "gemini";
 
     const requestedNvidiaModel = resolveValidNvidiaModel(body.nvidiaModel);
-    const modelChoice: "flash" | "pro" =
-      body.modelChoice === "pro" ? "pro" : "flash";
+    const modelChoice: "lite" | "flash" | "pro" =
+      body.modelChoice === "pro"
+        ? "pro"
+        : body.modelChoice === "lite"
+        ? "lite"
+        : "flash";
 
     if (
       (detectedProvider === "nvidia" && nvidiaKey.length < 15) ||
@@ -708,6 +712,8 @@ EXACT JSON OUTPUT SCHEMA:
       const candidates =
         modelChoice === "pro"
           ? ["gemini-1.5-pro", "gemini-2.0-flash"]
+          : modelChoice === "lite"
+          ? ["gemini-2.5-flash-lite", "gemini-2.0-flash-lite", "gemini-2.0-flash"]
           : ["gemini-2.0-flash", "gemini-1.5-flash"];
 
       for (let i = 0; i < candidates.length; i++) {

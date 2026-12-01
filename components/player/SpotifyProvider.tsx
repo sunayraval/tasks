@@ -1648,6 +1648,7 @@ export const SpotifyProvider: React.FC<SpotifyProviderProps> = ({
             customApiKey: effectiveApiKey,
             aiProvider: workspaceConfig.aiProvider || "nvidia",
             nvidiaModel: workspaceConfig.nvidiaModel || DEFAULT_NVIDIA_MODEL,
+            geminiModel: workspaceConfig.geminiModel || "flash",
           }),
         });
         const data: SpotifyDJResponse = await res.json();

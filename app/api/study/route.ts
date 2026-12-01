@@ -800,7 +800,11 @@ export async function POST(request: Request) {
         DEFAULT_NVIDIA_MODEL
     );
     const requestedGeminiModel: string =
-      body.geminiModel === "pro" ? "gemini-1.5-pro" : "gemini-2.0-flash";
+      body.geminiModel === "pro"
+        ? "gemini-1.5-pro"
+        : body.geminiModel === "lite"
+        ? "gemini-2.5-flash-lite"
+        : "gemini-2.0-flash";
     const tone: AITone = body.tone || "locked_in";
 
     const isNvKey = (k?: string | null): boolean =>

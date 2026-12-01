@@ -323,7 +323,9 @@ export const MyJourneyView: React.FC<MyJourneyViewProps> = ({
   const [isThinking, setIsThinking] = useState(false);
   const [isExecutingSequence, setIsExecutingSequence] = useState(false);
   const [thinkingSeconds, setThinkingSeconds] = useState(0);
-  const [geminiTier, setGeminiTier] = useState<"flash" | "pro">("flash");
+  const [geminiTier, setGeminiTier] = useState<"lite" | "flash" | "pro">(
+    workspaceConfig.geminiModel || "flash"
+  );
   const [highlightedState, setHighlightedState] = useState<{
     id: string;
     label: string;

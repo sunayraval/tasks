@@ -428,7 +428,14 @@ export const GeminiHeroChat: React.FC<GeminiHeroChatProps> = ({
 }) => {
   const spotify = useSpotify();
   const [input, setInput] = useState("");
-  const [modelChoice, setModelChoice] = useState<AIModelChoice>("flash");
+  const [modelChoice, setModelChoice] = useState<AIModelChoice>(
+    workspaceConfig.geminiModel || "flash"
+  );
+  useEffect(() => {
+    if (workspaceConfig.geminiModel) {
+      setModelChoice(workspaceConfig.geminiModel);
+    }
+  }, [workspaceConfig.geminiModel]);
   const [isThinking, setIsThinking] = useState(false);
   const [plusMenuOpen, setPlusMenuOpen] = useState(false);
   const [modelMenuOpen, setModelMenuOpen] = useState(false);
@@ -1433,8 +1440,10 @@ export const GeminiHeroChat: React.FC<GeminiHeroChatProps> = ({
                         (workspaceConfig.nvidiaModel || DEFAULT_NVIDIA_MODEL)
                     )?.shortName || "Nemotron 3.5 Super"
                   : modelChoice === "pro"
-                  ? "Gemini 3.8 Pro"
-                  : "Gemini 3.8 Flash"}
+                  ? "Gemini 1.5 Pro"
+                  : modelChoice === "lite"
+                  ? "Gemini Flash-Lite"
+                  : "Gemini 2.0 Flash"}
               </span>
               <ChevronDown className="w-3 h-3 sm:w-3.5 sm:h-3.5 text-white/55 shrink-0" />
             </button>
@@ -1511,13 +1520,21 @@ export const GeminiHeroChat: React.FC<GeminiHeroChatProps> = ({
                   {(
                     [
                       {
+                        id: "lite",
+                        name: "Gemini 2.5 Flash-Lite",
+                        badge: "Fastest",
+                        desc: "Ultra-fast lightweight model & high free-tier quota",
+                      },
+                      {
                         id: "flash",
-                        name: "Gemini 3.8 Flash",
+                        name: "Gemini 2.0 Flash",
+                        badge: "Balanced",
                         desc: "Fast, agile task & board actions",
                       },
                       {
                         id: "pro",
-                        name: "Gemini 3.8 Pro",
+                        name: "Gemini 1.5 Pro",
+                        badge: "Deep",
                         desc: "Deep planning & complex schedules",
                       },
                     ] as const
@@ -1531,7 +1548,10 @@ export const GeminiHeroChat: React.FC<GeminiHeroChatProps> = ({
                         type="button"
                         onClick={() => {
                           setModelChoice(m.id);
-                          onUpdateWorkspaceConfig({ aiProvider: "gemini" });
+                          onUpdateWorkspaceConfig({
+                            aiProvider: "gemini",
+                            geminiModel: m.id,
+                          });
                           setModelMenuOpen(false);
                         }}
                         className={`w-full flex items-center justify-between rounded-xl px-2.5 py-2 text-left transition-colors ${
@@ -1541,7 +1561,14 @@ export const GeminiHeroChat: React.FC<GeminiHeroChatProps> = ({
                         }`}
                       >
                         <div>
-                          <div className="text-xs font-semibold text-white">{m.name}</div>
+                          <div className="flex items-center gap-1.5">
+                            <span className="text-xs font-semibold text-white">
+                              {m.name}
+                            </span>
+                            <span className="shrink-0 rounded bg-white/10 px-1.5 py-0.5 text-[9px] font-semibold text-white/70">
+                              {m.badge}
+                            </span>
+                          </div>
                           <div className="text-[10px] text-white/55 mt-0.5">
                             {m.desc}
                           </div>
@@ -1706,7 +1733,11 @@ export const GeminiHeroChat: React.FC<GeminiHeroChatProps> = ({
                       m.id ===
                       (workspaceConfig.nvidiaModel || DEFAULT_NVIDIA_MODEL)
                   )?.name || "NVIDIA NIM"
-                : `Gemini ${modelChoice === "pro" ? "3.8 Pro" : "3.8 Flash"}`}{" "}
+                : modelChoice === "pro"
+                ? "Gemini 1.5 Pro"
+                : modelChoice === "lite"
+                ? "Gemini 2.5 Flash-Lite"
+                : "Gemini 2.0 Flash"}{" "}
               • {activeTaskCount} active task{activeTaskCount === 1 ? "" : "s"}
             </span>
           </span>

@@ -103,7 +103,9 @@ export const StudyModeView: React.FC<StudyModeViewProps> = ({
   const [mobileDrawerOpen, setMobileDrawerOpen] = useState<boolean>(false);
   const [modelDropdownOpen, setModelDropdownOpen] = useState<boolean>(false);
   const [priorTopicsOpen, setPriorTopicsOpen] = useState<boolean>(false);
-  const [geminiTier, setGeminiTier] = useState<"flash" | "pro">("flash");
+  const [geminiTier, setGeminiTier] = useState<"lite" | "flash" | "pro">(
+    workspaceConfig.geminiModel || "flash"
+  );
 
   const hydratedRef = useRef<boolean>(false);
   const streamEndRef = useRef<HTMLDivElement | null>(null);
@@ -142,6 +144,8 @@ export const StudyModeView: React.FC<StudyModeViewProps> = ({
       ? activeModelMeta.shortName
       : geminiTier === "pro"
       ? "Gemini 1.5 Pro"
+      : geminiTier === "lite"
+      ? "Gemini Flash-Lite"
       : "Gemini 2.0 Flash";
 
   // 1. Hydrate & Merge from both WorkspaceConfig (Supabase) and localStorage
@@ -316,7 +320,7 @@ export const StudyModeView: React.FC<StudyModeViewProps> = ({
       appendUserBubble?: boolean;
       overrideProvider?: AIProvider;
       overrideNvidiaModel?: string;
-      overrideGeminiTier?: "flash" | "pro";
+      overrideGeminiTier?: "lite" | "flash" | "pro";
       baseTurns?: StudyLessonTurn[];
     }) => {
       const {
@@ -466,7 +470,7 @@ export const StudyModeView: React.FC<StudyModeViewProps> = ({
   const handleSelectModel = (
     provider: AIProvider,
     nvidiaModelId?: string,
-    gemTier?: "flash" | "pro",
+    gemTier?: "lite" | "flash" | "pro",
     retryNow = false
   ) => {
     const nextNvidia = nvidiaModelId || activeNvidiaModel;
@@ -476,6 +480,7 @@ export const StudyModeView: React.FC<StudyModeViewProps> = ({
     onUpdateWorkspaceConfig({
       aiProvider: provider,
       nvidiaModel: nextNvidia,
+      ...(gemTier ? { geminiModel: gemTier } : {}),
     });
     setModelDropdownOpen(false);
 
@@ -485,6 +490,8 @@ export const StudyModeView: React.FC<StudyModeViewProps> = ({
           nextNvidia
         : nextGem === "pro"
         ? "Gemini 1.5 Pro"
+        : nextGem === "lite"
+        ? "Gemini 2.5 Flash-Lite"
         : "Gemini 2.0 Flash";
 
     onShowToast(`Model set to ${label}`);
@@ -833,7 +840,7 @@ export const StudyModeView: React.FC<StudyModeViewProps> = ({
           })}
 
           <div className="border-t border-white/10 pt-1 mt-1">
-            {(["flash", "pro"] as const).map((tier) => {
+            {(["lite", "flash", "pro"] as const).map((tier) => {
               const isSelected =
                 activeProvider === "gemini" && geminiTier === tier;
               return (
@@ -850,7 +857,11 @@ export const StudyModeView: React.FC<StudyModeViewProps> = ({
                   }`}
                 >
                   <span>
-                    {tier === "flash" ? "Gemini 2.0 Flash" : "Gemini 1.5 Pro"}
+                    {tier === "lite"
+                      ? "Gemini 2.5 Flash-Lite"
+                      : tier === "flash"
+                      ? "Gemini 2.0 Flash"
+                      : "Gemini 1.5 Pro"}
                   </span>
                   {isSelected && (
                     <Check className="h-3.5 w-3.5 text-primary shrink-0" />

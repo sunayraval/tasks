@@ -1738,6 +1738,82 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                   </div>
                 )}
 
+                {/* Google Gemini Model Selector */}
+                {aiProvider === "gemini" && (
+                  <div className="space-y-2 rounded-xl border border-white/10 bg-white/[0.02] p-3">
+                    <div className="flex items-center justify-between">
+                      <label className="text-[11px] font-bold text-white/90">
+                        Active Google Gemini Model
+                      </label>
+                      <span className="text-[10px] text-white/45">
+                        Also switchable anytime in the chat bar
+                      </span>
+                    </div>
+                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-1.5">
+                      {(
+                        [
+                          {
+                            id: "lite",
+                            name: "Gemini 2.5 Flash-Lite",
+                            badge: "Fastest",
+                            desc: "Ultra-fast & high free-tier quota",
+                          },
+                          {
+                            id: "flash",
+                            name: "Gemini 2.0 Flash",
+                            badge: "Balanced",
+                            desc: "Fast, agile task & board actions",
+                          },
+                          {
+                            id: "pro",
+                            name: "Gemini 1.5 Pro",
+                            badge: "Deep",
+                            desc: "Deep planning & complex schedules",
+                          },
+                        ] as const
+                      ).map((m) => {
+                        const isSelected =
+                          (workspaceConfig.geminiModel || "flash") === m.id;
+                        return (
+                          <button
+                            key={m.id}
+                            type="button"
+                            onClick={() =>
+                              onUpdateWorkspaceConfig({
+                                geminiModel: m.id,
+                                aiProvider: "gemini",
+                              })
+                            }
+                            className={`flex flex-col items-start rounded-lg border px-2.5 py-2 text-left transition-all ${
+                              isSelected
+                                ? "border-primary/60 bg-primary/15 text-white"
+                                : "border-white/10 bg-black/30 text-white/70 hover:border-white/25 hover:text-white"
+                            }`}
+                          >
+                            <div className="flex w-full items-center justify-between gap-1.5">
+                              <span className="text-[11px] font-bold truncate">
+                                {m.name}
+                              </span>
+                              <span
+                                className={`shrink-0 rounded px-1.5 py-0.5 text-[9px] font-semibold ${
+                                  isSelected
+                                    ? "bg-primary text-black"
+                                    : "bg-white/10 text-white/65"
+                                }`}
+                              >
+                                {m.badge}
+                              </span>
+                            </div>
+                            <span className="text-[10px] text-white/45 truncate w-full mt-0.5">
+                              {m.desc}
+                            </span>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+                )}
+
                 {/* Dynamic 3-Step Instructions */}
                 {aiProvider === "nvidia" ? (
                   <div className="rounded-lg border border-white/10 bg-white/[0.025] p-3.5 space-y-2 text-[11px] text-white/75">

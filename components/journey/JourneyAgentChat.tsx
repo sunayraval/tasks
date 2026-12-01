@@ -32,8 +32,8 @@ interface JourneyAgentChatProps {
   isThinking: boolean;
   isExecutingSequence: boolean;
   thinkingSeconds: number;
-  geminiTier: "flash" | "pro";
-  onChangeGeminiTier: (tier: "flash" | "pro") => void;
+  geminiTier: "lite" | "flash" | "pro";
+  onChangeGeminiTier: (tier: "lite" | "flash" | "pro") => void;
   onUpdateWorkspaceConfig: (updates: Partial<WorkspaceConfig>) => void;
   onSendMessage: (text: string) => void;
   onClearChat: () => void;
@@ -248,6 +248,8 @@ export const JourneyAgentChat: React.FC<JourneyAgentChatProps> = ({
       ? activeModelMeta.shortName
       : geminiTier === "pro"
       ? "Gemini 1.5 Pro"
+      : geminiTier === "lite"
+      ? "Gemini Flash-Lite"
       : "Gemini 2.0 Flash";
 
   // Auto-scroll to latest message or trace step
@@ -363,7 +365,7 @@ export const JourneyAgentChat: React.FC<JourneyAgentChatProps> = ({
                 <div className="px-2 py-1 text-[10px] font-bold uppercase tracking-wider text-white/45">
                   Google Gemini
                 </div>
-                {(["flash", "pro"] as const).map((tier) => {
+                {(["lite", "flash", "pro"] as const).map((tier) => {
                   const selected =
                     activeProvider === "gemini" && geminiTier === tier;
                   return (
@@ -371,7 +373,10 @@ export const JourneyAgentChat: React.FC<JourneyAgentChatProps> = ({
                       key={tier}
                       type="button"
                       onClick={() => {
-                        onUpdateWorkspaceConfig({ aiProvider: "gemini" });
+                        onUpdateWorkspaceConfig({
+                          aiProvider: "gemini",
+                          geminiModel: tier,
+                        });
                         onChangeGeminiTier(tier);
                         setModelMenuOpen(false);
                       }}
@@ -382,10 +387,18 @@ export const JourneyAgentChat: React.FC<JourneyAgentChatProps> = ({
                       }`}
                     >
                       <span>
-                        {tier === "pro" ? "Gemini 1.5 Pro" : "Gemini 2.0 Flash"}
+                        {tier === "pro"
+                          ? "Gemini 1.5 Pro"
+                          : tier === "lite"
+                          ? "Gemini 2.5 Flash-Lite"
+                          : "Gemini 2.0 Flash"}
                       </span>
                       <span className="rounded bg-white/10 px-1.5 py-0.5 text-[9px] font-mono text-white/70">
-                        {tier === "pro" ? "Deep" : "Fast"}
+                        {tier === "pro"
+                          ? "Deep"
+                          : tier === "lite"
+                          ? "Fastest"
+                          : "Fast"}
                       </span>
                     </button>
                   );
