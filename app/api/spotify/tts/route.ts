@@ -62,14 +62,22 @@ export async function POST(request: Request) {
     }
 
     const fishKey = (process.env.FISH_AUDIO_API_KEY || "").trim();
-    const fishVoiceId = (process.env.FISH_AUDIO_VOICE_ID || "").trim();
+    const fishVoiceMap: Record<string, string> = {
+      "Kite-DJ-ZeroShot": (
+        process.env.FISH_AUDIO_VOICE_ID || "1efa21f7e848421daca07be291adcfb9"
+      ).trim(),
+      "Kite-DJ-Voice2": (
+        process.env.FISH_AUDIO_VOICE_ID_2 || "93eb0e27b1be4ea5b74ce7179abd3a94"
+      ).trim(),
+    };
+    const fishVoiceId = fishVoiceMap[requestedVoice] || "";
     const fishModel = (process.env.FISH_AUDIO_MODEL || "s2.1-pro-free").trim();
 
     let lastStatus = 500;
     let lastErrorText = "TTS synthesis failed";
 
-    // ─── TIER 1: Fish Audio Cloned Voice (streams user's real cloned voice to all users) ───
-    if (requestedVoice === "Kite-DJ-ZeroShot" && fishKey && fishVoiceId) {
+    // ─── TIER 1: Fish Audio Cloned Voices (DEVON & Voice 2) ───
+    if (fishKey && fishVoiceId) {
       const fishModelsToTry =
         fishModel === "s2.1-pro-free"
           ? ["s2.1-pro-free"]

@@ -133,6 +133,7 @@ export interface SpotifyPendingTransition {
 
 export type SpotifyDJVoice =
   | "Kite-DJ-ZeroShot"
+  | "Kite-DJ-Voice2"
   | "Magpie-Multilingual.EN-US.Leo"
   | "Magpie-Multilingual.EN-US.Aria"
   | "Magpie-Multilingual.EN-US.Mia"

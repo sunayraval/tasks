@@ -661,7 +661,8 @@ export const MyPlayerView: React.FC<MyPlayerViewProps> = React.memo(
                   className="bg-transparent text-[11px] text-white/75 pr-1.5 py-1 focus:outline-none cursor-pointer"
                   aria-label="NVIDIA NIM DJ Voice"
                 >
-                  <option value="Kite-DJ-ZeroShot">Kite DJ (Clone)</option>
+                  <option value="Kite-DJ-ZeroShot">DEVON</option>
+                  <option value="Kite-DJ-Voice2">Voice 2</option>
                   <option value="Magpie-Multilingual.EN-US.Leo">Leo</option>
                   <option value="Magpie-Multilingual.EN-US.Aria">Aria</option>
                   <option value="Magpie-Multilingual.EN-US.Mia">Mia</option>
