@@ -278,6 +278,39 @@ export async function transferSpotifyPlayback(
   return res.ok || res.status === 204;
 }
 
+/**
+ * Finds the best available Spotify playback device and transfers/wakes it
+ * so play/queue calls succeed without the user manually opening Spotify first.
+ */
+export async function ensureActiveSpotifyDevice(
+  accessToken: string,
+  preferredDeviceId?: string | null
+): Promise<{ deviceId: string | null; deviceName: string | null }> {
+  const devices = await getSpotifyDevices(accessToken);
+  if (devices.length === 0) {
+    return { deviceId: preferredDeviceId || null, deviceName: null };
+  }
+
+  const preferred = preferredDeviceId
+    ? devices.find((d) => d.id === preferredDeviceId)
+    : undefined;
+  const active = devices.find((d) => d.is_active);
+  const kiteDevice = devices.find((d) =>
+    d.name.toLowerCase().includes("kite player")
+  );
+  const chosen = preferred || active || kiteDevice || devices[0];
+
+  if (!chosen?.id) {
+    return { deviceId: null, deviceName: null };
+  }
+
+  if (!chosen.is_active) {
+    await transferSpotifyPlayback(accessToken, chosen.id, false);
+    await new Promise((r) => setTimeout(r, 280));
+  }
+  return { deviceId: chosen.id, deviceName: chosen.name };
+}
+
 export async function playSpotify(
   accessToken: string,
   opts: {
@@ -287,19 +320,39 @@ export async function playSpotify(
     offsetUri?: string;
   } = {}
 ): Promise<boolean> {
-  const qs = opts.deviceId
-    ? `?device_id=${encodeURIComponent(opts.deviceId)}`
-    : "";
-  const body: Record<string, unknown> = {};
-  if (opts.uris && opts.uris.length > 0) body.uris = opts.uris;
-  if (opts.contextUri) body.context_uri = opts.contextUri;
-  if (opts.offsetUri) body.offset = { uri: opts.offsetUri };
+  const buildBody = () => {
+    const b: Record<string, unknown> = {};
+    if (opts.uris && opts.uris.length > 0) b.uris = opts.uris;
+    if (opts.contextUri) b.context_uri = opts.contextUri;
+    if (opts.offsetUri) b.offset = { uri: opts.offsetUri };
+    return Object.keys(b).length > 0 ? JSON.stringify(b) : undefined;
+  };
 
-  const res = await spotifyFetch(accessToken, `/me/player/play${qs}`, {
-    method: "PUT",
-    body: Object.keys(body).length > 0 ? JSON.stringify(body) : undefined,
-  });
-  return res.ok || res.status === 204;
+  const attempt = async (devId?: string | null): Promise<Response> => {
+    const qs = devId ? `?device_id=${encodeURIComponent(devId)}` : "";
+    return spotifyFetch(accessToken, `/me/player/play${qs}`, {
+      method: "PUT",
+      body: buildBody(),
+    });
+  };
+
+  let res = await attempt(opts.deviceId);
+  if (res.ok || res.status === 204) return true;
+
+  // Self-heal on 404 (no active device / stale device) by waking the best available device and retrying
+  if (res.status === 404 || res.status === 403 || !opts.deviceId) {
+    const resolved = await ensureActiveSpotifyDevice(accessToken, opts.deviceId);
+    if (resolved.deviceId) {
+      res = await attempt(resolved.deviceId);
+      if (res.ok || res.status === 204) return true;
+      // One more try without device_id after transfer completed
+      res = await attempt(null);
+      if (res.ok || res.status === 204) return true;
+    }
+  }
+
+  console.warn(`[Spotify] /me/player/play failed (${res.status})`);
+  return false;
 }
 
 export async function pauseSpotify(
@@ -340,14 +393,27 @@ export async function queueSpotifyTrack(
   trackUri: string,
   deviceId?: string | null
 ): Promise<boolean> {
-  const params = new URLSearchParams({ uri: trackUri });
-  if (deviceId) params.set("device_id", deviceId);
-  const res = await spotifyFetch(
-    accessToken,
-    `/me/player/queue?${params.toString()}`,
-    { method: "POST" }
-  );
-  return res.ok || res.status === 204;
+  const attempt = async (devId?: string | null): Promise<Response> => {
+    const params = new URLSearchParams({ uri: trackUri });
+    if (devId) params.set("device_id", devId);
+    return spotifyFetch(
+      accessToken,
+      `/me/player/queue?${params.toString()}`,
+      { method: "POST" }
+    );
+  };
+
+  let res = await attempt(deviceId);
+  if (res.ok || res.status === 204) return true;
+
+  if (res.status === 404 || res.status === 403 || !deviceId) {
+    const resolved = await ensureActiveSpotifyDevice(accessToken, deviceId);
+    if (resolved.deviceId) {
+      res = await attempt(resolved.deviceId);
+      if (res.ok || res.status === 204) return true;
+    }
+  }
+  return false;
 }
 
 export async function setSpotifyVolume(

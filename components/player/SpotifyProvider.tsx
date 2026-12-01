@@ -57,6 +57,7 @@ import {
 interface SpotifySDKPlayer {
   connect: () => Promise<boolean>;
   disconnect: () => void;
+  activateElement?: () => Promise<void>;
   addListener: (event: string, cb: (data: unknown) => void) => void;
   togglePlay: () => Promise<void>;
   nextTrack: () => Promise<void>;
@@ -261,8 +262,9 @@ export const SpotifyProvider: React.FC<SpotifyProviderProps> = ({
   playlistsRef.current = playlists;
   const sdkDeviceIdRef = useRef<string | null>(null);
   sdkDeviceIdRef.current = sdkDeviceId;
+  const lastUserActionAtRef = useRef<number>(0);
 
-  // Unlock persistent HTMLAudioElement + AudioContext on the very first tap/click
+  // Unlock persistent HTMLAudioElement + AudioContext + Spotify SDK element on the very first tap/click
   // so iOS Safari, Android Chrome, Drive Mode, Radio Breaks & Hands-Free TTS ALWAYS play!
   useEffect(() => {
     if (typeof window === "undefined") return;
@@ -271,6 +273,9 @@ export const SpotifyProvider: React.FC<SpotifyProviderProps> = ({
       "data:audio/wav;base64,UklGRigAAABXQVZFZm10IBIAAAABAAEARKwAAIhYAQACABAAAABkYXRhAgAAAAEA";
 
     const unlock = () => {
+      try {
+        playerRef.current?.activateElement?.().catch(() => {});
+      } catch {}
       if (audioUnlockedRef.current) return;
       try {
         if (!ttsAudioRef.current) {
@@ -492,10 +497,12 @@ export const SpotifyProvider: React.FC<SpotifyProviderProps> = ({
   }, [onShowToast, onSpotifyConnectedNavigate]);
 
   const syncPlaybackState = useCallback(async () => {
+    if (Date.now() - lastUserActionAtRef.current < 3000) return;
     const token = await getValidAccessToken();
     if (!token) return;
     const state = await getCurrentPlaybackState(token);
     if (!state) return;
+    if (Date.now() - lastUserActionAtRef.current < 3000) return;
     setPlayback((prev) => ({
       ...prev,
       isPlaying: state.isPlaying,
@@ -593,10 +600,26 @@ export const SpotifyProvider: React.FC<SpotifyProviderProps> = ({
           setSdkReady(true);
           setPlayback((prev) => ({
             ...prev,
-            activeDeviceId: device_id,
-            activeDeviceName: "kite player",
+            activeDeviceId: prev.activeDeviceId || device_id,
+            activeDeviceName: prev.activeDeviceName || "kite player",
           }));
-          refreshLibraryAndQueue();
+          // Immediately arm "kite player" as the active Spotify device if nothing else is playing
+          // so the user NEVER has to open Spotify and press play first!
+          getValidAccessToken().then(async (t) => {
+            if (!t || cancelled) return;
+            const live = await getCurrentPlaybackState(t).catch(() => null);
+            if (!live?.isPlaying) {
+              await transferSpotifyPlayback(t, device_id, false).catch(() => {});
+              if (!cancelled) {
+                setPlayback((prev) => ({
+                  ...prev,
+                  activeDeviceId: device_id,
+                  activeDeviceName: "kite player",
+                }));
+              }
+            }
+            if (!cancelled) refreshLibraryAndQueue();
+          });
         }
       });
 
@@ -1019,14 +1042,19 @@ export const SpotifyProvider: React.FC<SpotifyProviderProps> = ({
 
   const playTrack = useCallback(
     async (track: SpotifyTrack, queueUris?: string[]) => {
+      playerRef.current?.activateElement?.().catch(() => {});
+      lastUserActionAtRef.current = Date.now();
       const token = await getValidAccessToken();
       if (!token) return;
       const devId = getTargetDeviceId();
-      if (devId && devId === sdkDeviceIdRef.current) {
-        await transferSpotifyPlayback(token, devId, false);
-      }
       const uris = queueUris && queueUris.length > 0 ? queueUris : [track.uri];
-      await playSpotify(token, { deviceId: devId, uris });
+      const ok = await playSpotify(token, { deviceId: devId, uris });
+      if (!ok) {
+        onShowToast(
+          "No active Spotify device found — open Spotify once on your phone/desktop or refresh kite player."
+        );
+        return;
+      }
       setPlayback((prev) => ({
         ...prev,
         isPlaying: true,
@@ -1034,27 +1062,37 @@ export const SpotifyProvider: React.FC<SpotifyProviderProps> = ({
         positionMs: 0,
         durationMs: track.durationMs,
       }));
-      setTimeout(() => refreshLibraryAndQueue(), 800);
+      setTimeout(() => refreshLibraryAndQueue(), 900);
     },
-    [getValidAccessToken, getTargetDeviceId, refreshLibraryAndQueue]
+    [getValidAccessToken, getTargetDeviceId, onShowToast, refreshLibraryAndQueue]
   );
 
   const playPlaylist = useCallback(
     async (playlistUri: string) => {
+      playerRef.current?.activateElement?.().catch(() => {});
+      lastUserActionAtRef.current = Date.now();
       const token = await getValidAccessToken();
       if (!token) return;
       const devId = getTargetDeviceId();
-      if (devId && devId === sdkDeviceIdRef.current) {
-        await transferSpotifyPlayback(token, devId, false);
+      const ok = await playSpotify(token, {
+        deviceId: devId,
+        contextUri: playlistUri,
+      });
+      if (!ok) {
+        onShowToast(
+          "No active Spotify device found — open Spotify once on your phone/desktop or refresh kite player."
+        );
+        return;
       }
-      await playSpotify(token, { deviceId: devId, contextUri: playlistUri });
       setTimeout(() => refreshLibraryAndQueue(), 900);
     },
-    [getValidAccessToken, getTargetDeviceId, refreshLibraryAndQueue]
+    [getValidAccessToken, getTargetDeviceId, onShowToast, refreshLibraryAndQueue]
   );
 
   const enqueueTrack = useCallback(
     async (track: SpotifyTrack) => {
+      playerRef.current?.activateElement?.().catch(() => {});
+      lastUserActionAtRef.current = Date.now();
       const token = await getValidAccessToken();
       if (!token) return;
       const devId = getTargetDeviceId();
@@ -1065,10 +1103,7 @@ export const SpotifyProvider: React.FC<SpotifyProviderProps> = ({
         setTimeout(() => refreshLibraryAndQueue(), 900);
         return;
       }
-      // If Spotify returned 404 (no active playback session yet), activate device & play it immediately!
-      if (devId) {
-        await transferSpotifyPlayback(token, devId, false);
-      }
+      // If Spotify returned 404 (no active playback session yet), start playing it immediately!
       const started = await playSpotify(token, {
         deviceId: devId,
         uris: [track.uri],
@@ -1084,7 +1119,9 @@ export const SpotifyProvider: React.FC<SpotifyProviderProps> = ({
         onShowToast(`Started playing "${track.name}"`);
         setTimeout(() => refreshLibraryAndQueue(), 900);
       } else {
-        onShowToast("Open Spotify or click play on any track to activate playback first.");
+        onShowToast(
+          "No active Spotify device found — open Spotify once on your phone/desktop or refresh kite player."
+        );
       }
     },
     [getValidAccessToken, getTargetDeviceId, onShowToast, refreshLibraryAndQueue]
@@ -1121,6 +1158,8 @@ export const SpotifyProvider: React.FC<SpotifyProviderProps> = ({
   }, [onShowToast]);
 
   const togglePlayPause = useCallback(async () => {
+    playerRef.current?.activateElement?.().catch(() => {});
+    lastUserActionAtRef.current = Date.now();
     const nextPlaying = !playbackRef.current.isPlaying;
     setPlayback((p) => ({ ...p, isPlaying: nextPlaying }));
 
@@ -1138,7 +1177,6 @@ export const SpotifyProvider: React.FC<SpotifyProviderProps> = ({
           else await pauseSpotify(token, getTargetDeviceId());
         }
       }
-      setTimeout(() => syncPlaybackState(), 550);
       return;
     }
 
@@ -1148,12 +1186,19 @@ export const SpotifyProvider: React.FC<SpotifyProviderProps> = ({
     if (!nextPlaying) {
       await pauseSpotify(token, devId);
     } else {
-      await playSpotify(token, { deviceId: devId });
+      const ok = await playSpotify(token, { deviceId: devId });
+      if (!ok) {
+        setPlayback((p) => ({ ...p, isPlaying: false }));
+        onShowToast(
+          "No active Spotify device found — open Spotify once or pick a track."
+        );
+      }
     }
-    setTimeout(() => syncPlaybackState(), 550);
-  }, [getTargetDeviceId, sdkReady, getValidAccessToken, syncPlaybackState]);
+  }, [getTargetDeviceId, sdkReady, getValidAccessToken, onShowToast]);
 
   const skipNext = useCallback(async () => {
+    playerRef.current?.activateElement?.().catch(() => {});
+    lastUserActionAtRef.current = Date.now();
     const currTrack = playbackRef.current.track;
     if (
       currTrack &&
@@ -1204,6 +1249,8 @@ export const SpotifyProvider: React.FC<SpotifyProviderProps> = ({
   }, [getTargetDeviceId, sdkReady, getValidAccessToken, refreshLibraryAndQueue]);
 
   const skipPrev = useCallback(async () => {
+    playerRef.current?.activateElement?.().catch(() => {});
+    lastUserActionAtRef.current = Date.now();
     if (
       playerRef.current &&
       getTargetDeviceId() === sdkDeviceIdRef.current &&
@@ -1219,6 +1266,7 @@ export const SpotifyProvider: React.FC<SpotifyProviderProps> = ({
 
   const seekTo = useCallback(
     async (ms: number) => {
+      lastUserActionAtRef.current = Date.now();
       setPlayback((p) => ({ ...p, positionMs: ms }));
       if (
         playerRef.current &&
@@ -1296,6 +1344,8 @@ export const SpotifyProvider: React.FC<SpotifyProviderProps> = ({
 
   const executeDJCommand = useCallback(
     async (rawPrompt: string): Promise<SpotifyDJResponse> => {
+      playerRef.current?.activateElement?.().catch(() => {});
+      lastUserActionAtRef.current = Date.now();
       const prompt = rawPrompt.trim();
       const token = await getValidAccessToken();
       if (!token) {
@@ -1504,37 +1554,33 @@ export const SpotifyProvider: React.FC<SpotifyProviderProps> = ({
         }
 
         // Execute deferred transition right after DJ finishes speaking & swell volume smoothly!
+        let transitionOk = true;
         if (hasTransition && data.pendingTransition) {
+          lastUserActionAtRef.current = Date.now();
           const pt = data.pendingTransition;
           if (pt.type === "play_tracks" && pt.uris && pt.uris.length > 0) {
-            let ok = await playSpotify(token, {
+            transitionOk = await playSpotify(token, {
               deviceId: devId,
               uris: pt.uris,
             });
-            if (!ok && devId) {
-              await transferSpotifyPlayback(token, devId, false);
-              await playSpotify(token, { deviceId: devId, uris: pt.uris });
-            }
           } else if (pt.type === "play_playlist" && pt.contextUri) {
-            let ok = await playSpotify(token, {
+            transitionOk = await playSpotify(token, {
               deviceId: devId,
               contextUri: pt.contextUri,
             });
-            if (!ok && devId) {
-              await transferSpotifyPlayback(token, devId, false);
-              await playSpotify(token, {
-                deviceId: devId,
-                contextUri: pt.contextUri,
-              });
-            }
           }
-          // Smooth swell into the incoming track
-          if (playerRef.current && voiceReplyEnabled) {
+          if (!transitionOk) {
+            onShowToast(
+              "No active Spotify device found — open Spotify once on your phone/desktop and try again."
+            );
+          } else if (playerRef.current && voiceReplyEnabled) {
+            // Smooth swell into the incoming track
             await rampVolume(16, savedVol, 850);
           }
         }
 
-        if (data.success) {
+        if (data.success && transitionOk) {
+          lastUserActionAtRef.current = Date.now();
           if (data.nowPlaying) {
             setPlayback((prev) => ({
               ...prev,
