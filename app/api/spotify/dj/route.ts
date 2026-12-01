@@ -115,10 +115,36 @@ export async function POST(request: Request) {
         : [],
     };
     const customApiKey = String(body.customApiKey || "").trim();
-    const aiProvider: "nvidia" | "gemini" =
-      body.aiProvider === "gemini" || customApiKey.startsWith("AIza")
+    const bodyNvidiaKey = String(body.nvidiaApiKey || "").trim();
+    const bodyGeminiKey = String(body.geminiApiKey || "").trim();
+    const envNvidia = (process.env.NVIDIA_API_KEY || "").trim();
+    const envGemini = (
+      process.env.GOOGLE_GENERATIVE_AI_API_KEY ||
+      process.env.GEMINI_API_KEY ||
+      ""
+    ).trim();
+
+    const isNv = (k: string) => k.startsWith("nvapi-") && k.length >= 15;
+    const isGem = (k: string) => k.startsWith("AIza") && k.length >= 15;
+
+    const nvidiaKey =
+      (isNv(bodyNvidiaKey) ? bodyNvidiaKey : "") ||
+      (isNv(customApiKey) ? customApiKey : "") ||
+      (isNv(envNvidia) ? envNvidia : "");
+    const geminiKey =
+      (isGem(bodyGeminiKey) ? bodyGeminiKey : "") ||
+      (isGem(customApiKey) ? customApiKey : "") ||
+      (isGem(envGemini) ? envGemini : "");
+
+    const preferredProvider: "nvidia" | "gemini" =
+      body.aiProvider === "gemini" && geminiKey
+        ? "gemini"
+        : body.aiProvider === "nvidia" && nvidiaKey
+        ? "nvidia"
+        : geminiKey && !nvidiaKey
         ? "gemini"
         : "nvidia";
+
     const nvidiaModel = String(body.nvidiaModel || DEFAULT_NVIDIA_MODEL);
     const geminiModel = String(body.geminiModel || "flash");
 
@@ -135,18 +161,11 @@ export async function POST(request: Request) {
       );
     }
 
-    const envNvidia = process.env.NVIDIA_API_KEY || "";
-    const envGemini =
-      process.env.GOOGLE_GENERATIVE_AI_API_KEY ||
-      process.env.GEMINI_API_KEY ||
-      "";
-    const effectiveKey =
-      customApiKey || (aiProvider === "nvidia" ? envNvidia : envGemini);
     const lastFmKey =
       (djPrefs.lastFmApiKey || "").trim() ||
       (process.env.LASTFM_API_KEY || "").trim();
 
-    if (!effectiveKey || effectiveKey.length < 15) {
+    if (!nvidiaKey && !geminiKey) {
       return NextResponse.json(
         {
           success: false,
@@ -222,7 +241,7 @@ export async function POST(request: Request) {
     };
 
     // Streamlined 5-tool set (+ optional Last.fm tool only when configured)
-    // Keeping tool schemas lean makes Llama 3.3 70B & Gemini 2.0 Flash fast and 100% reliable!
+    // NOTE: No Zod .min()/.max() on schemas so @ai-sdk/google@1.0.0 NEVER fails Gemini OpenAPI validation!
     const tools: Record<string, CoreTool> = {
       search_tracks: tool({
         description:
@@ -231,7 +250,7 @@ export async function POST(request: Request) {
           query: z
             .string()
             .describe("Search query (e.g. 'John Summit', 'Dom Dolla', 'melodic house')"),
-          limit: z.number().min(1).max(10).optional(),
+          limit: z.number().optional(),
         }),
         execute: async ({ query, limit = 8 }) => {
           const results = await searchSpotifyTracks(
@@ -367,7 +386,7 @@ export async function POST(request: Request) {
         description:
           "Play curated Spotify track URIs (track_uris: 1–10 URIs, first plays immediately, rest load into Up Next) OR play a playlist/album directly (context_uri).",
         parameters: z.object({
-          track_uris: z.array(z.string()).min(1).max(10).optional(),
+          track_uris: z.array(z.string()).optional(),
           context_uri: z
             .string()
             .optional()
@@ -403,7 +422,10 @@ export async function POST(request: Request) {
             return { success: true };
           }
 
-          const tracks = dedupeUris(track_uris || [], allow_recently_played);
+          const tracks = dedupeUris(
+            (track_uris || []).slice(0, 10),
+            allow_recently_played
+          );
           if (tracks.length === 0) {
             return {
               success: false,
@@ -455,7 +477,7 @@ export async function POST(request: Request) {
         description:
           "Add real Spotify track URIs to Up Next without interrupting the current song. Set replace_queue: true when the listener asks to clear/replace the queue or play 'more like this' up next.",
         parameters: z.object({
-          track_uris: z.array(z.string()).min(1).max(10),
+          track_uris: z.array(z.string()),
           replace_queue: z
             .boolean()
             .optional()
@@ -469,7 +491,10 @@ export async function POST(request: Request) {
           replace_queue = false,
           allow_recently_played = false,
         }) => {
-          const tracks = dedupeUris(track_uris, allow_recently_played);
+          const tracks = dedupeUris(
+            (track_uris || []).slice(0, 10),
+            allow_recently_played
+          );
           if (tracks.length === 0) {
             return {
               success: false,
@@ -563,7 +588,7 @@ export async function POST(request: Request) {
             "like",
             "create_playlist",
           ]),
-          volume: z.number().min(0).max(100).optional(),
+          volume: z.number().optional(),
           shuffle: z.boolean().optional(),
           repeat: z.enum(["off", "track", "context"]).optional(),
           playlist_name: z.string().optional(),
@@ -756,8 +781,9 @@ HOW TO RESPOND:
     let succeeded = false;
     let lastErr: unknown = null;
 
-    if (aiProvider === "gemini") {
-      const google = createGoogleGenerativeAI({ apiKey: effectiveKey });
+    const runGemini = async (): Promise<boolean> => {
+      if (!geminiKey) return false;
+      const google = createGoogleGenerativeAI({ apiKey: geminiKey });
       const gemCandidates =
         geminiModel === "lite"
           ? ["gemini-2.5-flash-lite", "gemini-2.0-flash-lite", "gemini-2.0-flash"]
@@ -778,15 +804,23 @@ HOW TO RESPOND:
           });
           finalMessage = tightenDJTransitionLine(res.text || "");
           succeeded = true;
-          break;
+          return true;
         } catch (err) {
           lastErr = err;
+          console.warn(
+            `[Kite DJ] Gemini (${gemId}) failed:`,
+            err instanceof Error ? err.message : err
+          );
         }
       }
-    } else {
+      return false;
+    };
+
+    const runNvidia = async (): Promise<boolean> => {
+      if (!nvidiaKey) return false;
       const nvidia = createOpenAI({
         baseURL: "https://integrate.api.nvidia.com/v1",
-        apiKey: effectiveKey,
+        apiKey: nvidiaKey,
         compatibility: "compatible",
       });
       const candidates = [
@@ -813,11 +847,28 @@ HOW TO RESPOND:
             playbackFailed ||
             (!looksLikePlaybackRequest && finalMessage.length > 0)
           ) {
-            break;
+            return true;
           }
         } catch (err) {
           lastErr = err;
+          console.warn(
+            `[Kite DJ] NVIDIA (${modelId}) failed:`,
+            err instanceof Error ? err.message : err
+          );
         }
+      }
+      return succeeded;
+    };
+
+    if (preferredProvider === "gemini") {
+      const ok = await runGemini();
+      if (!ok && nvidiaKey) {
+        await runNvidia();
+      }
+    } else {
+      const ok = await runNvidia();
+      if (!ok && geminiKey) {
+        await runGemini();
       }
     }
 
