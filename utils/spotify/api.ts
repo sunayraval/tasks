@@ -291,14 +291,27 @@ export async function ensureActiveSpotifyDevice(
     return { deviceId: preferredDeviceId || null, deviceName: null };
   }
 
+  const isKite = (d: SpotifyDevice) =>
+    d.name.toLowerCase().includes("kite player");
+
+  const active = devices.find((d) => d.is_active);
   const preferred = preferredDeviceId
     ? devices.find((d) => d.id === preferredDeviceId)
     : undefined;
-  const active = devices.find((d) => d.is_active);
-  const kiteDevice = devices.find((d) =>
-    d.name.toLowerCase().includes("kite player")
-  );
-  const chosen = preferred || active || kiteDevice || devices[0];
+  const nativeDevice = devices.find((d) => !isKite(d));
+  const kiteDevice = devices.find((d) => isKite(d));
+
+  // Priority:
+  // 1) Explicitly active device (whatever the user is already listening on)
+  // 2) Preferred device if it's a native device, OR if no native device is online
+  // 3) Any online native Spotify app (Desktop/Phone/Speaker — never blocked by browser autoplay/DRM)
+  // 4) Browser "kite player" Web Playback SDK
+  const chosen =
+    active ||
+    (preferred && (!isKite(preferred) || !nativeDevice) ? preferred : undefined) ||
+    nativeDevice ||
+    kiteDevice ||
+    devices[0];
 
   if (!chosen?.id) {
     return { deviceId: null, deviceName: null };
@@ -306,7 +319,7 @@ export async function ensureActiveSpotifyDevice(
 
   if (!chosen.is_active) {
     await transferSpotifyPlayback(accessToken, chosen.id, false);
-    await new Promise((r) => setTimeout(r, 280));
+    await new Promise((r) => setTimeout(r, 350));
   }
   return { deviceId: chosen.id, deviceName: chosen.name };
 }

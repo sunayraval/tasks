@@ -58,6 +58,8 @@ interface SpotifySDKPlayer {
   connect: () => Promise<boolean>;
   disconnect: () => void;
   activateElement?: () => Promise<void>;
+  resume?: () => Promise<void>;
+  getCurrentState?: () => Promise<{ paused?: boolean } | null>;
   addListener: (event: string, cb: (data: unknown) => void) => void;
   togglePlay: () => Promise<void>;
   nextTrack: () => Promise<void>;
@@ -262,6 +264,9 @@ export const SpotifyProvider: React.FC<SpotifyProviderProps> = ({
   playlistsRef.current = playlists;
   const sdkDeviceIdRef = useRef<string | null>(null);
   sdkDeviceIdRef.current = sdkDeviceId;
+  const devicesRef = useRef<SpotifyDevice[]>(devices);
+  devicesRef.current = devices;
+  const sdkAutoplayBlockedRef = useRef<boolean>(false);
   const lastUserActionAtRef = useRef<number>(0);
 
   // Unlock persistent HTMLAudioElement + AudioContext + Spotify SDK element on the very first tap/click
@@ -275,6 +280,10 @@ export const SpotifyProvider: React.FC<SpotifyProviderProps> = ({
     const unlock = () => {
       try {
         playerRef.current?.activateElement?.().catch(() => {});
+        if (sdkAutoplayBlockedRef.current && playerRef.current?.resume) {
+          sdkAutoplayBlockedRef.current = false;
+          playerRef.current.resume().catch(() => {});
+        }
       } catch {}
       if (audioUnlockedRef.current) return;
       try {
@@ -598,17 +607,47 @@ export const SpotifyProvider: React.FC<SpotifyProviderProps> = ({
         if (!cancelled) {
           setSdkDeviceId(device_id);
           setSdkReady(true);
-          setPlayback((prev) => ({
-            ...prev,
-            activeDeviceId: prev.activeDeviceId || device_id,
-            activeDeviceName: prev.activeDeviceName || "kite player",
-          }));
-          // Immediately arm "kite player" as the active Spotify device if nothing else is playing
-          // so the user NEVER has to open Spotify and press play first!
           getValidAccessToken().then(async (t) => {
             if (!t || cancelled) return;
-            const live = await getCurrentPlaybackState(t).catch(() => null);
-            if (!live?.isPlaying) {
+            const [live, devs] = await Promise.all([
+              getCurrentPlaybackState(t).catch(() => null),
+              getSpotifyDevices(t).catch(() => []),
+            ]);
+            if (cancelled) return;
+            const nativeDevice = devs.find(
+              (d) =>
+                d.id &&
+                d.id !== device_id &&
+                !d.name.toLowerCase().includes("kite player")
+            );
+            const activeDev = devs.find((d) => d.is_active && d.id);
+
+            if (live?.deviceId) {
+              setPlayback((prev) => ({
+                ...prev,
+                activeDeviceId: live.deviceId,
+                activeDeviceName: live.deviceName || prev.activeDeviceName,
+              }));
+            } else if (activeDev?.id) {
+              setPlayback((prev) => ({
+                ...prev,
+                activeDeviceId: activeDev.id,
+                activeDeviceName: activeDev.name,
+              }));
+            } else if (nativeDevice?.id) {
+              // Prefer native Spotify Desktop/Phone app when online — never blocked by browser autoplay/DRM!
+              await transferSpotifyPlayback(t, nativeDevice.id, false).catch(
+                () => {}
+              );
+              if (!cancelled) {
+                setPlayback((prev) => ({
+                  ...prev,
+                  activeDeviceId: nativeDevice.id,
+                  activeDeviceName: nativeDevice.name,
+                }));
+              }
+            } else {
+              // No native Spotify app online — arm browser "kite player"
               await transferSpotifyPlayback(t, device_id, false).catch(() => {});
               if (!cancelled) {
                 setPlayback((prev) => ({
@@ -625,6 +664,34 @@ export const SpotifyProvider: React.FC<SpotifyProviderProps> = ({
 
       player.addListener("not_ready", () => {
         if (!cancelled) setSdkReady(false);
+      });
+
+      player.addListener("initialization_error", (raw) => {
+        const msg = (raw as { message?: string })?.message || "SDK init failed";
+        console.warn("[Spotify SDK] initialization_error:", msg);
+        if (!cancelled) {
+          setSdkReady(false);
+          setSdkDeviceId(null);
+        }
+      });
+
+      player.addListener("authentication_error", (raw) => {
+        const msg = (raw as { message?: string })?.message || "SDK auth failed";
+        console.warn("[Spotify SDK] authentication_error:", msg);
+        if (!cancelled) setSdkReady(false);
+      });
+
+      player.addListener("playback_error", (raw) => {
+        const msg = (raw as { message?: string })?.message || "SDK playback failed";
+        console.warn("[Spotify SDK] playback_error:", msg);
+      });
+
+      player.addListener("autoplay_failed", () => {
+        console.warn("[Spotify SDK] autoplay_failed — browser blocked audio until click");
+        sdkAutoplayBlockedRef.current = true;
+        player.activateElement?.().catch(() => {});
+        player.resume?.().catch(() => {});
+        onShowToast("Tap Play once to unlock browser audio (or switch device to Spotify app).");
       });
 
       player.addListener("account_error", () => {
@@ -1008,10 +1075,42 @@ export const SpotifyProvider: React.FC<SpotifyProviderProps> = ({
   );
 
   const getTargetDeviceId = useCallback((): string | null => {
-    if (playbackRef.current.activeDeviceId) {
-      return playbackRef.current.activeDeviceId;
+    const currActive = playbackRef.current.activeDeviceId;
+    const devs = devicesRef.current;
+    // If the currently targeted device is still online (or we haven't fetched devices yet), use it
+    if (currActive) {
+      const match = devs.find((d) => d.id === currActive);
+      if (match || devs.length === 0) return currActive;
     }
+    const activeDev = devs.find((d) => d.is_active && d.id);
+    if (activeDev?.id) return activeDev.id;
+    // Prefer an online native Spotify Desktop/Phone app over browser Web Playback SDK
+    const nativeDev = devs.find(
+      (d) => d.id && !d.name.toLowerCase().includes("kite player")
+    );
+    if (nativeDev?.id) return nativeDev.id;
     return sdkDeviceIdRef.current;
+  }, []);
+
+  // After playSpotify succeeds on browser "kite player", guarantee the Web Playback SDK
+  // is not sitting silently paused/muted by Chrome's autoplay policy.
+  const ensureSdkPlayingIfActive = useCallback(async (targetDevId?: string | null) => {
+    const player = playerRef.current;
+    if (!player || !sdkDeviceIdRef.current) return;
+    if (targetDevId && targetDevId !== sdkDeviceIdRef.current) return;
+    try {
+      await new Promise((r) => setTimeout(r, 260));
+      const st = await player.getCurrentState?.();
+      if (st && st.paused) {
+        await player.activateElement?.().catch(() => {});
+        await player.resume?.().catch(() => {});
+      }
+      const vol = await player.getVolume?.().catch(() => 0.75);
+      if (typeof vol === "number" && vol < 0.05) {
+        const restore = Math.max(0.5, (playbackRef.current.volumePercent || 75) / 100);
+        await player.setVolume(restore).catch(() => {});
+      }
+    } catch {}
   }, []);
 
   const connectWithClientId = useCallback(
@@ -1042,7 +1141,7 @@ export const SpotifyProvider: React.FC<SpotifyProviderProps> = ({
 
   const playTrack = useCallback(
     async (track: SpotifyTrack, queueUris?: string[]) => {
-      playerRef.current?.activateElement?.().catch(() => {});
+      await playerRef.current?.activateElement?.().catch(() => {});
       lastUserActionAtRef.current = Date.now();
       const token = await getValidAccessToken();
       if (!token) return;
@@ -1055,6 +1154,7 @@ export const SpotifyProvider: React.FC<SpotifyProviderProps> = ({
         );
         return;
       }
+      ensureSdkPlayingIfActive(devId);
       setPlayback((prev) => ({
         ...prev,
         isPlaying: true,
@@ -1064,12 +1164,18 @@ export const SpotifyProvider: React.FC<SpotifyProviderProps> = ({
       }));
       setTimeout(() => refreshLibraryAndQueue(), 900);
     },
-    [getValidAccessToken, getTargetDeviceId, onShowToast, refreshLibraryAndQueue]
+    [
+      getValidAccessToken,
+      getTargetDeviceId,
+      ensureSdkPlayingIfActive,
+      onShowToast,
+      refreshLibraryAndQueue,
+    ]
   );
 
   const playPlaylist = useCallback(
     async (playlistUri: string) => {
-      playerRef.current?.activateElement?.().catch(() => {});
+      await playerRef.current?.activateElement?.().catch(() => {});
       lastUserActionAtRef.current = Date.now();
       const token = await getValidAccessToken();
       if (!token) return;
@@ -1084,9 +1190,16 @@ export const SpotifyProvider: React.FC<SpotifyProviderProps> = ({
         );
         return;
       }
+      ensureSdkPlayingIfActive(devId);
       setTimeout(() => refreshLibraryAndQueue(), 900);
     },
-    [getValidAccessToken, getTargetDeviceId, onShowToast, refreshLibraryAndQueue]
+    [
+      getValidAccessToken,
+      getTargetDeviceId,
+      ensureSdkPlayingIfActive,
+      onShowToast,
+      refreshLibraryAndQueue,
+    ]
   );
 
   const enqueueTrack = useCallback(
@@ -1344,7 +1457,7 @@ export const SpotifyProvider: React.FC<SpotifyProviderProps> = ({
 
   const executeDJCommand = useCallback(
     async (rawPrompt: string): Promise<SpotifyDJResponse> => {
-      playerRef.current?.activateElement?.().catch(() => {});
+      await playerRef.current?.activateElement?.().catch(() => {});
       lastUserActionAtRef.current = Date.now();
       const prompt = rawPrompt.trim();
       const token = await getValidAccessToken();
@@ -1581,6 +1694,13 @@ export const SpotifyProvider: React.FC<SpotifyProviderProps> = ({
 
         if (data.success && transitionOk) {
           lastUserActionAtRef.current = Date.now();
+          if (
+            data.action === "play_tracks" ||
+            data.action === "play_playlist" ||
+            data.action === "resume"
+          ) {
+            ensureSdkPlayingIfActive(devId);
+          }
           if (data.nowPlaying) {
             setPlayback((prev) => ({
               ...prev,
@@ -1617,6 +1737,7 @@ export const SpotifyProvider: React.FC<SpotifyProviderProps> = ({
       skipPrev,
       changeVolume,
       getTargetDeviceId,
+      ensureSdkPlayingIfActive,
       sdkReady,
       effectiveApiKey,
       workspaceConfig.aiProvider,
