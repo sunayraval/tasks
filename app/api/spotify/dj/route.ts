@@ -422,7 +422,7 @@ export async function POST(request: Request) {
             return { success: true };
           }
 
-          const tracks = dedupeUris(
+          let tracks = dedupeUris(
             (track_uris || []).slice(0, 10),
             allow_recently_played
           );
@@ -431,6 +431,16 @@ export async function POST(request: Request) {
               success: false,
               error: "Pass exact spotify:track:... URIs returned by search_tracks or get_library.",
             };
+          }
+          // If the DJ passed fewer than 6 tracks for a set/vibe request, pad from discovered catalog
+          // so Spotify's Up Next queue is always genuinely rebuilt with fresh matching tracks!
+          if (tracks.length < 6 && trackCatalog.size > tracks.length) {
+            const extraUris = Array.from(trackCatalog.keys());
+            const combined = dedupeUris(
+              [...tracks.map((t) => t.uri), ...extraUris],
+              allow_recently_played
+            );
+            tracks = combined.slice(0, 6);
           }
 
           if (deferPlayback) {
@@ -491,7 +501,7 @@ export async function POST(request: Request) {
           replace_queue = false,
           allow_recently_played = false,
         }) => {
-          const tracks = dedupeUris(
+          let tracks = dedupeUris(
             (track_uris || []).slice(0, 10),
             allow_recently_played
           );
@@ -501,9 +511,25 @@ export async function POST(request: Request) {
               error: "Pass exact spotify:track:... URIs returned by search_tracks or get_library.",
             };
           }
-          // When replacing Up Next while a song is already playing, Kite replaces the local Up Next queue
-          // and takes over seamlessly at track end (and also queues on Spotify if not replacing).
+          if (replace_queue && tracks.length < 6 && trackCatalog.size > tracks.length) {
+            const extraUris = Array.from(trackCatalog.keys());
+            tracks = dedupeUris(
+              [...tracks.map((t) => t.uri), ...extraUris],
+              allow_recently_played
+            ).slice(0, 6);
+          }
+
+          // When replacing Up Next while a song is already playing, push every new track to Spotify's
+          // manual Up Next queue (which jumps ahead of old context tracks on native Desktop/iPhone too!)
+          // AND replace Kite's local Up Next queue.
           if (replace_queue && isCurrentlyPlaying) {
+            for (let i = 0; i < tracks.length; i++) {
+              await queueSpotifyTrack(
+                spotifyAccessToken,
+                tracks[i].uri,
+                deviceId
+              );
+            }
             lastAction = "replace_queue";
             queuedTracksList.length = 0;
             queuedTracksList.push(...tracks);
@@ -785,11 +811,9 @@ HOW TO RESPOND:
       if (!geminiKey) return false;
       const google = createGoogleGenerativeAI({ apiKey: geminiKey });
       const gemCandidates =
-        geminiModel === "lite"
-          ? ["gemini-2.5-flash-lite", "gemini-2.0-flash-lite", "gemini-2.0-flash"]
-          : geminiModel === "pro"
-          ? ["gemini-1.5-pro", "gemini-2.0-flash"]
-          : ["gemini-2.0-flash", "gemini-2.5-flash-lite"];
+        geminiModel === "pro"
+          ? ["gemini-1.5-pro", "gemini-2.5-flash-lite", "gemini-2.0-flash"]
+          : ["gemini-2.5-flash-lite", "gemini-2.0-flash", "gemini-2.0-flash-lite"];
       for (const gemId of gemCandidates) {
         try {
           const res = await generateText({

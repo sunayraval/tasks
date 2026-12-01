@@ -268,6 +268,7 @@ export const SpotifyProvider: React.FC<SpotifyProviderProps> = ({
   devicesRef.current = devices;
   const sdkAutoplayBlockedRef = useRef<boolean>(false);
   const lastUserActionAtRef = useRef<number>(0);
+  const lastQueueMutationAtRef = useRef<number>(0);
 
   // Unlock persistent HTMLAudioElement + AudioContext + Spotify SDK element on the very first tap/click
   // so iOS Safari, Android Chrome, Drive Mode, Radio Breaks & Hands-Free TTS ALWAYS play!
@@ -539,7 +540,10 @@ export const SpotifyProvider: React.FC<SpotifyProviderProps> = ({
     ]);
     setPlaylists(pls);
     setDevices(devs);
-    if (!queueDirtyRef.current) {
+    if (
+      !queueDirtyRef.current &&
+      Date.now() - lastQueueMutationAtRef.current > 6000
+    ) {
       setQueue(qData.queue);
     }
     const resolvedTrack = liveState?.track || qData.current;
@@ -761,7 +765,11 @@ export const SpotifyProvider: React.FC<SpotifyProviderProps> = ({
               albumArt: nt.album?.images?.[0]?.url || "",
               durationMs: nt.duration_ms || 0,
             }));
-          if (nextMapped.length > 0 && !queueDirtyRef.current) {
+          if (
+            nextMapped.length > 0 &&
+            !queueDirtyRef.current &&
+            Date.now() - lastQueueMutationAtRef.current > 6000
+          ) {
             setQueue(nextMapped);
           }
         }
@@ -1714,12 +1722,14 @@ export const SpotifyProvider: React.FC<SpotifyProviderProps> = ({
             }));
           }
           if (data.action === "clear_queue") {
+            lastQueueMutationAtRef.current = Date.now();
             setQueue([]);
             setQueueDirty(true);
           } else if (
             Array.isArray(data.tracksQueued) &&
             data.tracksQueued.length > 0
           ) {
+            lastQueueMutationAtRef.current = Date.now();
             if (data.action === "replace_queue") {
               setQueue(data.tracksQueued);
               setQueueDirty(true);
