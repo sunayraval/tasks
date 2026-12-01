@@ -61,21 +61,87 @@ export async function POST(request: Request) {
       return NextResponse.json({ error: "Empty TTS text" }, { status: 400 });
     }
 
+    const fishKey = (process.env.FISH_AUDIO_API_KEY || "").trim();
+    const fishVoiceId = (process.env.FISH_AUDIO_VOICE_ID || "").trim();
+    const fishModel = (process.env.FISH_AUDIO_MODEL || "s2.1-pro-free").trim();
+
+    let lastStatus = 500;
+    let lastErrorText = "TTS synthesis failed";
+
+    // ─── TIER 1: Fish Audio Cloned Voice (streams user's real cloned voice to all users) ───
+    if (requestedVoice === "Kite-DJ-ZeroShot" && fishKey && fishVoiceId) {
+      const fishModelsToTry =
+        fishModel === "s2.1-pro-free"
+          ? ["s2.1-pro-free"]
+          : [fishModel, "s2.1-pro-free"];
+
+      for (const modelHeader of fishModelsToTry) {
+        try {
+          const upstream = await fetch("https://api.fish.audio/v1/tts", {
+            method: "POST",
+            headers: {
+              Authorization: `Bearer ${fishKey}`,
+              "Content-Type": "application/json",
+              model: modelHeader,
+            },
+            body: JSON.stringify({
+              text,
+              reference_id: fishVoiceId,
+              format: "mp3",
+              mp3_bitrate: 128,
+              latency: "balanced",
+            }),
+            signal: AbortSignal.timeout(18000),
+          });
+
+          if (upstream.ok && upstream.body) {
+            const contentType =
+              upstream.headers.get("content-type") || "audio/mpeg";
+            return new Response(upstream.body, {
+              status: 200,
+              headers: {
+                "Content-Type": contentType.includes("audio")
+                  ? contentType
+                  : "audio/mpeg",
+                "Cache-Control": "no-store",
+                "X-Kite-TTS-Provider": `fish-audio-${modelHeader}`,
+              },
+            });
+          }
+
+          lastStatus = upstream.status;
+          lastErrorText = await upstream.text().catch(() => "Fish Audio error");
+          console.warn(
+            `[Kite TTS] Fish Audio (${modelHeader}) returned ${upstream.status}:`,
+            lastErrorText.slice(0, 160)
+          );
+        } catch (err) {
+          lastErrorText =
+            err instanceof Error
+              ? err.message
+              : "Network error calling Fish Audio TTS";
+          console.warn("[Kite TTS] Fish Audio exception:", lastErrorText);
+        }
+      }
+    }
+
     const nvidiaKey =
       (customApiKey.startsWith("nvapi-") ? customApiKey : "") ||
       (process.env.NVIDIA_API_KEY || "").trim();
 
     if (!nvidiaKey || !nvidiaKey.startsWith("nvapi-")) {
       return NextResponse.json(
-        { error: "Missing NVIDIA NIM API key for TTS." },
-        { status: 400 }
+        {
+          error:
+            fishKey && fishVoiceId
+              ? `Fish Audio TTS error (${lastStatus}): ${lastErrorText.slice(0, 180)}`
+              : "Missing Fish Audio or NVIDIA NIM API key for TTS.",
+        },
+        { status: fishKey && fishVoiceId ? 502 : 400 }
       );
     }
 
-    let lastStatus = 500;
-    let lastErrorText = "NVIDIA NIM TTS failed";
-
-    // ─── TIER 1: NVIDIA NIM Magpie-TTS-Zeroshot using permanent Kite DJ reference clip ───
+    // ─── TIER 2: NVIDIA NIM Magpie-TTS-Zeroshot (if custom NIM endpoint configured) ───
     if (requestedVoice === "Kite-DJ-ZeroShot") {
       const refWav = await getKiteZeroShotReferenceWav();
       if (refWav && refWav.byteLength > 1000) {
@@ -93,8 +159,6 @@ export async function POST(request: Request) {
             `https://${zeroShotFnId}.invocation.api.nvcf.nvidia.com/v1/audio/synthesize`
           );
         }
-        // Also attempt standard Magpie NVCF + integrate endpoints with audio_prompt
-        zeroShotEndpoints.push(...NVIDIA_MAGPIE_MULTILINGUAL_ENDPOINTS);
 
         for (const endpoint of zeroShotEndpoints) {
           try {
@@ -148,7 +212,7 @@ export async function POST(request: Request) {
       }
     }
 
-    // ─── TIER 2: NVIDIA NIM Magpie-TTS-Multilingual preset (guaranteed fallback) ───
+    // ─── TIER 3: NVIDIA NIM Magpie-TTS-Multilingual preset (guaranteed fallback) ───
     const fallbackPresetVoice = PRESET_VOICES.has(requestedVoice)
       ? requestedVoice
       : "Magpie-Multilingual.EN-US.Leo";
