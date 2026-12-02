@@ -123,9 +123,48 @@ export class DualDeckEngine {
   private tickTimer: ReturnType<typeof setInterval> | null = null;
   private notifiedOutroForVideoId: string | null = null;
   private callbacks: DualDeckCallbacks;
+  private isIOS = false;
+  private iosUnlockWatchdog: ReturnType<typeof setTimeout> | null = null;
+  private overlayBadge: HTMLDivElement | null = null;
 
   constructor(callbacks: DualDeckCallbacks) {
     this.callbacks = callbacks;
+    if (typeof navigator !== "undefined") {
+      this.isIOS =
+        /iPad|iPhone|iPod/.test(navigator.userAgent) ||
+        (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
+    }
+  }
+
+  private setInteractiveOverlay(visible: boolean) {
+    if (!this.container) return;
+    if (visible) {
+      this.container.style.bottom = "88px";
+      this.container.style.right = "16px";
+      this.container.style.width = "224px";
+      this.container.style.height = "156px";
+      this.container.style.opacity = "1";
+      this.container.style.pointerEvents = "auto";
+      this.container.style.zIndex = "60";
+      this.container.style.borderRadius = "14px";
+      this.container.style.background = "#09090b";
+      this.container.style.border = "1px solid rgba(52, 211, 153, 0.45)";
+      this.container.style.boxShadow = "0 16px 40px rgba(0,0,0,0.75)";
+      if (this.overlayBadge) this.overlayBadge.style.display = "flex";
+    } else {
+      this.container.style.bottom = "0";
+      this.container.style.right = "0";
+      this.container.style.width = "200px";
+      this.container.style.height = "200px";
+      this.container.style.opacity = "0.01";
+      this.container.style.pointerEvents = "none";
+      this.container.style.zIndex = "-1";
+      this.container.style.borderRadius = "0";
+      this.container.style.background = "transparent";
+      this.container.style.border = "none";
+      this.container.style.boxShadow = "none";
+      if (this.overlayBadge) this.overlayBadge.style.display = "none";
+    }
   }
 
   private getDeck(which: "A" | "B"): YTPlayer | null {
@@ -137,7 +176,7 @@ export class DualDeckEngine {
   }
 
   public async ensureReady(): Promise<void> {
-    if (this.readyA && this.readyB) return;
+    if (this.readyA && (this.isIOS || this.readyB)) return;
     if (this.initPromise) return this.initPromise;
 
     this.initPromise = (async () => {
@@ -160,12 +199,28 @@ export class DualDeckEngine {
         host.style.zIndex = "-1";
         host.style.overflow = "hidden";
         host.setAttribute("aria-hidden", "true");
+
+        const badge = document.createElement("div");
+        badge.style.display = "none";
+        badge.style.alignItems = "center";
+        badge.style.justifyContent = "space-between";
+        badge.style.padding = "5px 10px";
+        badge.style.fontSize = "11px";
+        badge.style.fontWeight = "600";
+        badge.style.color = "#6ee7b7";
+        badge.style.background = "rgba(9,9,11,0.95)";
+        badge.textContent = "Tap ▶ below once to unlock iPhone audio";
+        host.appendChild(badge);
+        this.overlayBadge = badge;
+
         const elA = document.createElement("div");
         elA.id = "kite-deck-a";
         const elB = document.createElement("div");
         elB.id = "kite-deck-b";
         host.appendChild(elA);
-        host.appendChild(elB);
+        if (!this.isIOS) {
+          host.appendChild(elB);
+        }
         document.body.appendChild(host);
         this.container = host;
       }
@@ -183,11 +238,11 @@ export class DualDeckEngine {
           const safety = setTimeout(finish, 4000);
 
           playerRef = new window.YT!.Player(elId, {
-            width: 200,
-            height: 200,
+            width: 224,
+            height: 126,
             playerVars: {
               autoplay: 1,
-              controls: 0,
+              controls: this.isIOS ? 1 : 0,
               disablekb: 1,
               enablejsapi: 1,
               fs: 0,
@@ -209,6 +264,14 @@ export class DualDeckEngine {
               },
               onStateChange: (e) => {
                 if (which !== this.activeDeck) return;
+                if (e.data === 1) {
+                  // Playback is actively running — hide iOS unlock pill automatically!
+                  if (this.iosUnlockWatchdog) {
+                    clearTimeout(this.iosUnlockWatchdog);
+                    this.iosUnlockWatchdog = null;
+                  }
+                  this.setInteractiveOverlay(false);
+                }
                 if (e.data === 0 && this.activeVideoId && !this.isCrossfading) {
                   this.callbacks.onTrackEnded(this.activeVideoId);
                 }
@@ -225,12 +288,17 @@ export class DualDeckEngine {
           else this.deckB = playerRef;
         });
 
-      const [pA, pB] = await Promise.all([
-        createDeck("A", "kite-deck-a"),
-        createDeck("B", "kite-deck-b"),
-      ]);
-      this.deckA = pA;
-      this.deckB = pB;
+      if (this.isIOS) {
+        const pA = await createDeck("A", "kite-deck-a");
+        this.deckA = pA;
+      } else {
+        const [pA, pB] = await Promise.all([
+          createDeck("A", "kite-deck-a"),
+          createDeck("B", "kite-deck-b"),
+        ]);
+        this.deckA = pA;
+        this.deckB = pB;
+      }
 
       if (!this.tickTimer) {
         this.tickTimer = setInterval(() => this.onTick(), 300);
@@ -310,18 +378,37 @@ export class DualDeckEngine {
     });
   }
 
+  private armIOSUnlockWatchdog(player: YTPlayer | null) {
+    if (!this.isIOS || !player) return;
+    if (this.iosUnlockWatchdog) clearTimeout(this.iosUnlockWatchdog);
+    this.iosUnlockWatchdog = setTimeout(() => {
+      try {
+        const st = player.getPlayerState();
+        // -1 unstarted, 2 paused, 5 cued -> iOS WebKit blocked programmatic play; show 1-tap unlock pill!
+        if (st === -1 || st === 2 || st === 5) {
+          this.setInteractiveOverlay(true);
+        }
+      } catch {}
+    }, 1300);
+  }
+
   /**
    * Play a track immediately OR perform a true overlapping equal-power cosine crossfade
    * from the active deck into the standby deck!
    */
   public async playTrack(videoId: string, blendSeconds = 0): Promise<void> {
-    await this.ensureReady();
+    // Only await ensureReady() if decks aren't ready yet — keeping loadVideoById SYNCHRONOUS
+    // inside a tap gesture is critical for iOS Safari!
+    if (!this.readyA || (!this.isIOS && !this.readyB)) {
+      await this.ensureReady();
+    }
     const token = ++this.crossfadeToken;
+    const effectiveBlend = this.isIOS ? 0 : blendSeconds;
 
-    const outgoingWhich = this.activeDeck;
+    const outgoingWhich = this.isIOS ? "A" : this.activeDeck;
     const outgoing = this.getDeck(outgoingWhich);
     const incomingWhich = this.getStandby();
-    const incoming = this.getDeck(incomingWhich);
+    const incoming = this.isIOS ? null : this.getDeck(incomingWhich);
 
     const outgoingPlaying =
       outgoing &&
@@ -334,8 +421,8 @@ export class DualDeckEngine {
         }
       })();
 
-    // True overlapping crossfade when a song is already playing & blendSeconds > 0
-    if (outgoingPlaying && incoming && outgoing && blendSeconds > 0) {
+    // True overlapping crossfade when a song is already playing & effectiveBlend > 0
+    if (outgoingPlaying && incoming && outgoing && effectiveBlend > 0) {
       this.isCrossfading = true;
       this.notifiedOutroForVideoId = null;
 
@@ -354,7 +441,7 @@ export class DualDeckEngine {
       this.activeVideoId = videoId;
       this.emitSnapshot();
 
-      const durationMs = Math.max(1500, Math.min(10_000, blendSeconds * 1000));
+      const durationMs = Math.max(1500, Math.min(10_000, effectiveBlend * 1000));
       const steps = Math.max(12, Math.round(durationMs / 65));
       const stepMs = durationMs / steps;
 
@@ -388,9 +475,10 @@ export class DualDeckEngine {
       return;
     }
 
-    // Direct instant start on active deck (no overlap needed)
+    // Direct instant start on active deck (synchronous inside user tap on iOS!)
     this.isCrossfading = false;
     this.notifiedOutroForVideoId = null;
+    this.activeDeck = outgoingWhich;
     this.activeVideoId = videoId;
     try {
       incoming?.pauseVideo();
@@ -403,6 +491,7 @@ export class DualDeckEngine {
         outgoing.loadVideoById({ videoId, startSeconds: 0 });
         outgoing.playVideo();
       } catch {}
+      this.armIOSUnlockWatchdog(outgoing);
     }
     this.emitSnapshot();
   }
@@ -410,6 +499,10 @@ export class DualDeckEngine {
   public pause(): void {
     this.crossfadeToken++;
     this.isCrossfading = false;
+    if (this.iosUnlockWatchdog) {
+      clearTimeout(this.iosUnlockWatchdog);
+      this.iosUnlockWatchdog = null;
+    }
     try {
       this.deckA?.pauseVideo();
       this.deckB?.pauseVideo();
@@ -425,6 +518,7 @@ export class DualDeckEngine {
       p.setVolume(Math.round(this.targetVolume * this.duckMultiplier));
       p.playVideo();
     } catch {}
+    this.armIOSUnlockWatchdog(p);
     this.emitSnapshot();
   }
 

@@ -589,13 +589,17 @@ export const SpotifyProvider: React.FC<SpotifyProviderProps> = ({
     [resolveTrackVideoId]
   );
 
-  // Core Dual-Deck track starter (true overlapping crossfade when blend > 0!)
+  // Core Dual-Deck track starter (synchronous when youtubeId is already known so iOS tap gestures stay intact!)
   const startTrackOnDualDeck = useCallback(
     async (
       track: SpotifyTrack,
       opts: { blend?: number; pushHistory?: boolean } = {}
     ): Promise<boolean> => {
-      const videoId = await resolveTrackVideoId(track);
+      const directId =
+        extractYtId(track.youtubeId) ||
+        extractYtId(track.uri) ||
+        extractYtId(track.id);
+      const videoId = directId || (await resolveTrackVideoId(track));
       if (!videoId) {
         onShowToast(`Could not find playable stream for "${track.name}".`);
         return false;
