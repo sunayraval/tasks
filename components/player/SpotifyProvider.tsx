@@ -83,9 +83,11 @@ interface SpotifyContextValue {
   setRadioMode: (v: boolean) => void;
   tracksUntilRadioBreak: number;
   triggerRadioBreakNow: () => Promise<void>;
-  // Hands-free wake-word DJ
+  // Hands-free wake-word DJ & Car Bluetooth Safe Mode
   handsFreeEnabled: boolean;
   setHandsFreeEnabled: (v: boolean) => void;
+  carBluetoothMode: boolean;
+  setCarBluetoothMode: (v: boolean) => void;
   voiceReplyEnabled: boolean;
   setVoiceReplyEnabled: (v: boolean) => void;
   voiceSupported: boolean;
@@ -198,7 +200,36 @@ export const SpotifyProvider: React.FC<SpotifyProviderProps> = ({
   const [lastDjMessage, setLastDjMessage] = useState<string | null>(null);
   const [djHistory, setDjHistory] = useState<SpotifyDJTurn[]>([]);
   const [handsFreeEnabled, setHandsFreeEnabled] = useState(false);
+  const [carBluetoothMode, setCarBluetoothModeState] = useState(false);
   const [voiceReplyEnabled, setVoiceReplyEnabled] = useState(true);
+  const lastPrevTapAtRef = useRef<number>(0);
+  const prevTapTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  const setCarBluetoothMode = useCallback(
+    (enabled: boolean) => {
+      setCarBluetoothModeState(enabled);
+      try {
+        localStorage.setItem("kite_car_bluetooth_mode_v1", enabled ? "1" : "0");
+      } catch {}
+      if (enabled) {
+        setHandsFreeEnabled(false);
+        onShowToast(
+          "Car Bluetooth Safe ON — Stereo A2DP locked! Double-press ⏮ Prev on steering wheel (or tap screen) to talk."
+        );
+      } else {
+        onShowToast("Car Bluetooth Safe OFF");
+      }
+    },
+    [onShowToast]
+  );
+
+  useEffect(() => {
+    try {
+      if (localStorage.getItem("kite_car_bluetooth_mode_v1") === "1") {
+        setCarBluetoothModeState(true);
+      }
+    } catch {}
+  }, []);
   const [djVoice, setDjVoice] = useState<SpotifyDJVoice>("Kite-DJ-ZeroShot");
   const [blendSeconds, setBlendSeconds] = useState<0 | 4 | 6 | 8>(6);
   const [infiniteRadio, setInfiniteRadio] = useState(true);
@@ -1536,7 +1567,9 @@ export const SpotifyProvider: React.FC<SpotifyProviderProps> = ({
     heardPreview: voiceHeardPreview,
     triggerManualListen: triggerVoiceListen,
   } = useKiteVoiceDJ({
-    enabled: handsFreeEnabled && !djSpeaking,
+    // In Car Bluetooth Safe mode, NEVER keep the mic open continuously (keeps car in HD Stereo A2DP!)
+    enabled: handsFreeEnabled && !carBluetoothMode && !djSpeaking,
+    bluetoothSafeMode: carBluetoothMode,
     geminiApiKey: geminiKeyForVoice,
     onWakeDetected: () => {
       // Smoothly duck Dual-Deck music to 16% while you talk (music stays alive underneath!)
@@ -1557,6 +1590,7 @@ export const SpotifyProvider: React.FC<SpotifyProviderProps> = ({
   });
 
   // Media Session API for steering-wheel & lock-screen controls
+  // In Car Bluetooth Safe Mode: Double-press Previous Track (⏮) on steering wheel within 1.1s to summon DEVON!
   useEffect(() => {
     if (typeof navigator === "undefined" || !("mediaSession" in navigator)) return;
     try {
@@ -1580,9 +1614,39 @@ export const SpotifyProvider: React.FC<SpotifyProviderProps> = ({
         if (playbackRef.current.isPlaying) togglePlayPause();
       });
       navigator.mediaSession.setActionHandler("nexttrack", () => skipNext());
-      navigator.mediaSession.setActionHandler("previoustrack", () => skipPrev());
+      navigator.mediaSession.setActionHandler("previoustrack", () => {
+        if (!carBluetoothMode) {
+          skipPrev();
+          return;
+        }
+        const now = Date.now();
+        if (now - lastPrevTapAtRef.current < 1100) {
+          // Double-press detected on steering wheel! Cancel single-press skip & summon DJ!
+          lastPrevTapAtRef.current = 0;
+          if (prevTapTimerRef.current) {
+            clearTimeout(prevTapTimerRef.current);
+            prevTapTimerRef.current = null;
+          }
+          triggerVoiceListen();
+        } else {
+          lastPrevTapAtRef.current = now;
+          if (prevTapTimerRef.current) clearTimeout(prevTapTimerRef.current);
+          prevTapTimerRef.current = setTimeout(() => {
+            prevTapTimerRef.current = null;
+            skipPrev();
+          }, 420);
+        }
+      });
     } catch {}
-  }, [playback.track, playback.isPlaying, togglePlayPause, skipNext, skipPrev]);
+  }, [
+    playback.track,
+    playback.isPlaying,
+    carBluetoothMode,
+    togglePlayPause,
+    skipNext,
+    skipPrev,
+    triggerVoiceListen,
+  ]);
 
   // Global Option+Space hotkey for instant Push-to-Talk DJ
   useEffect(() => {
@@ -1659,6 +1723,8 @@ export const SpotifyProvider: React.FC<SpotifyProviderProps> = ({
         triggerRadioBreakNow,
         handsFreeEnabled,
         setHandsFreeEnabled,
+        carBluetoothMode,
+        setCarBluetoothMode,
         voiceReplyEnabled,
         setVoiceReplyEnabled,
         voiceSupported,

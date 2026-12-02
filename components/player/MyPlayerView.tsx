@@ -27,6 +27,7 @@ import {
   ArrowDown,
   ArrowUp,
   AudioWaveform,
+  Bluetooth,
   Car,
   Check,
   Clock,
@@ -121,6 +122,8 @@ export const MyPlayerView: React.FC<MyPlayerViewProps> = React.memo(
       triggerRadioBreakNow,
       handsFreeEnabled,
       setHandsFreeEnabled,
+      carBluetoothMode,
+      setCarBluetoothMode,
       voiceReplyEnabled,
       setVoiceReplyEnabled,
       voiceSupported,
@@ -734,6 +737,22 @@ export const MyPlayerView: React.FC<MyPlayerViewProps> = React.memo(
                 </span>
               </button>
             )}
+
+            <button
+              type="button"
+              onClick={() => setCarBluetoothMode(!carBluetoothMode)}
+              className={`inline-flex items-center gap-1.5 rounded-xl border px-2.5 py-1.5 text-xs font-semibold transition-all ${
+                carBluetoothMode
+                  ? "border-sky-400/50 bg-sky-500/20 text-sky-200"
+                  : "border-white/12 bg-white/[0.04] text-white/65 hover:bg-white/10 hover:text-white"
+              }`}
+              title="Car Bluetooth Safe: keeps Stereo A2DP (no phone-call mode), releases mic + waits 480ms before DEVON speaks, and lets you double-press ⏮ Prev on steering wheel to talk"
+            >
+              <Bluetooth className="w-3.5 h-3.5" />
+              <span className="hidden sm:inline">
+                {carBluetoothMode ? "Car BT Safe" : "Car BT"}
+              </span>
+            </button>
 
             <button
               type="button"
@@ -1882,21 +1901,37 @@ export const MyPlayerView: React.FC<MyPlayerViewProps> = React.memo(
                     Kite Drive Mode
                   </div>
                   <div className="text-xs text-white/50">
-                    {infiniteRadio
+                    {carBluetoothMode
+                      ? "Stereo A2DP Safe · Double-press ⏮ Prev on wheel or tap to talk"
+                      : infiniteRadio
                       ? "Endless Auto-DJ ON · HD Bluetooth Audio"
                       : "Manual Queue"}
                   </div>
                 </div>
               </div>
 
-              <button
-                type="button"
-                onClick={() => setDriveModeOpen(false)}
-                className="inline-flex items-center gap-2 rounded-2xl border border-white/15 bg-white/10 hover:bg-white/20 px-5 py-3 text-sm font-bold text-white transition-colors"
-              >
-                <X className="w-4 h-4" />
-                Exit Drive
-              </button>
+              <div className="flex items-center gap-2.5">
+                <button
+                  type="button"
+                  onClick={() => setCarBluetoothMode(!carBluetoothMode)}
+                  className={`inline-flex items-center gap-2 rounded-2xl border px-4 py-3 text-sm font-bold transition-colors ${
+                    carBluetoothMode
+                      ? "border-sky-400/50 bg-sky-500/20 text-sky-200"
+                      : "border-white/15 bg-white/5 text-white/75 hover:bg-white/15"
+                  }`}
+                >
+                  <Bluetooth className="w-4 h-4" />
+                  {carBluetoothMode ? "BT Safe ON" : "BT Safe"}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setDriveModeOpen(false)}
+                  className="inline-flex items-center gap-2 rounded-2xl border border-white/15 bg-white/10 hover:bg-white/20 px-5 py-3 text-sm font-bold text-white transition-colors"
+                >
+                  <X className="w-4 h-4" />
+                  Exit Drive
+                </button>
+              </div>
             </div>
 
             {/* Center: Now Playing + Giant Tap-Anywhere Talk to DJ Circle */}

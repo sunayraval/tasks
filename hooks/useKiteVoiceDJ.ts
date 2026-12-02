@@ -88,6 +88,7 @@ export function speakShortDJReply(text: string) {
 
 export interface UseKiteVoiceDJOptions {
   enabled: boolean;
+  bluetoothSafeMode?: boolean;
   geminiApiKey?: string;
   onWakeDetected?: () => void;
   onCommandCaptured: (command: string) => Promise<void> | void;
@@ -97,6 +98,7 @@ export interface UseKiteVoiceDJOptions {
 
 export function useKiteVoiceDJ({
   enabled,
+  bluetoothSafeMode = false,
   geminiApiKey,
   onWakeDetected,
   onCommandCaptured,
@@ -178,6 +180,37 @@ export function useKiteVoiceDJ({
     setLiveTranscript("");
   }, [clearTimers]);
 
+  const bluetoothSafeRef = useRef(bluetoothSafeMode);
+  bluetoothSafeRef.current = bluetoothSafeMode;
+
+  const releaseMicCompletely = useCallback(() => {
+    if (recognitionRef.current) {
+      try {
+        recognitionRef.current.onend = null;
+        recognitionRef.current.onerror = null;
+        recognitionRef.current.abort?.();
+        recognitionRef.current.stop();
+      } catch {}
+      recognitionRef.current = null;
+    }
+    if (mediaRecorderRef.current) {
+      try {
+        if (mediaRecorderRef.current.state === "recording") {
+          mediaRecorderRef.current.stop();
+        }
+        mediaRecorderRef.current.stream
+          ?.getTracks()
+          .forEach((t) => {
+            try {
+              t.stop();
+            } catch {}
+          });
+      } catch {}
+      mediaRecorderRef.current = null;
+    }
+    setMicActive(false);
+  }, []);
+
   const dispatchCommand = useCallback(
     async (rawCmd: string) => {
       if (processingRef.current) return;
@@ -192,22 +225,19 @@ export function useKiteVoiceDJ({
       awakeRef.current = false;
       processingRef.current = true;
       setVoiceError(null);
-
-      const wasManual = manualSessionRef.current;
       manualSessionRef.current = false;
 
-      if (wasManual && !enabledRef.current && recognitionRef.current) {
-        try {
-          recognitionRef.current.onend = null;
-          recognitionRef.current.stop();
-        } catch {}
-        recognitionRef.current = null;
-        setMicActive(false);
-      }
+      // CRITICAL for Car Bluetooth (HFP -> A2DP): completely release the mic BEFORE DEVON responds!
+      releaseMicCompletely();
 
       setLastCommand(cleaned);
       setLiveTranscript(cleaned);
       setStatus("processing");
+
+      // Give iOS/Android Bluetooth 480ms to drop HFP ("Phone Call") and snap back to A2DP Car Stereo
+      const settleMs = bluetoothSafeRef.current ? 480 : 120;
+      await new Promise((r) => setTimeout(r, settleMs));
+
       try {
         await callbacksRef.current.onCommandCaptured(cleaned);
       } finally {
@@ -217,7 +247,7 @@ export function useKiteVoiceDJ({
         setTimeout(() => setLiveTranscript(""), 2800);
       }
     },
-    [clearTimers, resetAwakeWindow]
+    [clearTimers, resetAwakeWindow, releaseMicCompletely]
   );
 
   // Universal MediaRecorder audio clip fallback (works in Brave, Arc, Safari, Firefox, etc.)
