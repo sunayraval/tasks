@@ -256,11 +256,28 @@ export const SpotifyProvider: React.FC<SpotifyProviderProps> = ({
   const audioUnlockedRef = useRef(false);
   const autoRefillLockRef = useRef(false);
   const radioBreakRunningRef = useRef(false);
+  const prebufferedBreakRef = useRef<{
+    forTrackUri: string;
+    nextTrackUri: string | null;
+    script: string;
+    audioBlob: Blob | null;
+  } | null>(null);
+  const prebufferingForKeyRef = useRef<string | null>(null);
   const lastCountedRadioUriRef = useRef<string | null>(null);
   const recentSetTracksRef = useRef<Array<{ name: string; artists: string }>>(
     []
   );
   const recentPlayedKeysRef = useRef<string[]>([]);
+
+  const stripEmotionTags = useCallback((raw: string): string => {
+    return raw
+      .replace(
+        /\((?:excited|warm|relaxed|soft|confident|chuckle|laughing|whispering|sigh|happy|sad|calm|energetic)\)\s*/gi,
+        ""
+      )
+      .replace(/\s+/g, " ")
+      .trim();
+  }, []);
 
   // Hydrate persisted Kite-Owned Queue & Liked tracks on mount
   useEffect(() => {
@@ -613,27 +630,37 @@ export const SpotifyProvider: React.FC<SpotifyProviderProps> = ({
     return `${dayName} ${timeStr}`;
   }, [workspaceConfig.myDaySchedule?.blocks]);
 
-  // Trigger a short, warm Kite Radio Mode break over ducked music, then blend into the next song!
-  const triggerRadioBreakNow = useCallback(async () => {
-    if (radioBreakRunningRef.current) return;
-    radioBreakRunningRef.current = true;
-    const finishedTrack = playbackRef.current.track;
+  // Pre-synthesize the upcoming DJ radio transition (script + Fish Audio MP3 blob) 25s before song end
+  // so it drops in at the exact right millisecond with ZERO delay!
+  const prebufferRadioBreak = useCallback(async () => {
+    const curr = playbackRef.current.track;
+    if (!curr?.uri) return;
     const upcoming = queueRef.current[0] || null;
+    const key = `${curr.uri}::${upcoming?.uri || "none"}::${djVoice}`;
+    if (prebufferingForKeyRef.current === key) return;
+    if (
+      prebufferedBreakRef.current &&
+      prebufferedBreakRef.current.forTrackUri === curr.uri &&
+      prebufferedBreakRef.current.nextTrackUri === (upcoming?.uri || null) &&
+      prebufferedBreakRef.current.audioBlob
+    ) {
+      return;
+    }
+    prebufferingForKeyRef.current = key;
     try {
       const res = await fetch("/api/spotify/radio-break", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
-          finishedTrack: finishedTrack
-            ? {
-                name: finishedTrack.name,
-                artists: finishedTrack.artists.join(", "),
-              }
-            : null,
+          finishedTrack: {
+            name: curr.name,
+            artists: curr.artists.join(", "),
+          },
           recentTracks: recentSetTracksRef.current.slice(-3),
-          upcomingTrack: upcoming
-            ? { name: upcoming.name, artists: upcoming.artists.join(", ") }
-            : null,
+          nextTracks: queueRef.current.slice(0, 2).map((t) => ({
+            name: t.name,
+            artists: t.artists.join(", "),
+          })),
           kiteContext: buildKiteContextString(),
           customApiKey: effectiveApiKey,
           aiProvider: workspaceConfig.aiProvider || "gemini",
@@ -642,11 +669,137 @@ export const SpotifyProvider: React.FC<SpotifyProviderProps> = ({
       });
       const data = await res.json().catch(() => ({}));
       const script = String(data.script || "").trim();
+      if (!script) return;
+
+      let audioBlob: Blob | null = null;
+      if (voiceReplyEnabled) {
+        const ttsRes = await fetch("/api/spotify/tts", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            text: script,
+            voice: djVoice,
+            nvidiaApiKey:
+              workspaceConfig.nvidiaApiKey ||
+              (effectiveApiKey.startsWith("nvapi-") ? effectiveApiKey : ""),
+          }),
+        });
+        if (ttsRes.ok) {
+          const b = await ttsRes.blob();
+          if (b.size > 200) audioBlob = b;
+        }
+      }
+
+      prebufferedBreakRef.current = {
+        forTrackUri: curr.uri,
+        nextTrackUri: upcoming?.uri || null,
+        script,
+        audioBlob,
+      };
+    } catch {
+    } finally {
+      if (prebufferingForKeyRef.current === key) {
+        prebufferingForKeyRef.current = null;
+      }
+    }
+  }, [
+    djVoice,
+    voiceReplyEnabled,
+    buildKiteContextString,
+    effectiveApiKey,
+    workspaceConfig.aiProvider,
+    workspaceConfig.nvidiaModel,
+    workspaceConfig.nvidiaApiKey,
+  ]);
+
+  // Trigger background pre-buffering ~25 seconds before the radio-break song finishes!
+  useEffect(() => {
+    if (!radioMode || !playback.isPlaying || !playback.track?.uri) return;
+    const radioInterval = Math.max(
+      2,
+      Math.min(6, Number(djPrefsRef.current.radioBreakInterval) || 3)
+    );
+    if (tracksPlayedSinceBreak < radioInterval) return;
+    if (playback.durationMs < 30_000) return;
+    const remainingMs = playback.durationMs - playback.positionMs;
+    if (remainingMs > 8_000 && remainingMs <= 28_000) {
+      prebufferRadioBreak();
+    }
+  }, [
+    radioMode,
+    playback.isPlaying,
+    playback.track?.uri,
+    playback.positionMs,
+    playback.durationMs,
+    tracksPlayedSinceBreak,
+    prebufferRadioBreak,
+  ]);
+
+  // Trigger a short, warm Kite Radio Mode break over ducked music — uses pre-buffered MP3 for 0ms latency!
+  const triggerRadioBreakNow = useCallback(async () => {
+    if (radioBreakRunningRef.current) return;
+    radioBreakRunningRef.current = true;
+    const finishedTrack = playbackRef.current.track;
+    const upcoming = queueRef.current[0] || null;
+    try {
+      const cached = prebufferedBreakRef.current;
+      const cacheMatches =
+        cached &&
+        finishedTrack?.uri &&
+        cached.forTrackUri === finishedTrack.uri;
+
+      let script = cacheMatches ? cached.script : "";
+      let prebuiltBlob: Blob | null = cacheMatches ? cached.audioBlob : null;
+      prebufferedBreakRef.current = null;
+
+      if (!script) {
+        const res = await fetch("/api/spotify/radio-break", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            finishedTrack: finishedTrack
+              ? {
+                  name: finishedTrack.name,
+                  artists: finishedTrack.artists.join(", "),
+                }
+              : null,
+            recentTracks: recentSetTracksRef.current.slice(-3),
+            nextTracks: queueRef.current.slice(0, 2).map((t) => ({
+              name: t.name,
+              artists: t.artists.join(", "),
+            })),
+            upcomingTrack: upcoming
+              ? { name: upcoming.name, artists: upcoming.artists.join(", ") }
+              : null,
+            kiteContext: buildKiteContextString(),
+            customApiKey: effectiveApiKey,
+            aiProvider: workspaceConfig.aiProvider || "gemini",
+            nvidiaModel: workspaceConfig.nvidiaModel || DEFAULT_NVIDIA_MODEL,
+          }),
+        });
+        const data = await res.json().catch(() => ({}));
+        script = String(data.script || "").trim();
+      }
+
       if (script) {
-        setLastDjMessage(script);
-        onShowToast(`Kite Radio: ${script}`);
+        const displayScript = stripEmotionTags(script);
+        setLastDjMessage(displayScript);
+        onShowToast(`Kite Radio: ${displayScript}`);
         if (voiceReplyEnabled) {
-          await speakWithDucking(script);
+          if (prebuiltBlob) {
+            // Instant 0ms playback of pre-buffered Fish Audio MP3 over ducked music bed!
+            setDjSpeaking(true);
+            await engineRef.current?.setVoiceDucking(true).catch(() => {});
+            try {
+              const ok = await playTtsBlobReliably(prebuiltBlob);
+              if (!ok) speakShortDJReply(displayScript);
+            } finally {
+              setDjSpeaking(false);
+              await engineRef.current?.setVoiceDucking(false).catch(() => {});
+            }
+          } else {
+            await speakWithDucking(script);
+          }
         }
       }
       setTracksPlayedSinceBreak(0);
@@ -660,7 +813,9 @@ export const SpotifyProvider: React.FC<SpotifyProviderProps> = ({
     workspaceConfig.aiProvider,
     workspaceConfig.nvidiaModel,
     voiceReplyEnabled,
+    playTtsBlobReliably,
     speakWithDucking,
+    stripEmotionTags,
     onShowToast,
   ]);
 
@@ -1260,15 +1415,16 @@ export const SpotifyProvider: React.FC<SpotifyProviderProps> = ({
         });
 
         const data: SpotifyDJResponse & { volume?: number } = await res.json();
-        setLastDjMessage(data.message);
+        const displayMsg = stripEmotionTags(data.message || "");
+        setLastDjMessage(displayMsg);
         setDjHistory((prev) => [
           ...prev.slice(-10),
           { role: "user", text: prompt, timestamp: Date.now() },
-          { role: "dj", text: data.message, timestamp: Date.now() + 1 },
+          { role: "dj", text: displayMsg, timestamp: Date.now() + 1 },
         ]);
-        onShowToast(data.message);
+        onShowToast(displayMsg);
 
-        // Speak DJ reply over smoothly ducked Dual-Deck music!
+        // Speak DJ reply (with Fish Audio emotion tags intact!) over smoothly ducked Dual-Deck music
         if (voiceReplyEnabled && data.message) {
           await speakWithDucking(data.message);
         }
@@ -1361,6 +1517,7 @@ export const SpotifyProvider: React.FC<SpotifyProviderProps> = ({
       workspaceConfig.geminiModel,
       voiceReplyEnabled,
       speakWithDucking,
+      stripEmotionTags,
       onShowToast,
     ]
   );

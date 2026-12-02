@@ -149,6 +149,15 @@ export async function POST(request: Request) {
       );
     }
 
+    // Strip Fish Audio inline emotion tags (e.g. "(excited)", "(warm)") before NVIDIA Magpie fallback
+    const magpieText = text
+      .replace(
+        /\((?:excited|warm|relaxed|soft|confident|chuckle|laughing|whispering|sigh|happy|sad|calm|energetic)\)\s*/gi,
+        ""
+      )
+      .replace(/\s+/g, " ")
+      .trim();
+
     // ─── TIER 2: NVIDIA NIM Magpie-TTS-Zeroshot (if custom NIM endpoint configured) ───
     if (requestedVoice === "Kite-DJ-ZeroShot") {
       const refWav = await getKiteZeroShotReferenceWav();
@@ -171,7 +180,7 @@ export async function POST(request: Request) {
         for (const endpoint of zeroShotEndpoints) {
           try {
             const form = new FormData();
-            form.append("text", text);
+            form.append("text", magpieText || text);
             form.append("language", "en-US");
             form.append("voice", "Magpie-ZeroShot-Multilingual");
             form.append("prompt_quality", "24");
@@ -228,7 +237,7 @@ export async function POST(request: Request) {
     for (const endpoint of NVIDIA_MAGPIE_MULTILINGUAL_ENDPOINTS) {
       try {
         const form = new FormData();
-        form.append("text", text);
+        form.append("text", magpieText || text);
         form.append("language", "en-US");
         form.append("voice", fallbackPresetVoice);
         form.append("encoding", "LINEAR_PCM");
