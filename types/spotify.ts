@@ -29,6 +29,9 @@ export interface SpotifyTrack {
   albumArt: string;
   durationMs: number;
   externalUrl?: string;
+  youtubeId?: string;
+  source?: "youtube" | "spotify";
+  pinned?: boolean;
 }
 
 export interface SpotifyPlaylist {
@@ -128,6 +131,7 @@ export interface SpotifySessionFeedback {
 export interface SpotifyPendingTransition {
   type: "play_tracks" | "play_playlist";
   uris?: string[];
+  tracks?: SpotifyTrack[];
   contextUri?: string;
 }
 

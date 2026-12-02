@@ -43,12 +43,14 @@ import {
   MicOff,
   Music,
   Pause,
+  Pin,
   Play,
   Plus,
   Radio,
   RefreshCw,
   Repeat,
   Repeat1,
+  RotateCcw,
   Search,
   Shuffle,
   SkipBack,
@@ -86,11 +88,18 @@ export const MyPlayerView: React.FC<MyPlayerViewProps> = React.memo(
       isConnected,
       isPremium,
       sdkReady,
+      activeDeck,
+      isCrossfading,
       playback,
       devices,
       playlists,
       queue,
       queueDirty,
+      canUndoQueue,
+      undoQueueChange,
+      togglePinQueueItem,
+      clearDjQueueOnly,
+      playQueueItemAt,
       likedTrackIds,
       djBusy,
       djSpeaking,
@@ -274,19 +283,33 @@ export const MyPlayerView: React.FC<MyPlayerViewProps> = React.memo(
     const runMultiSearch = useCallback(
       async (qOverride?: string) => {
         const q = (qOverride ?? searchQuery).trim();
-        const token = await getValidAccessToken();
-        if (!token || !q) return;
+        if (!q) return;
         setBrowseMode("search");
         setActivePlaylist(null);
         setActiveAlbum(null);
         setLoadingTracks(true);
         try {
-          const [tList, aList, alList] = await Promise.all([
-            searchSpotifyTracks(token, q, 10),
-            searchSpotifyArtists(token, q, 5),
-            searchSpotifyAlbums(token, q, 6),
+          const token = await getValidAccessToken();
+          const [ytRes, aList, alList] = await Promise.all([
+            fetch(`/api/music/search?q=${encodeURIComponent(q)}&limit=16`)
+              .then((r) => (r.ok ? r.json() : { tracks: [] }))
+              .catch(() => ({ tracks: [] })),
+            token ? searchSpotifyArtists(token, q, 5).catch(() => []) : Promise.resolve([]),
+            token ? searchSpotifyAlbums(token, q, 6).catch(() => []) : Promise.resolve([]),
           ]);
-          setTracks(tList);
+          const ytTracks: SpotifyTrack[] = Array.isArray(ytRes.tracks)
+            ? ytRes.tracks
+            : [];
+          if (ytTracks.length > 0) {
+            setTracks(ytTracks);
+          } else if (token) {
+            const spFallback = await searchSpotifyTracks(token, q, 10).catch(
+              () => []
+            );
+            setTracks(spFallback);
+          } else {
+            setTracks([]);
+          }
           setSearchArtists(aList);
           setSearchAlbums(alList);
         } finally {
@@ -1538,47 +1561,59 @@ export const MyPlayerView: React.FC<MyPlayerViewProps> = React.memo(
                   <span className="text-[10px] font-semibold uppercase tracking-widest text-white/45">
                     Up Next ({queue.length})
                   </span>
-                  {queueDirty && (
-                    <span
-                      className="rounded-full bg-emerald-500/20 border border-emerald-400/35 px-1.5 py-0.5 text-[9px] font-semibold text-emerald-200"
-                      title="Your edited queue order will automatically play next"
-                    >
-                      Edited
-                    </span>
-                  )}
+                  <span
+                    className={`rounded-full px-1.5 py-0.5 text-[9px] font-semibold border ${
+                      isCrossfading
+                        ? "bg-emerald-500/20 text-emerald-300 border-emerald-400/40 animate-pulse"
+                        : "bg-white/5 text-white/55 border-white/10"
+                    }`}
+                  >
+                    {isCrossfading ? "Blending…" : `Deck ${activeDeck}`}
+                  </span>
                 </div>
-                {queue.length > 0 && (
-                  <div className="flex items-center gap-2">
+                <div className="flex items-center gap-2">
+                  {canUndoQueue && (
                     <button
                       type="button"
-                      onClick={() =>
-                        executeDJCommand("Save my current mix as a playlist")
-                      }
-                      className="text-[10px] text-primary hover:underline font-medium"
-                      title="Save this queue as a Spotify playlist"
+                      onClick={undoQueueChange}
+                      className="text-[10px] text-amber-300 hover:text-amber-200 inline-flex items-center gap-0.5 font-semibold transition-colors"
+                      title="Undo last queue change"
                     >
-                      Save
+                      <RotateCcw className="w-2.5 h-2.5" />
+                      Undo
                     </button>
+                  )}
+                  {queue.some((t) => !t.pinned) && queue.some((t) => t.pinned) && (
+                    <button
+                      type="button"
+                      onClick={clearDjQueueOnly}
+                      className="text-[10px] text-white/55 hover:text-white transition-colors"
+                      title="Clear DJ Up Next (keep your Pinned songs)"
+                    >
+                      Clear DJ
+                    </button>
+                  )}
+                  {queue.length > 0 && (
                     <button
                       type="button"
                       onClick={clearQueue}
                       className="text-[10px] text-white/45 hover:text-rose-300 inline-flex items-center gap-0.5 transition-colors"
-                      title="Clear queue"
+                      title="Clear entire queue"
                     >
                       <Trash2 className="w-2.5 h-2.5" />
                       Clear
                     </button>
-                  </div>
-                )}
+                  )}
+                </div>
               </div>
 
               {queue.length === 0 ? (
                 <p className="text-[11px] text-white/40 py-2">
-                  Queue is empty — click + Queue or ask Kite DJ to line up tracks.
+                  Queue is empty — click + Queue to pin a song, or ask Kite DJ to build a mix.
                 </p>
               ) : (
                 <div className="space-y-1">
-                  {queue.slice(0, 15).map((qTrack, idx) => (
+                  {queue.slice(0, 18).map((qTrack, idx) => (
                     <div
                       key={`${qTrack.uri}-${idx}`}
                       draggable
@@ -1594,6 +1629,8 @@ export const MyPlayerView: React.FC<MyPlayerViewProps> = React.memo(
                       className={`group flex items-center gap-1.5 rounded-lg px-1.5 py-1 transition-colors ${
                         dragQueueIdx === idx
                           ? "bg-primary/20 border border-primary/40 opacity-70"
+                          : qTrack.pinned
+                          ? "bg-amber-500/[0.06] border border-amber-400/20 hover:bg-amber-500/[0.12]"
                           : "hover:bg-white/[0.07] border border-transparent"
                       }`}
                     >
@@ -1606,12 +1643,7 @@ export const MyPlayerView: React.FC<MyPlayerViewProps> = React.memo(
 
                       <button
                         type="button"
-                        onClick={() =>
-                          playTrack(
-                            qTrack,
-                            queue.slice(idx, idx + 15).map((t) => t.uri)
-                          )
-                        }
+                        onClick={() => playQueueItemAt(idx)}
                         className="flex items-center gap-2 flex-1 min-w-0 text-left"
                         title={`Play ${qTrack.name} now`}
                       >
@@ -1625,8 +1657,15 @@ export const MyPlayerView: React.FC<MyPlayerViewProps> = React.memo(
                           <div className="w-7 h-7 rounded bg-white/10 shrink-0" />
                         )}
                         <div className="min-w-0 flex-1">
-                          <div className="text-[11px] font-medium text-white/90 group-hover:text-emerald-300 truncate">
-                            {qTrack.name}
+                          <div className="flex items-center gap-1">
+                            <span className="text-[11px] font-medium text-white/90 group-hover:text-emerald-300 truncate">
+                              {qTrack.name}
+                            </span>
+                            {qTrack.pinned && (
+                              <span className="shrink-0 rounded bg-amber-500/20 border border-amber-400/30 px-1 text-[8px] font-bold uppercase text-amber-300">
+                                Pin
+                              </span>
+                            )}
                           </div>
                           <div className="text-[10px] text-white/45 truncate">
                             {qTrack.artists.join(", ")}
@@ -1634,8 +1673,24 @@ export const MyPlayerView: React.FC<MyPlayerViewProps> = React.memo(
                         </div>
                       </button>
 
-                      {/* Hover Queue Controls: Move Up, Move Down, Delete */}
+                      {/* Queue HITL Controls: Pin/Unpin, Move Up/Down, Delete */}
                       <div className="opacity-0 group-hover:opacity-100 flex items-center gap-0.5 transition-opacity shrink-0">
+                        <button
+                          type="button"
+                          onClick={() => togglePinQueueItem(idx)}
+                          className={`p-0.5 rounded hover:bg-white/15 transition-colors ${
+                            qTrack.pinned
+                              ? "text-amber-300"
+                              : "text-white/45 hover:text-amber-300"
+                          }`}
+                          title={
+                            qTrack.pinned
+                              ? "Unpin (allow DJ to modify)"
+                              : "Pin (lock so DJ keeps this track)"
+                          }
+                        >
+                          <Pin className="w-3 h-3" />
+                        </button>
                         <button
                           type="button"
                           disabled={idx === 0}
@@ -1658,7 +1713,7 @@ export const MyPlayerView: React.FC<MyPlayerViewProps> = React.memo(
                           type="button"
                           onClick={() => removeFromQueue(idx)}
                           className="p-0.5 rounded hover:bg-rose-500/25 text-white/50 hover:text-rose-300"
-                          title="Remove from queue"
+                          title="Remove from queue (teaches DJ to avoid this vibe)"
                         >
                           <X className="w-3 h-3" />
                         </button>

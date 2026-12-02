@@ -31,68 +31,39 @@ import {
   startSpotifyPKCELogin,
 } from "@/utils/spotify/auth";
 import {
-  checkSavedTracks,
-  getCurrentPlaybackState,
-  getSpotifyDevices,
-  getSpotifyQueue,
+  getPlaylistTracks,
   getUserPlaylists,
-  nextSpotifyTrack,
-  pauseSpotify,
-  playSpotify,
-  prevSpotifyTrack,
-  queueSpotifyTrack,
   removeSpotifyTrack,
   saveSpotifyTrack,
-  seekSpotifyPosition,
-  setSpotifyRepeat,
-  setSpotifyShuffle,
-  setSpotifyVolume,
-  transferSpotifyPlayback,
 } from "@/utils/spotify/api";
+import {
+  DualDeckEngine,
+  type DualDeckSnapshot,
+} from "@/utils/music/dualDeckEngine";
 import {
   speakShortDJReply,
   useKiteVoiceDJ,
 } from "@/hooks/useKiteVoiceDJ";
 
-interface SpotifySDKPlayer {
-  connect: () => Promise<boolean>;
-  disconnect: () => void;
-  activateElement?: () => Promise<void>;
-  resume?: () => Promise<void>;
-  getCurrentState?: () => Promise<{ paused?: boolean } | null>;
-  addListener: (event: string, cb: (data: unknown) => void) => void;
-  togglePlay: () => Promise<void>;
-  nextTrack: () => Promise<void>;
-  previousTrack: () => Promise<void>;
-  setVolume: (vol: number) => Promise<void>;
-  getVolume: () => Promise<number>;
-  seek: (ms: number) => Promise<void>;
-}
-
-declare global {
-  interface Window {
-    onSpotifyWebPlaybackSDKReady?: () => void;
-    Spotify?: {
-      Player: new (opts: {
-        name: string;
-        getOAuthToken: (cb: (token: string) => void) => void;
-        volume?: number;
-      }) => SpotifySDKPlayer;
-    };
-  }
-}
-
 interface SpotifyContextValue {
   auth: SpotifyAuthState | null;
   isConnected: boolean;
+  isSpotifyLinked: boolean;
   isPremium: boolean;
   sdkReady: boolean;
   sdkDeviceId: string | null;
+  activeDeck: "A" | "B";
+  isCrossfading: boolean;
   playback: SpotifyPlaybackSnapshot;
   devices: SpotifyDevice[];
   playlists: SpotifyPlaylist[];
   queue: SpotifyTrack[];
   queueDirty: boolean;
+  canUndoQueue: boolean;
+  undoQueueChange: () => void;
+  togglePinQueueItem: (index: number) => void;
+  clearDjQueueOnly: () => void;
+  playQueueItemAt: (index: number) => Promise<void>;
   likedTrackIds: Record<string, boolean>;
   djBusy: boolean;
   djSpeaking: boolean;
@@ -129,7 +100,7 @@ interface SpotifyContextValue {
   disconnect: () => void;
   getValidAccessToken: () => Promise<string | null>;
   refreshLibraryAndQueue: () => Promise<void>;
-  playTrack: (track: SpotifyTrack, queueUris?: string[]) => Promise<void>;
+  playTrack: (track: SpotifyTrack, queueTracks?: SpotifyTrack[] | string[]) => Promise<void>;
   playPlaylist: (playlistUri: string) => Promise<void>;
   enqueueTrack: (track: SpotifyTrack) => Promise<void>;
   reorderQueue: (fromIndex: number, toIndex: number) => void;
@@ -147,22 +118,45 @@ interface SpotifyContextValue {
   executeDJCommand: (prompt: string) => Promise<SpotifyDJResponse>;
 }
 
+const QUEUE_STORAGE_KEY = "kite_dual_deck_queue_v1";
+const LIKED_STORAGE_KEY = "kite_dual_deck_liked_v1";
+
 const DEFAULT_PLAYBACK: SpotifyPlaybackSnapshot = {
   isPlaying: false,
   track: null,
   positionMs: 0,
   durationMs: 0,
-  volumePercent: 75,
+  volumePercent: 80,
   shuffleState: false,
   repeatState: "off",
-  activeDeviceId: null,
-  activeDeviceName: null,
+  activeDeviceId: "kite-dual-deck",
+  activeDeviceName: "Kite Dual-Deck",
   updatedAt: 0,
 };
 
+function extractYtId(uriOrId?: string | null): string | null {
+  if (!uriOrId) return null;
+  if (uriOrId.startsWith("yt:")) {
+    const id = uriOrId.slice(3).trim();
+    return /^[a-zA-Z0-9_-]{11}$/.test(id) ? id : null;
+  }
+  return /^[a-zA-Z0-9_-]{11}$/.test(uriOrId) ? uriOrId : null;
+}
+
+function getTrackKey(t: SpotifyTrack): string {
+  const n = (t.name || "")
+    .toLowerCase()
+    .replace(/\([^)]*\)|\[[^\]]*\]/g, "")
+    .replace(/[^a-z0-9]/g, "");
+  const a = (t.artists?.[0] || "")
+    .toLowerCase()
+    .replace(/[^a-z0-9]/g, "");
+  return `${n}::${a}`;
+}
+
 const SpotifyContext = createContext<SpotifyContextValue | null>(null);
 
-export function useSpotify() {
+export function useSpotify(): SpotifyContextValue {
   const ctx = useContext(SpotifyContext);
   if (!ctx) {
     throw new Error("useSpotify must be used inside SpotifyProvider");
@@ -171,33 +165,34 @@ export function useSpotify() {
 }
 
 interface SpotifyProviderProps {
+  children: React.ReactNode;
   workspaceConfig: WorkspaceConfig;
   effectiveApiKey: string;
   onUpdateWorkspaceConfig: (updates: Partial<WorkspaceConfig>) => void;
   onShowToast: (msg: string) => void;
   onSpotifyConnectedNavigate?: () => void;
-  children: React.ReactNode;
 }
 
 export const SpotifyProvider: React.FC<SpotifyProviderProps> = ({
+  children,
   workspaceConfig,
   effectiveApiKey,
   onUpdateWorkspaceConfig,
   onShowToast,
   onSpotifyConnectedNavigate,
-  children,
 }) => {
   const [auth, setAuth] = useState<SpotifyAuthState | null>(null);
-  const [sdkReady, setSdkReady] = useState(false);
-  const [sdkDeviceId, setSdkDeviceId] = useState<string | null>(null);
-  const [isPremium, setIsPremium] = useState(true);
+  const [activeDeck, setActiveDeck] = useState<"A" | "B">("A");
+  const [isCrossfading, setIsCrossfading] = useState(false);
   const [playback, setPlayback] =
     useState<SpotifyPlaybackSnapshot>(DEFAULT_PLAYBACK);
-  const [devices, setDevices] = useState<SpotifyDevice[]>([]);
   const [playlists, setPlaylists] = useState<SpotifyPlaylist[]>([]);
   const [queue, setQueue] = useState<SpotifyTrack[]>([]);
-  const [queueDirty, setQueueDirty] = useState(false);
-  const [likedTrackIds, setLikedTrackIds] = useState<Record<string, boolean>>({});
+  const [queueHistory, setQueueHistory] = useState<SpotifyTrack[][]>([]);
+  const [playHistory, setPlayHistory] = useState<SpotifyTrack[]>([]);
+  const [likedTrackIds, setLikedTrackIds] = useState<Record<string, boolean>>(
+    {}
+  );
   const [djBusy, setDjBusy] = useState(false);
   const [djSpeaking, setDjSpeaking] = useState(false);
   const [lastDjMessage, setLastDjMessage] = useState<string | null>(null);
@@ -205,87 +200,106 @@ export const SpotifyProvider: React.FC<SpotifyProviderProps> = ({
   const [handsFreeEnabled, setHandsFreeEnabled] = useState(false);
   const [voiceReplyEnabled, setVoiceReplyEnabled] = useState(true);
   const [djVoice, setDjVoice] = useState<SpotifyDJVoice>("Kite-DJ-ZeroShot");
-  const [blendSeconds, setBlendSeconds] = useState<0 | 4 | 6 | 8>(0);
+  const [blendSeconds, setBlendSeconds] = useState<0 | 4 | 6 | 8>(6);
   const [infiniteRadio, setInfiniteRadio] = useState(true);
   const [autoRefilling, setAutoRefilling] = useState(false);
-  const [radioMode, setRadioMode] = useState(false);
+  const [radioMode, setRadioMode] = useState(true);
   const [tracksPlayedSinceBreak, setTracksPlayedSinceBreak] = useState(0);
-  const [sessionFeedback, setSessionFeedback] = useState<SpotifySessionFeedback>({
-    skipped: [],
-    liked: [],
-    completed: [],
-  });
+  const [sessionFeedback, setSessionFeedback] = useState<SpotifySessionFeedback>(
+    { skipped: [], liked: [], completed: [] }
+  );
 
   const djPrefs: SpotifyDJPreferences = {
     ...DEFAULT_SPOTIFY_DJ_PREFS,
     ...(workspaceConfig.spotifyDjPrefs || {}),
   };
-  const djPrefsRef = useRef<SpotifyDJPreferences>(djPrefs);
+  const djPrefsRef = useRef(djPrefs);
   djPrefsRef.current = djPrefs;
 
   const updateDjPrefs = useCallback(
     (updates: Partial<SpotifyDJPreferences>) => {
-      const merged: SpotifyDJPreferences = {
-        ...djPrefsRef.current,
-        ...updates,
-      };
-      onUpdateWorkspaceConfig({ spotifyDjPrefs: merged });
+      onUpdateWorkspaceConfig({
+        spotifyDjPrefs: { ...djPrefsRef.current, ...updates },
+      });
     },
     [onUpdateWorkspaceConfig]
   );
 
+  // Refs for stable async callbacks
   const authRef = useRef<SpotifyAuthState | null>(null);
   authRef.current = auth;
-  const playerRef = useRef<SpotifySDKPlayer | null>(null);
+  const playbackRef = useRef(playback);
+  playbackRef.current = playback;
+  const queueRef = useRef(queue);
+  queueRef.current = queue;
+  const playHistoryRef = useRef(playHistory);
+  playHistoryRef.current = playHistory;
+  const playlistsRef = useRef(playlists);
+  playlistsRef.current = playlists;
+  const djHistoryRef = useRef(djHistory);
+  djHistoryRef.current = djHistory;
+  const sessionFeedbackRef = useRef(sessionFeedback);
+  sessionFeedbackRef.current = sessionFeedback;
+  const blendSecondsRef = useRef(blendSeconds);
+  blendSecondsRef.current = blendSeconds;
+  const infiniteRadioRef = useRef(infiniteRadio);
+  infiniteRadioRef.current = infiniteRadio;
+  const radioModeRef = useRef(radioMode);
+  radioModeRef.current = radioMode;
+  const tracksPlayedSinceBreakRef = useRef(tracksPlayedSinceBreak);
+  tracksPlayedSinceBreakRef.current = tracksPlayedSinceBreak;
+
+  const engineRef = useRef<DualDeckEngine | null>(null);
+  const ytResolveCacheRef = useRef<Map<string, string>>(new Map());
   const ttsAudioRef = useRef<HTMLAudioElement | null>(null);
   const audioCtxRef = useRef<AudioContext | null>(null);
   const audioUnlockedRef = useRef(false);
-  const preDuckVolumeRef = useRef<number | null>(null);
-  const pausedForVoiceRef = useRef(false);
-  const blendingTrackUriRef = useRef<string | null>(null);
-  const autoRefillTrackUriRef = useRef<string | null>(null);
-  const autoRefillingRef = useRef(false);
-  const recentSetTracksRef = useRef<Array<{ name: string; artists: string }>>([]);
-  const lastCountedRadioUriRef = useRef<string | null>(null);
+  const autoRefillLockRef = useRef(false);
   const radioBreakRunningRef = useRef(false);
-  const radioBreakUriRef = useRef<string | null>(null);
-  const completedTrackedUriRef = useRef<string | null>(null);
-  const sessionFeedbackRef = useRef<SpotifySessionFeedback>(sessionFeedback);
-  sessionFeedbackRef.current = sessionFeedback;
-  const queueRef = useRef<SpotifyTrack[]>([]);
-  queueRef.current = queue;
-  const queueDirtyRef = useRef(false);
-  queueDirtyRef.current = queueDirty;
-  const djHistoryRef = useRef<SpotifyDJTurn[]>([]);
-  djHistoryRef.current = djHistory;
-  const playbackRef = useRef(playback);
-  playbackRef.current = playback;
-  const playlistsRef = useRef(playlists);
-  playlistsRef.current = playlists;
-  const sdkDeviceIdRef = useRef<string | null>(null);
-  sdkDeviceIdRef.current = sdkDeviceId;
-  const devicesRef = useRef<SpotifyDevice[]>(devices);
-  devicesRef.current = devices;
-  const sdkAutoplayBlockedRef = useRef<boolean>(false);
-  const lastUserActionAtRef = useRef<number>(0);
-  const lastQueueMutationAtRef = useRef<number>(0);
+  const lastCountedRadioUriRef = useRef<string | null>(null);
+  const recentSetTracksRef = useRef<Array<{ name: string; artists: string }>>(
+    []
+  );
+  const recentPlayedKeysRef = useRef<string[]>([]);
 
-  // Unlock persistent HTMLAudioElement + AudioContext + Spotify SDK element on the very first tap/click
-  // so iOS Safari, Android Chrome, Drive Mode, Radio Breaks & Hands-Free TTS ALWAYS play!
+  // Hydrate persisted Kite-Owned Queue & Liked tracks on mount
   useEffect(() => {
     if (typeof window === "undefined") return;
-    // Tiny valid 1-sample silent WAV data URI
+    try {
+      const savedQ = localStorage.getItem(QUEUE_STORAGE_KEY);
+      if (savedQ) {
+        const parsed = JSON.parse(savedQ);
+        if (Array.isArray(parsed)) setQueue(parsed);
+      }
+      const savedLikes = localStorage.getItem(LIKED_STORAGE_KEY);
+      if (savedLikes) {
+        const parsed = JSON.parse(savedLikes);
+        if (parsed && typeof parsed === "object") setLikedTrackIds(parsed);
+      }
+    } catch {}
+  }, []);
+
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    try {
+      localStorage.setItem(QUEUE_STORAGE_KEY, JSON.stringify(queue.slice(0, 60)));
+    } catch {}
+  }, [queue]);
+
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    try {
+      localStorage.setItem(LIKED_STORAGE_KEY, JSON.stringify(likedTrackIds));
+    } catch {}
+  }, [likedTrackIds]);
+
+  // Unlock persistent HTMLAudioElement + Web AudioContext on first user gesture (iOS/Mobile/Desktop)
+  useEffect(() => {
+    if (typeof window === "undefined") return;
     const SILENT_WAV =
       "data:audio/wav;base64,UklGRigAAABXQVZFZm10IBIAAAABAAEARKwAAIhYAQACABAAAABkYXRhAgAAAAEA";
 
     const unlock = () => {
-      try {
-        playerRef.current?.activateElement?.().catch(() => {});
-        if (sdkAutoplayBlockedRef.current && playerRef.current?.resume) {
-          sdkAutoplayBlockedRef.current = false;
-          playerRef.current.resume().catch(() => {});
-        }
-      } catch {}
       if (audioUnlockedRef.current) return;
       try {
         if (!ttsAudioRef.current) {
@@ -312,9 +326,7 @@ export const SpotifyProvider: React.FC<SpotifyProviderProps> = ({
           (window as unknown as { webkitAudioContext?: typeof AudioContext })
             .webkitAudioContext;
         if (AudioCtx) {
-          if (!audioCtxRef.current) {
-            audioCtxRef.current = new AudioCtx();
-          }
+          if (!audioCtxRef.current) audioCtxRef.current = new AudioCtx();
           if (audioCtxRef.current.state === "suspended") {
             audioCtxRef.current.resume().catch(() => {});
           }
@@ -332,13 +344,8 @@ export const SpotifyProvider: React.FC<SpotifyProviderProps> = ({
     };
   }, []);
 
-  // Plays a TTS audio Blob reliably on iOS Safari, Android, and Desktop:
-  // 1) Reuses the persistent unlocked HTMLAudioElement
-  // 2) Falls back to Web Audio API decodeAudioData (bypasses mobile <audio> autoplay blocks!)
   const playTtsBlobReliably = useCallback(async (blob: Blob): Promise<boolean> => {
     if (blob.size < 200 || typeof window === "undefined") return false;
-
-    // Attempt 1: Persistent unlocked HTMLAudioElement
     try {
       if (!ttsAudioRef.current) {
         const el = new Audio();
@@ -375,31 +382,28 @@ export const SpotifyProvider: React.FC<SpotifyProviderProps> = ({
           finish(false);
         });
       });
-
       if (played) return true;
     } catch {}
 
-    // Attempt 2: Unlocked Web Audio API AudioContext.decodeAudioData (works on iOS even when <audio> is blocked!)
     try {
       const AudioCtx =
         window.AudioContext ||
         (window as unknown as { webkitAudioContext?: typeof AudioContext })
           .webkitAudioContext;
       if (!AudioCtx) return false;
-      if (!audioCtxRef.current) {
-        audioCtxRef.current = new AudioCtx();
-      }
+      if (!audioCtxRef.current) audioCtxRef.current = new AudioCtx();
       const ctx = audioCtxRef.current;
-      if (ctx.state === "suspended") {
-        await ctx.resume();
-      }
+      if (ctx.state === "suspended") await ctx.resume();
       const arrBuf = await blob.arrayBuffer();
       const decoded = await ctx.decodeAudioData(arrBuf.slice(0));
       await new Promise<void>((resolve) => {
         const src = ctx.createBufferSource();
         src.buffer = decoded;
         src.connect(ctx.destination);
-        const safety = setTimeout(resolve, Math.min(16000, decoded.duration * 1000 + 800));
+        const safety = setTimeout(
+          resolve,
+          Math.min(16000, decoded.duration * 1000 + 800)
+        );
         src.onended = () => {
           clearTimeout(safety);
           resolve();
@@ -411,6 +415,179 @@ export const SpotifyProvider: React.FC<SpotifyProviderProps> = ({
       return false;
     }
   }, []);
+
+  // Speak any DJ line (DEVON / Voice 2 / Magpie) while smoothly ducking the Dual-Deck music bed underneath!
+  const speakWithDucking = useCallback(
+    async (text: string): Promise<void> => {
+      if (!text.trim()) return;
+      setDjSpeaking(true);
+      await engineRef.current?.setVoiceDucking(true).catch(() => {});
+      try {
+        const res = await fetch("/api/spotify/tts", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            text,
+            voice: djVoice,
+            nvidiaApiKey:
+              workspaceConfig.nvidiaApiKey ||
+              (effectiveApiKey.startsWith("nvapi-") ? effectiveApiKey : ""),
+          }),
+        });
+        if (res.ok) {
+          const blob = await res.blob();
+          const ok = await playTtsBlobReliably(blob);
+          if (!ok) speakShortDJReply(text);
+        } else {
+          speakShortDJReply(text);
+        }
+      } catch {
+        speakShortDJReply(text);
+      } finally {
+        setDjSpeaking(false);
+        await engineRef.current?.setVoiceDucking(false).catch(() => {});
+      }
+    },
+    [djVoice, workspaceConfig.nvidiaApiKey, effectiveApiKey, playTtsBlobReliably]
+  );
+
+  // Resolve any track (YouTube or imported Spotify track) to a playable 11-char YouTube videoId
+  const resolveTrackVideoId = useCallback(
+    async (track: SpotifyTrack): Promise<string | null> => {
+      const direct =
+        extractYtId(track.youtubeId) ||
+        extractYtId(track.uri) ||
+        extractYtId(track.id);
+      if (direct) return direct;
+
+      const cacheKey = getTrackKey(track);
+      const cached = ytResolveCacheRef.current.get(cacheKey);
+      if (cached) return cached;
+
+      try {
+        const q = `${track.name} ${track.artists?.[0] || ""}`.trim();
+        const res = await fetch(
+          `/api/music/search?q=${encodeURIComponent(q)}&limit=1`
+        );
+        if (!res.ok) return null;
+        const data = await res.json();
+        const first = data.tracks?.[0] as SpotifyTrack | undefined;
+        const vid =
+          extractYtId(first?.youtubeId) || extractYtId(first?.uri) || null;
+        if (vid) {
+          ytResolveCacheRef.current.set(cacheKey, vid);
+          return vid;
+        }
+      } catch {}
+      return null;
+    },
+    []
+  );
+
+  // Snapshot queue before any DJ mutation so 1-Tap Undo & voice "undo" work instantly!
+  const pushQueueUndoSnapshot = useCallback((snapshot: SpotifyTrack[]) => {
+    setQueueHistory((prev) => [...prev.slice(-9), snapshot]);
+  }, []);
+
+  const undoQueueChange = useCallback(() => {
+    setQueueHistory((prev) => {
+      if (prev.length === 0) return prev;
+      const last = prev[prev.length - 1];
+      setQueue(last);
+      onShowToast("Reverted queue to previous state");
+      return prev.slice(0, -1);
+    });
+  }, [onShowToast]);
+
+  // Refill DJ Up Next using YouTube Music's real Radio similarity graph when queue runs low!
+  const refillQueueWithRadio = useCallback(
+    async (seedTrack?: SpotifyTrack | null) => {
+      if (autoRefillLockRef.current) return;
+      const seed = seedTrack || playbackRef.current.track;
+      if (!seed) return;
+      autoRefillLockRef.current = true;
+      setAutoRefilling(true);
+      try {
+        const vid = await resolveTrackVideoId(seed);
+        if (!vid) return;
+        const res = await fetch("/api/music/radio", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ videoId: vid, limit: 12 }),
+        });
+        if (!res.ok) return;
+        const data = await res.json();
+        const radioTracks: SpotifyTrack[] = Array.isArray(data.tracks)
+          ? data.tracks
+          : [];
+        const existingKeys = new Set<string>([
+          getTrackKey(seed),
+          ...queueRef.current.map(getTrackKey),
+          ...recentPlayedKeysRef.current.slice(-20),
+        ]);
+        const fresh = radioTracks
+          .filter((t) => !existingKeys.has(getTrackKey(t)))
+          .slice(0, 6)
+          .map((t) => ({ ...t, pinned: false }));
+        if (fresh.length > 0) {
+          setQueue((prev) => [...prev, ...fresh]);
+        }
+      } catch {
+      } finally {
+        autoRefillLockRef.current = false;
+        setAutoRefilling(false);
+      }
+    },
+    [resolveTrackVideoId]
+  );
+
+  // Core Dual-Deck track starter (true overlapping crossfade when blend > 0!)
+  const startTrackOnDualDeck = useCallback(
+    async (
+      track: SpotifyTrack,
+      opts: { blend?: number; pushHistory?: boolean } = {}
+    ): Promise<boolean> => {
+      const videoId = await resolveTrackVideoId(track);
+      if (!videoId) {
+        onShowToast(`Could not find playable stream for "${track.name}".`);
+        return false;
+      }
+
+      const prevTrack = playbackRef.current.track;
+      if (opts.pushHistory !== false && prevTrack && prevTrack.uri !== track.uri) {
+        setPlayHistory((prev) => [...prev.slice(-25), prevTrack]);
+      }
+
+      const normalized: SpotifyTrack = {
+        ...track,
+        youtubeId: videoId,
+        uri: track.uri.startsWith("yt:") ? track.uri : `yt:${videoId}`,
+        id: track.id || `yt:${videoId}`,
+      };
+
+      recentPlayedKeysRef.current = [
+        ...recentPlayedKeysRef.current.slice(-28),
+        getTrackKey(normalized),
+        normalized.uri,
+      ];
+
+      setPlayback((prev) => ({
+        ...prev,
+        isPlaying: true,
+        track: normalized,
+        positionMs: 0,
+        durationMs: normalized.durationMs || prev.durationMs || 210_000,
+        activeDeviceId: "kite-dual-deck",
+        activeDeviceName: "Kite Dual-Deck",
+        updatedAt: Date.now(),
+      }));
+
+      const useBlend = opts.blend ?? blendSecondsRef.current;
+      await engineRef.current?.playTrack(videoId, useBlend);
+      return true;
+    },
+    [resolveTrackVideoId, onShowToast]
+  );
 
   const buildKiteContextString = useCallback((): string => {
     const now = new Date();
@@ -430,25 +607,181 @@ export const SpotifyProvider: React.FC<SpotifyProviderProps> = ({
       const e = parseMins(b.endTime);
       return s >= 0 && e > s && nowMins >= s && nowMins < e;
     });
-    const nextBlock = !activeBlock
-      ? blocks.find((b) => parseMins(b.startTime) > nowMins)
-      : undefined;
-
     if (activeBlock) {
-      return `${dayName} ${timeStr} — Active my day block: "${activeBlock.title}" (${activeBlock.startTime}–${activeBlock.endTime})`;
-    }
-    if (nextBlock) {
-      return `${dayName} ${timeStr} — Upcoming my day block: "${nextBlock.title}" at ${nextBlock.startTime}`;
+      return `${dayName} ${timeStr} — Active my day block: "${activeBlock.title}"`;
     }
     return `${dayName} ${timeStr}`;
   }, [workspaceConfig.myDaySchedule?.blocks]);
 
+  // Trigger a short, warm Kite Radio Mode break over ducked music, then blend into the next song!
+  const triggerRadioBreakNow = useCallback(async () => {
+    if (radioBreakRunningRef.current) return;
+    radioBreakRunningRef.current = true;
+    const finishedTrack = playbackRef.current.track;
+    const upcoming = queueRef.current[0] || null;
+    try {
+      const res = await fetch("/api/spotify/radio-break", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          finishedTrack: finishedTrack
+            ? {
+                name: finishedTrack.name,
+                artists: finishedTrack.artists.join(", "),
+              }
+            : null,
+          recentTracks: recentSetTracksRef.current.slice(-3),
+          upcomingTrack: upcoming
+            ? { name: upcoming.name, artists: upcoming.artists.join(", ") }
+            : null,
+          kiteContext: buildKiteContextString(),
+          customApiKey: effectiveApiKey,
+          aiProvider: workspaceConfig.aiProvider || "gemini",
+          nvidiaModel: workspaceConfig.nvidiaModel || DEFAULT_NVIDIA_MODEL,
+        }),
+      });
+      const data = await res.json().catch(() => ({}));
+      const script = String(data.script || "").trim();
+      if (script) {
+        setLastDjMessage(script);
+        onShowToast(`Kite Radio: ${script}`);
+        if (voiceReplyEnabled) {
+          await speakWithDucking(script);
+        }
+      }
+      setTracksPlayedSinceBreak(0);
+    } catch {
+    } finally {
+      radioBreakRunningRef.current = false;
+    }
+  }, [
+    buildKiteContextString,
+    effectiveApiKey,
+    workspaceConfig.aiProvider,
+    workspaceConfig.nvidiaModel,
+    voiceReplyEnabled,
+    speakWithDucking,
+    onShowToast,
+  ]);
+
+  // Advance to the next track in Kite's queue (with true Dual-Deck overlapping crossfade!)
+  const advanceToNextQueueTrack = useCallback(
+    async (withBlend: boolean) => {
+      if (playbackRef.current.repeatState === "track" && playbackRef.current.track) {
+        await startTrackOnDualDeck(playbackRef.current.track, {
+          blend: 0,
+          pushHistory: false,
+        });
+        return;
+      }
+
+      const currQ = queueRef.current;
+      if (currQ.length === 0) {
+        if (infiniteRadioRef.current && playbackRef.current.track) {
+          await refillQueueWithRadio(playbackRef.current.track);
+          const refilled = queueRef.current;
+          if (refilled.length > 0) {
+            const [next, ...rest] = refilled;
+            setQueue(rest);
+            await startTrackOnDualDeck(next, {
+              blend: withBlend ? blendSecondsRef.current : 0,
+            });
+          }
+        }
+        return;
+      }
+
+      // Check Radio Mode break right before transitioning into the next set
+      const radioInterval = Math.max(
+        2,
+        Math.min(6, Number(djPrefsRef.current.radioBreakInterval) || 3)
+      );
+      if (
+        radioModeRef.current &&
+        tracksPlayedSinceBreakRef.current >= radioInterval &&
+        !radioBreakRunningRef.current
+      ) {
+        await triggerRadioBreakNow();
+      }
+
+      const [next, ...rest] = queueRef.current;
+      if (!next) return;
+      setQueue(rest);
+      await startTrackOnDualDeck(next, {
+        blend: withBlend ? blendSecondsRef.current : 0,
+      });
+
+      // Keep Endless Auto-Radio topped up in the background!
+      if (infiniteRadioRef.current && rest.length <= 2) {
+        refillQueueWithRadio(next);
+      }
+    },
+    [startTrackOnDualDeck, refillQueueWithRadio, triggerRadioBreakNow]
+  );
+
+  const advanceRef = useRef(advanceToNextQueueTrack);
+  advanceRef.current = advanceToNextQueueTrack;
+
+  // Initialize the Dual-Deck Audio Engine once on mount
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    const engine = new DualDeckEngine({
+      onSnapshot: (snap: DualDeckSnapshot) => {
+        setActiveDeck(snap.activeDeck);
+        setIsCrossfading(snap.isCrossfading);
+        setPlayback((prev) => ({
+          ...prev,
+          isPlaying: snap.isPlaying,
+          positionMs: snap.positionMs,
+          durationMs: snap.durationMs > 0 ? snap.durationMs : prev.durationMs,
+          updatedAt: Date.now(),
+        }));
+      },
+      onApproachingEnd: (_videoId, remainingMs) => {
+        const blend = blendSecondsRef.current;
+        if (blend > 0 && remainingMs <= Math.max(4000, blend * 1000)) {
+          advanceRef.current(true);
+        }
+      },
+      onTrackEnded: () => {
+        advanceRef.current(false);
+      },
+      onPlaybackError: (_videoId, code) => {
+        console.warn("[Kite Dual-Deck] playback error code:", code);
+        // Auto-skip unplayable/restricted embed cleanly to next track!
+        if (queueRef.current.length > 0) {
+          onShowToast("Track unavailable for embed — skipping to next track.");
+          advanceRef.current(false);
+        }
+      },
+    });
+    engineRef.current = engine;
+    return () => {
+      engine.destroy();
+      engineRef.current = null;
+    };
+  }, [onShowToast]);
+
+  // Track songs played for Radio Mode break counter
+  useEffect(() => {
+    const tr = playback.track;
+    if (!tr?.uri || !playback.isPlaying) return;
+    if (lastCountedRadioUriRef.current === tr.uri) return;
+    lastCountedRadioUriRef.current = tr.uri;
+    recentSetTracksRef.current = [
+      ...recentSetTracksRef.current.slice(-3),
+      { name: tr.name, artists: tr.artists.join(", ") },
+    ];
+    if (radioMode) {
+      setTracksPlayedSinceBreak((c) => c + 1);
+    }
+  }, [playback.track, playback.isPlaying, radioMode]);
+
+  // Optional Spotify OAuth (for importing Spotify playlists & Liked Songs)
   const getValidAccessToken = useCallback(async (): Promise<string | null> => {
     const curr = authRef.current;
     if (!curr) return null;
-    if (curr.expiresAt > Date.now() + 90_000) {
-      return curr.accessToken;
-    }
+    if (curr.expiresAt > Date.now() + 90_000) return curr.accessToken;
     try {
       const refreshed = await refreshSpotifyToken(curr);
       authRef.current = refreshed;
@@ -459,7 +792,6 @@ export const SpotifyProvider: React.FC<SpotifyProviderProps> = ({
     }
   }, []);
 
-  // Hydrate saved Spotify auth OR complete PKCE callback on mount
   useEffect(() => {
     if (typeof window === "undefined") return;
     const params = new URLSearchParams(window.location.search);
@@ -479,11 +811,10 @@ export const SpotifyProvider: React.FC<SpotifyProviderProps> = ({
         completeSpotifyPKCECallback(code, state)
           .then((newAuth) => {
             setAuth(newAuth);
-            setIsPremium(newAuth.user?.product !== "free");
             onShowToast(
-              `Connected Spotify${
+              `Linked Spotify playlists${
                 newAuth.user?.display_name
-                  ? ` as ${newAuth.user.display_name}`
+                  ? ` (${newAuth.user.display_name})`
                   : ""
               }!`
             );
@@ -500,626 +831,23 @@ export const SpotifyProvider: React.FC<SpotifyProviderProps> = ({
     }
 
     const saved = loadSpotifyAuthState();
-    if (saved) {
-      setAuth(saved);
-      setIsPremium(saved.user?.product !== "free");
-    }
+    if (saved) setAuth(saved);
   }, [onShowToast, onSpotifyConnectedNavigate]);
-
-  const syncPlaybackState = useCallback(async () => {
-    if (Date.now() - lastUserActionAtRef.current < 3000) return;
-    const token = await getValidAccessToken();
-    if (!token) return;
-    const state = await getCurrentPlaybackState(token);
-    if (!state) return;
-    if (Date.now() - lastUserActionAtRef.current < 3000) return;
-    setPlayback((prev) => ({
-      ...prev,
-      isPlaying: state.isPlaying,
-      track: state.track || prev.track,
-      positionMs: state.positionMs,
-      durationMs: state.durationMs || prev.durationMs,
-      shuffleState: state.shuffleState,
-      repeatState: state.repeatState,
-      activeDeviceId: state.deviceId || prev.activeDeviceId,
-      activeDeviceName: state.deviceName || prev.activeDeviceName,
-      volumePercent:
-        state.volumePercent !== null ? state.volumePercent : prev.volumePercent,
-      updatedAt: Date.now(),
-    }));
-  }, [getValidAccessToken]);
 
   const refreshLibraryAndQueue = useCallback(async () => {
     const token = await getValidAccessToken();
     if (!token) return;
-    const [pls, devs, qData, liveState] = await Promise.all([
-      getUserPlaylists(token, 25),
-      getSpotifyDevices(token),
-      getSpotifyQueue(token),
-      getCurrentPlaybackState(token),
-    ]);
+    const pls = await getUserPlaylists(token, 25).catch(() => []);
     setPlaylists(pls);
-    setDevices(devs);
-    if (
-      !queueDirtyRef.current &&
-      Date.now() - lastQueueMutationAtRef.current > 6000
-    ) {
-      setQueue(qData.queue);
-    }
-    const resolvedTrack = liveState?.track || qData.current;
-    if (liveState || resolvedTrack) {
-      setPlayback((prev) => ({
-        ...prev,
-        isPlaying: liveState ? liveState.isPlaying : prev.isPlaying,
-        track: resolvedTrack || prev.track,
-        positionMs: liveState ? liveState.positionMs : prev.positionMs,
-        durationMs:
-          liveState?.durationMs ||
-          resolvedTrack?.durationMs ||
-          prev.durationMs,
-        shuffleState: liveState ? liveState.shuffleState : prev.shuffleState,
-        repeatState: liveState ? liveState.repeatState : prev.repeatState,
-        activeDeviceId: liveState?.deviceId || prev.activeDeviceId,
-        activeDeviceName: liveState?.deviceName || prev.activeDeviceName,
-        updatedAt: Date.now(),
-      }));
-    }
   }, [getValidAccessToken]);
 
   useEffect(() => {
-    if (!auth?.accessToken) return;
-    refreshLibraryAndQueue();
-
-    // Gentle 4s sync while tab is visible so UI Now Playing NEVER falls behind Spotify playback
-    const interval = setInterval(() => {
-      if (typeof document !== "undefined" && document.visibilityState !== "visible") {
-        return;
-      }
-      syncPlaybackState();
-    }, 4000);
-    return () => clearInterval(interval);
-  }, [auth?.accessToken, refreshLibraryAndQueue, syncPlaybackState]);
-
-  // Dynamically load Spotify Web Playback SDK ONLY when connected
-  useEffect(() => {
-    if (!auth?.accessToken || typeof window === "undefined") {
-      if (playerRef.current) {
-        playerRef.current.disconnect();
-        playerRef.current = null;
-      }
-      setSdkReady(false);
-      setSdkDeviceId(null);
-      return;
+    if (auth?.accessToken) {
+      refreshLibraryAndQueue();
     }
+  }, [auth?.accessToken, refreshLibraryAndQueue]);
 
-    let cancelled = false;
-
-    const initSDKPlayer = () => {
-      if (cancelled || !window.Spotify || playerRef.current) return;
-      const player = new window.Spotify.Player({
-        name: "kite player",
-        getOAuthToken: (cb) => {
-          getValidAccessToken().then((t) => {
-            if (t) cb(t);
-          });
-        },
-        volume: 0.75,
-      });
-
-      player.addListener("ready", (raw) => {
-        const { device_id } = raw as { device_id: string };
-        if (!cancelled) {
-          setSdkDeviceId(device_id);
-          setSdkReady(true);
-          getValidAccessToken().then(async (t) => {
-            if (!t || cancelled) return;
-            const [live, devs] = await Promise.all([
-              getCurrentPlaybackState(t).catch(() => null),
-              getSpotifyDevices(t).catch(() => []),
-            ]);
-            if (cancelled) return;
-            const nativeDevice = devs.find(
-              (d) =>
-                d.id &&
-                d.id !== device_id &&
-                !d.name.toLowerCase().includes("kite player")
-            );
-            const activeDev = devs.find((d) => d.is_active && d.id);
-
-            if (live?.deviceId) {
-              setPlayback((prev) => ({
-                ...prev,
-                activeDeviceId: live.deviceId,
-                activeDeviceName: live.deviceName || prev.activeDeviceName,
-              }));
-            } else if (activeDev?.id) {
-              setPlayback((prev) => ({
-                ...prev,
-                activeDeviceId: activeDev.id,
-                activeDeviceName: activeDev.name,
-              }));
-            } else if (nativeDevice?.id) {
-              // Prefer native Spotify Desktop/Phone app when online — never blocked by browser autoplay/DRM!
-              await transferSpotifyPlayback(t, nativeDevice.id, false).catch(
-                () => {}
-              );
-              if (!cancelled) {
-                setPlayback((prev) => ({
-                  ...prev,
-                  activeDeviceId: nativeDevice.id,
-                  activeDeviceName: nativeDevice.name,
-                }));
-              }
-            } else {
-              // No native Spotify app online — arm browser "kite player"
-              await transferSpotifyPlayback(t, device_id, false).catch(() => {});
-              if (!cancelled) {
-                setPlayback((prev) => ({
-                  ...prev,
-                  activeDeviceId: device_id,
-                  activeDeviceName: "kite player",
-                }));
-              }
-            }
-            if (!cancelled) refreshLibraryAndQueue();
-          });
-        }
-      });
-
-      player.addListener("not_ready", () => {
-        if (!cancelled) setSdkReady(false);
-      });
-
-      player.addListener("initialization_error", (raw) => {
-        const msg = (raw as { message?: string })?.message || "SDK init failed";
-        console.warn("[Spotify SDK] initialization_error:", msg);
-        if (!cancelled) {
-          setSdkReady(false);
-          setSdkDeviceId(null);
-        }
-      });
-
-      player.addListener("authentication_error", (raw) => {
-        const msg = (raw as { message?: string })?.message || "SDK auth failed";
-        console.warn("[Spotify SDK] authentication_error:", msg);
-        if (!cancelled) setSdkReady(false);
-      });
-
-      player.addListener("playback_error", (raw) => {
-        const msg = (raw as { message?: string })?.message || "SDK playback failed";
-        console.warn("[Spotify SDK] playback_error:", msg);
-      });
-
-      player.addListener("autoplay_failed", () => {
-        console.warn("[Spotify SDK] autoplay_failed — browser blocked audio until click");
-        sdkAutoplayBlockedRef.current = true;
-        player.activateElement?.().catch(() => {});
-        player.resume?.().catch(() => {});
-        onShowToast("Tap Play once to unlock browser audio (or switch device to Spotify app).");
-      });
-
-      player.addListener("account_error", () => {
-        if (!cancelled) {
-          setIsPremium(false);
-          onShowToast(
-            "In-browser playback requires Spotify Premium. You can still browse & control Spotify Connect."
-          );
-        }
-      });
-
-      player.addListener("player_state_changed", (raw) => {
-        const state = raw as {
-          paused?: boolean;
-          position?: number;
-          duration?: number;
-          shuffle?: boolean;
-          repeat_mode?: number;
-          track_window?: {
-            current_track?: {
-              id?: string;
-              uri?: string;
-              name?: string;
-              artists?: Array<{ name?: string }>;
-              album?: { name?: string; images?: Array<{ url?: string }> };
-              duration_ms?: number;
-            };
-            next_tracks?: Array<{
-              id?: string;
-              uri?: string;
-              name?: string;
-              artists?: Array<{ name?: string }>;
-              album?: { name?: string; images?: Array<{ url?: string }> };
-              duration_ms?: number;
-            }>;
-          };
-        } | null;
-
-        if (!state || cancelled) return;
-        const ct = state.track_window?.current_track;
-        const track: SpotifyTrack | null = ct?.uri
-          ? {
-              id: ct.id || ct.uri,
-              uri: ct.uri,
-              name: ct.name || "Unknown Track",
-              artists: (ct.artists || [])
-                .map((a) => a.name || "")
-                .filter(Boolean),
-              albumName: ct.album?.name || "",
-              albumArt: ct.album?.images?.[0]?.url || "",
-              durationMs: ct.duration_ms || state.duration || 0,
-            }
-          : null;
-
-        const nextRaw = state.track_window?.next_tracks || [];
-        if (nextRaw.length > 0) {
-          const nextMapped: SpotifyTrack[] = nextRaw
-            .filter((nt) => Boolean(nt?.uri))
-            .map((nt) => ({
-              id: nt.id || nt.uri || "",
-              uri: nt.uri || "",
-              name: nt.name || "Unknown Track",
-              artists: (nt.artists || [])
-                .map((a) => a.name || "")
-                .filter(Boolean),
-              albumName: nt.album?.name || "",
-              albumArt: nt.album?.images?.[0]?.url || "",
-              durationMs: nt.duration_ms || 0,
-            }));
-          if (
-            nextMapped.length > 0 &&
-            !queueDirtyRef.current &&
-            Date.now() - lastQueueMutationAtRef.current > 6000
-          ) {
-            setQueue(nextMapped);
-          }
-        }
-
-        const repeatState: "off" | "track" | "context" =
-          state.repeat_mode === 2
-            ? "track"
-            : state.repeat_mode === 1
-            ? "context"
-            : "off";
-
-        setPlayback((prev) => ({
-          ...prev,
-          isPlaying: !state.paused,
-          track: track || prev.track,
-          positionMs: state.position ?? prev.positionMs,
-          durationMs: state.duration ?? track?.durationMs ?? prev.durationMs,
-          shuffleState: Boolean(state.shuffle),
-          repeatState,
-          updatedAt: Date.now(),
-        }));
-      });
-
-      player.connect();
-      playerRef.current = player;
-    };
-
-    if (window.Spotify) {
-      initSDKPlayer();
-    } else {
-      window.onSpotifyWebPlaybackSDKReady = initSDKPlayer;
-      if (!document.getElementById("spotify-web-playback-sdk")) {
-        const script = document.createElement("script");
-        script.id = "spotify-web-playback-sdk";
-        script.src = "https://sdk.scdn.co/spotify-player.js";
-        script.async = true;
-        document.body.appendChild(script);
-      }
-    }
-
-    return () => {
-      cancelled = true;
-    };
-  }, [auth?.accessToken, getValidAccessToken, onShowToast, refreshLibraryAndQueue]);
-
-  // Smooth 1s local progress ticker ONLY while actively playing
-  useEffect(() => {
-    if (!playback.isPlaying) return;
-    const t = setInterval(() => {
-      setPlayback((prev) => {
-        if (!prev.isPlaying) return prev;
-        const nextPos = Math.min(prev.durationMs, prev.positionMs + 1000);
-        return { ...prev, positionMs: nextPos };
-      });
-    }, 1000);
-    return () => clearInterval(t);
-  }, [playback.isPlaying]);
-
-  // Smooth cosine volume ramp for studio-grade blending & DJ voice ducking
-  const rampVolume = useCallback(
-    async (fromPct: number, toPct: number, durationMs: number): Promise<void> => {
-      const player = playerRef.current;
-      if (!player || durationMs <= 0) {
-        if (player) await player.setVolume(Math.min(1, Math.max(0, toPct / 100))).catch(() => {});
-        return;
-      }
-      const steps = Math.max(4, Math.round(durationMs / 55));
-      const stepMs = durationMs / steps;
-      for (let i = 1; i <= steps; i++) {
-        const t = i / steps;
-        // Equal-power / cosine ease-in-out curve
-        const eased = 0.5 * (1 - Math.cos(Math.PI * t));
-        const curr = fromPct + (toPct - fromPct) * eased;
-        player.setVolume(Math.min(1, Math.max(0, curr / 100))).catch(() => {});
-        await new Promise((r) => setTimeout(r, stepMs));
-      }
-    },
-    []
-  );
-
-  // Automatic Track-End Auto-Blend: smoothly fades outgoing song out, skips dead outro silence,
-  // and swells incoming song back up to target volume!
-  useEffect(() => {
-    if (
-      blendSeconds <= 0 ||
-      !playback.isPlaying ||
-      !sdkReady ||
-      !playerRef.current ||
-      !playback.track?.uri ||
-      playback.durationMs < 25_000 ||
-      playback.repeatState === "track"
-    ) {
-      return;
-    }
-    const remainingMs = playback.durationMs - playback.positionMs;
-    const triggerWindowMs = blendSeconds * 1000;
-    const trackUri = playback.track.uri;
-
-    if (
-      remainingMs > 800 &&
-      remainingMs <= triggerWindowMs &&
-      blendingTrackUriRef.current !== trackUri
-    ) {
-      blendingTrackUriRef.current = trackUri;
-      const targetVol = playbackRef.current.volumePercent;
-      const dipFloor = Math.max(20, Math.round(targetVol * 0.35));
-      const fadeOutMs = Math.min(1100, Math.max(550, remainingMs - 700));
-
-      (async () => {
-        try {
-          await rampVolume(targetVol, dipFloor, fadeOutMs);
-          if (
-            playerRef.current &&
-            playbackRef.current.isPlaying &&
-            playbackRef.current.track?.uri === trackUri
-          ) {
-            if (queueDirtyRef.current && queueRef.current.length > 0) {
-              const token = await getValidAccessToken();
-              const nextQueue = [...queueRef.current];
-              if (token) {
-                setQueueDirty(false);
-                setQueue(nextQueue.slice(1));
-                await playSpotify(token, {
-                  deviceId: sdkDeviceIdRef.current,
-                  uris: nextQueue.map((t) => t.uri),
-                });
-              } else {
-                await playerRef.current.nextTrack();
-              }
-            } else {
-              await playerRef.current.nextTrack();
-            }
-            await rampVolume(Math.round(targetVol * 0.55), targetVol, 650);
-          } else if (playerRef.current) {
-            await playerRef.current.setVolume(targetVol / 100).catch(() => {});
-          }
-        } catch {
-          if (playerRef.current) {
-            playerRef.current.setVolume(targetVol / 100).catch(() => {});
-          }
-        }
-      })();
-    }
-  }, [
-    blendSeconds,
-    playback.isPlaying,
-    playback.positionMs,
-    playback.durationMs,
-    playback.track?.uri,
-    playback.repeatState,
-    sdkReady,
-    rampVolume,
-    getValidAccessToken,
-  ]);
-
-  // Infinite Auto-DJ Radio: when queue runs low (<= 1 track left) while playing,
-  // silently ask Kite DJ to queue 6 fresh matching tracks so music NEVER stops until you pause!
-  useEffect(() => {
-    if (
-      !infiniteRadio ||
-      !auth?.accessToken ||
-      !playback.isPlaying ||
-      !playback.track?.uri ||
-      queue.length > 1 ||
-      autoRefillingRef.current ||
-      djBusy ||
-      autoRefillTrackUriRef.current === playback.track.uri
-    ) {
-      return;
-    }
-
-    // Wait 4s into a track so initial queue hydration settles before auto-refilling
-    const track = playback.track;
-    const timer = setTimeout(async () => {
-      if (
-        autoRefillingRef.current ||
-        !playbackRef.current.isPlaying ||
-        queueRef.current.length > 1 ||
-        autoRefillTrackUriRef.current === track.uri
-      ) {
-        return;
-      }
-      const token = await getValidAccessToken();
-      if (!token) return;
-
-      autoRefillTrackUriRef.current = track.uri;
-      autoRefillingRef.current = true;
-      setAutoRefilling(true);
-      try {
-        const res = await fetch("/api/spotify/dj", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
-            prompt: `Keep the music going seamlessly without interrupting. Queue 6 fresh, non-recent tracks that flow naturally after "${track.name}" by ${track.artists.join(", ")}.`,
-            spotifyAccessToken: token,
-            deviceId: getTargetDeviceId(),
-            isPlaying: true,
-            currentTrackName: `${track.name} by ${track.artists.join(", ")}`,
-            currentTrackId: track.id,
-            deferPlayback: false,
-            kiteContext: buildKiteContextString(),
-            djPrefs: djPrefsRef.current,
-            sessionFeedback: sessionFeedbackRef.current,
-            history: djHistoryRef.current.slice(-4),
-            playlists: playlistsRef.current,
-            customApiKey: effectiveApiKey,
-            aiProvider: workspaceConfig.aiProvider || "nvidia",
-            nvidiaModel: workspaceConfig.nvidiaModel || DEFAULT_NVIDIA_MODEL,
-          }),
-        });
-        const data: SpotifyDJResponse = await res.json();
-        if (data.success && Array.isArray(data.tracksQueued) && data.tracksQueued.length > 0) {
-          setQueue((prev) => [...prev, ...(data.tracksQueued || [])]);
-        }
-      } catch {
-        // Silent background refill — never interrupt playback
-      } finally {
-        autoRefillingRef.current = false;
-        setAutoRefilling(false);
-      }
-    }, 4000);
-
-    return () => clearTimeout(timer);
-  }, [
-    infiniteRadio,
-    auth?.accessToken,
-    playback.isPlaying,
-    playback.track,
-    queue.length,
-    djBusy,
-    getValidAccessToken,
-    buildKiteContextString,
-    effectiveApiKey,
-    workspaceConfig.aiProvider,
-    workspaceConfig.nvidiaModel,
-  ]);
-
-  // Keep Liked state synced for currently playing track
-  useEffect(() => {
-    const trackId = playback.track?.id;
-    if (!trackId || !auth?.accessToken) return;
-    if (likedTrackIds[trackId] !== undefined) return;
-    let active = true;
-    getValidAccessToken().then((token) => {
-      if (!token || !active) return;
-      checkSavedTracks(token, [trackId]).then((map) => {
-        if (active && Object.keys(map).length > 0) {
-          setLikedTrackIds((prev) => ({ ...prev, ...map }));
-        }
-      });
-    });
-    return () => {
-      active = false;
-    };
-  }, [playback.track?.id, auth?.accessToken, getValidAccessToken, likedTrackIds]);
-
-  // Track full listens (>75% played) for live DJ taste learning
-  useEffect(() => {
-    const tr = playback.track;
-    if (
-      !tr?.uri ||
-      !playback.isPlaying ||
-      playback.durationMs < 25_000 ||
-      completedTrackedUriRef.current === tr.uri
-    ) {
-      return;
-    }
-    if (playback.positionMs >= playback.durationMs * 0.75) {
-      completedTrackedUriRef.current = tr.uri;
-      setSessionFeedback((prev) => ({
-        ...prev,
-        completed: [
-          ...prev.completed.slice(-7),
-          { name: tr.name, artists: tr.artists.join(", ") },
-        ],
-      }));
-    }
-  }, [playback.track, playback.isPlaying, playback.positionMs, playback.durationMs]);
-
-  const toggleLikeTrack = useCallback(
-    async (trackId: string, trackName?: string) => {
-      const token = await getValidAccessToken();
-      if (!token || !trackId) return;
-      const currentlyLiked = Boolean(likedTrackIds[trackId]);
-      setLikedTrackIds((prev) => ({ ...prev, [trackId]: !currentlyLiked }));
-      const ok = currentlyLiked
-        ? await removeSpotifyTrack(token, trackId)
-        : await saveSpotifyTrack(token, trackId);
-      if (!ok) {
-        setLikedTrackIds((prev) => ({ ...prev, [trackId]: currentlyLiked }));
-        onShowToast("Reconnect Spotify once to enable Like/Save permissions.");
-      } else {
-        if (!currentlyLiked && trackName) {
-          const artists =
-            playbackRef.current.track?.id === trackId
-              ? playbackRef.current.track.artists.join(", ")
-              : "";
-          setSessionFeedback((prev) => ({
-            ...prev,
-            liked: [...prev.liked.slice(-7), { name: trackName, artists }],
-          }));
-        }
-        onShowToast(
-          currentlyLiked
-            ? `Removed ${trackName ? `"${trackName}"` : "track"} from Liked Songs`
-            : `Saved ${trackName ? `"${trackName}"` : "track"} to Liked Songs`
-        );
-      }
-    },
-    [getValidAccessToken, likedTrackIds, onShowToast]
-  );
-
-  const getTargetDeviceId = useCallback((): string | null => {
-    const currActive = playbackRef.current.activeDeviceId;
-    const devs = devicesRef.current;
-    // If the currently targeted device is still online (or we haven't fetched devices yet), use it
-    if (currActive) {
-      const match = devs.find((d) => d.id === currActive);
-      if (match || devs.length === 0) return currActive;
-    }
-    const activeDev = devs.find((d) => d.is_active && d.id);
-    if (activeDev?.id) return activeDev.id;
-    // Prefer an online native Spotify Desktop/Phone app over browser Web Playback SDK
-    const nativeDev = devs.find(
-      (d) => d.id && !d.name.toLowerCase().includes("kite player")
-    );
-    if (nativeDev?.id) return nativeDev.id;
-    return sdkDeviceIdRef.current;
-  }, []);
-
-  // After playSpotify succeeds on browser "kite player", guarantee the Web Playback SDK
-  // is not sitting silently paused/muted by Chrome's autoplay policy.
-  const ensureSdkPlayingIfActive = useCallback(async (targetDevId?: string | null) => {
-    const player = playerRef.current;
-    if (!player || !sdkDeviceIdRef.current) return;
-    if (targetDevId && targetDevId !== sdkDeviceIdRef.current) return;
-    try {
-      await new Promise((r) => setTimeout(r, 260));
-      const st = await player.getCurrentState?.();
-      if (st && st.paused) {
-        await player.activateElement?.().catch(() => {});
-        await player.resume?.().catch(() => {});
-      }
-      const vol = await player.getVolume?.().catch(() => 0.75);
-      if (typeof vol === "number" && vol < 0.05) {
-        const restore = Math.max(0.5, (playbackRef.current.volumePercent || 75) / 100);
-        await player.setVolume(restore).catch(() => {});
-      }
-    } catch {}
-  }, []);
+  // ─── Player & Queue Actions (100% Kite-Owned, Zero Snap-Back!) ───
 
   const connectWithClientId = useCallback(
     async (clientId: string) => {
@@ -1131,121 +859,85 @@ export const SpotifyProvider: React.FC<SpotifyProviderProps> = ({
   );
 
   const disconnect = useCallback(() => {
-    setHandsFreeEnabled(false);
-    if (playerRef.current) {
-      playerRef.current.disconnect();
-      playerRef.current = null;
-    }
     saveSpotifyAuthState(null);
     setAuth(null);
-    setSdkReady(false);
-    setSdkDeviceId(null);
-    setPlayback(DEFAULT_PLAYBACK);
     setPlaylists([]);
-    setDevices([]);
-    setQueue([]);
-    onShowToast("Disconnected Spotify.");
+    onShowToast("Unlinked Spotify library.");
   }, [onShowToast]);
 
   const playTrack = useCallback(
-    async (track: SpotifyTrack, queueUris?: string[]) => {
-      await playerRef.current?.activateElement?.().catch(() => {});
-      lastUserActionAtRef.current = Date.now();
-      const token = await getValidAccessToken();
-      if (!token) return;
-      const devId = getTargetDeviceId();
-      const uris = queueUris && queueUris.length > 0 ? queueUris : [track.uri];
-      const ok = await playSpotify(token, { deviceId: devId, uris });
-      if (!ok) {
-        onShowToast(
-          "No active Spotify device found — open Spotify once on your phone/desktop or refresh kite player."
+    async (track: SpotifyTrack, queueInput?: SpotifyTrack[] | string[]) => {
+      const started = await startTrackOnDualDeck(track, {
+        blend: playbackRef.current.isPlaying ? Math.min(4, blendSecondsRef.current) : 0,
+      });
+      if (!started) return;
+
+      // If caller passed an explicit list of upcoming SpotifyTrack objects, load them into DJ Up Next
+      if (
+        Array.isArray(queueInput) &&
+        queueInput.length > 0 &&
+        typeof queueInput[0] === "object"
+      ) {
+        const upcoming = (queueInput as SpotifyTrack[]).filter(
+          (t) => t.uri !== track.uri
         );
-        return;
+        if (upcoming.length > 0) {
+          setQueue((prev) => {
+            const pinned = prev.filter((t) => t.pinned);
+            return [...pinned, ...upcoming.map((t) => ({ ...t, pinned: false }))];
+          });
+          return;
+        }
       }
-      ensureSdkPlayingIfActive(devId);
-      setPlayback((prev) => ({
-        ...prev,
-        isPlaying: true,
-        track,
-        positionMs: 0,
-        durationMs: track.durationMs,
-      }));
-      setTimeout(() => refreshLibraryAndQueue(), 900);
+
+      // If queue is empty and infiniteRadio is ON, immediately seed Up Next with real YouTube Music Radio!
+      if (infiniteRadioRef.current && queueRef.current.length < 2) {
+        refillQueueWithRadio(track);
+      }
     },
-    [
-      getValidAccessToken,
-      getTargetDeviceId,
-      ensureSdkPlayingIfActive,
-      onShowToast,
-      refreshLibraryAndQueue,
-    ]
+    [startTrackOnDualDeck, refillQueueWithRadio]
   );
 
   const playPlaylist = useCallback(
     async (playlistUri: string) => {
-      await playerRef.current?.activateElement?.().catch(() => {});
-      lastUserActionAtRef.current = Date.now();
       const token = await getValidAccessToken();
-      if (!token) return;
-      const devId = getTargetDeviceId();
-      const ok = await playSpotify(token, {
-        deviceId: devId,
-        contextUri: playlistUri,
-      });
-      if (!ok) {
-        onShowToast(
-          "No active Spotify device found — open Spotify once on your phone/desktop or refresh kite player."
-        );
+      const playlistId = playlistUri.replace(/^spotify:playlist:/, "");
+      if (!token || !playlistId) {
+        onShowToast("Link Spotify to import and play your Spotify playlists.");
         return;
       }
-      ensureSdkPlayingIfActive(devId);
-      setTimeout(() => refreshLibraryAndQueue(), 900);
+      onShowToast("Loading Spotify playlist onto Dual-Deck…");
+      const tracks = await getPlaylistTracks(token, playlistId, 30);
+      if (tracks.length === 0) {
+        onShowToast("No tracks found in that playlist.");
+        return;
+      }
+      const [first, ...rest] = tracks;
+      pushQueueUndoSnapshot(queueRef.current);
+      setQueue(rest.map((t) => ({ ...t, pinned: false })));
+      await startTrackOnDualDeck(first, {
+        blend: playbackRef.current.isPlaying ? Math.min(4, blendSecondsRef.current) : 0,
+      });
     },
-    [
-      getValidAccessToken,
-      getTargetDeviceId,
-      ensureSdkPlayingIfActive,
-      onShowToast,
-      refreshLibraryAndQueue,
-    ]
+    [getValidAccessToken, pushQueueUndoSnapshot, startTrackOnDualDeck, onShowToast]
   );
 
+  // User-queued tracks are automatically PINNED (HITL guardrail — DJ never deletes them!)
   const enqueueTrack = useCallback(
     async (track: SpotifyTrack) => {
-      playerRef.current?.activateElement?.().catch(() => {});
-      lastUserActionAtRef.current = Date.now();
-      const token = await getValidAccessToken();
-      if (!token) return;
-      const devId = getTargetDeviceId();
-      const ok = await queueSpotifyTrack(token, track.uri, devId);
-      if (ok) {
-        setQueue((prev) => [...prev, track]);
-        onShowToast(`Queued "${track.name}"`);
-        setTimeout(() => refreshLibraryAndQueue(), 900);
+      if (!playbackRef.current.track) {
+        await playTrack(track);
         return;
       }
-      // If Spotify returned 404 (no active playback session yet), start playing it immediately!
-      const started = await playSpotify(token, {
-        deviceId: devId,
-        uris: [track.uri],
+      const pinnedTrack: SpotifyTrack = { ...track, pinned: true };
+      setQueue((prev) => {
+        const pinned = prev.filter((t) => t.pinned);
+        const dj = prev.filter((t) => !t.pinned);
+        return [...pinned, pinnedTrack, ...dj];
       });
-      if (started) {
-        setPlayback((prev) => ({
-          ...prev,
-          isPlaying: true,
-          track,
-          positionMs: 0,
-          durationMs: track.durationMs,
-        }));
-        onShowToast(`Started playing "${track.name}"`);
-        setTimeout(() => refreshLibraryAndQueue(), 900);
-      } else {
-        onShowToast(
-          "No active Spotify device found — open Spotify once on your phone/desktop or refresh kite player."
-        );
-      }
+      onShowToast(`Pinned "${track.name}" to Up Next`);
     },
-    [getValidAccessToken, getTargetDeviceId, onShowToast, refreshLibraryAndQueue]
+    [playTrack, onShowToast]
   );
 
   const reorderQueue = useCallback((fromIndex: number, toIndex: number) => {
@@ -1261,65 +953,141 @@ export const SpotifyProvider: React.FC<SpotifyProviderProps> = ({
       }
       const next = [...prev];
       const [moved] = next.splice(fromIndex, 1);
+      // Implicit HITL signal: dragging a track to #1 pins it & teaches the DJ!
+      if (toIndex === 0 && moved) {
+        moved.pinned = true;
+        setSessionFeedback((fb) => ({
+          ...fb,
+          liked: [
+            ...fb.liked.slice(-7),
+            { name: moved.name, artists: moved.artists.join(", ") },
+          ],
+        }));
+      }
       next.splice(toIndex, 0, moved);
       return next;
     });
-    setQueueDirty(true);
+  }, []);
+
+  const togglePinQueueItem = useCallback((index: number) => {
+    setQueue((prev) => {
+      const target = prev[index];
+      if (!target) return prev;
+      const nextPinned = !target.pinned;
+      if (nextPinned) {
+        setSessionFeedback((fb) => ({
+          ...fb,
+          liked: [
+            ...fb.liked.slice(-7),
+            { name: target.name, artists: target.artists.join(", ") },
+          ],
+        }));
+      }
+      const updated = prev.map((t, i) =>
+        i === index ? { ...t, pinned: nextPinned } : t
+      );
+      // Keep pinned items grouped cleanly at the top of Up Next
+      return [
+        ...updated.filter((t) => t.pinned),
+        ...updated.filter((t) => !t.pinned),
+      ];
+    });
   }, []);
 
   const removeFromQueue = useCallback((index: number) => {
-    setQueue((prev) => prev.filter((_, idx) => idx !== index));
-    setQueueDirty(true);
+    setQueue((prev) => {
+      const removed = prev[index];
+      // Implicit HITL steering: removing a DJ-picked track teaches the DJ to avoid that vibe!
+      if (removed && !removed.pinned) {
+        setSessionFeedback((fb) => ({
+          ...fb,
+          skipped: [
+            ...fb.skipped.slice(-7),
+            { name: removed.name, artists: removed.artists.join(", ") },
+          ],
+        }));
+      }
+      return prev.filter((_, idx) => idx !== index);
+    });
   }, []);
 
+  const clearDjQueueOnly = useCallback(() => {
+    pushQueueUndoSnapshot(queueRef.current);
+    setQueue((prev) => prev.filter((t) => t.pinned));
+    onShowToast("Cleared DJ Up Next (kept your Pinned tracks)");
+  }, [pushQueueUndoSnapshot, onShowToast]);
+
   const clearQueue = useCallback(() => {
+    pushQueueUndoSnapshot(queueRef.current);
     setQueue([]);
-    setQueueDirty(true);
-    onShowToast("Cleared Up Next queue");
-  }, [onShowToast]);
+    onShowToast("Cleared entire Up Next queue");
+  }, [pushQueueUndoSnapshot, onShowToast]);
 
-  const togglePlayPause = useCallback(async () => {
-    playerRef.current?.activateElement?.().catch(() => {});
-    lastUserActionAtRef.current = Date.now();
-    const nextPlaying = !playbackRef.current.isPlaying;
-    setPlayback((p) => ({ ...p, isPlaying: nextPlaying }));
+  const playQueueItemAt = useCallback(
+    async (index: number) => {
+      const curr = queueRef.current;
+      const chosen = curr[index];
+      if (!chosen) return;
+      const remaining = curr.filter((_, i) => i !== index);
+      setQueue(remaining);
+      await startTrackOnDualDeck(chosen, {
+        blend: playbackRef.current.isPlaying ? Math.min(4, blendSecondsRef.current) : 0,
+      });
+    },
+    [startTrackOnDualDeck]
+  );
 
-    if (
-      playerRef.current &&
-      getTargetDeviceId() === sdkDeviceIdRef.current &&
-      sdkReady
-    ) {
-      try {
-        await playerRef.current.togglePlay();
-      } catch {
+  const toggleLikeTrack = useCallback(
+    async (trackId: string, trackName?: string) => {
+      if (!trackId) return;
+      const currentlyLiked = Boolean(likedTrackIds[trackId]);
+      setLikedTrackIds((prev) => ({ ...prev, [trackId]: !currentlyLiked }));
+      if (!currentlyLiked && trackName) {
+        const artists =
+          playbackRef.current.track?.id === trackId
+            ? playbackRef.current.track.artists.join(", ")
+            : "";
+        setSessionFeedback((prev) => ({
+          ...prev,
+          liked: [...prev.liked.slice(-7), { name: trackName, artists }],
+        }));
+      }
+      // Also sync to Spotify Liked Songs if Spotify is linked and this is a Spotify track ID
+      if (authRef.current?.accessToken && !trackId.startsWith("yt:")) {
         const token = await getValidAccessToken();
         if (token) {
-          if (nextPlaying) await playSpotify(token, { deviceId: getTargetDeviceId() });
-          else await pauseSpotify(token, getTargetDeviceId());
+          if (currentlyLiked) removeSpotifyTrack(token, trackId).catch(() => {});
+          else saveSpotifyTrack(token, trackId).catch(() => {});
         }
+      }
+      onShowToast(
+        currentlyLiked
+          ? `Removed ${trackName ? `"${trackName}"` : "track"} from Favorites`
+          : `Saved ${trackName ? `"${trackName}"` : "track"} to Favorites`
+      );
+    },
+    [likedTrackIds, getValidAccessToken, onShowToast]
+  );
+
+  const togglePlayPause = useCallback(async () => {
+    if (!playbackRef.current.track) {
+      if (queueRef.current.length > 0) {
+        await advanceToNextQueueTrack(false);
+      } else {
+        onShowToast("Search a song or ask Kite DJ to start playing!");
       }
       return;
     }
-
-    const token = await getValidAccessToken();
-    if (!token) return;
-    const devId = getTargetDeviceId();
-    if (!nextPlaying) {
-      await pauseSpotify(token, devId);
+    if (playbackRef.current.isPlaying) {
+      engineRef.current?.pause();
+      setPlayback((p) => ({ ...p, isPlaying: false }));
     } else {
-      const ok = await playSpotify(token, { deviceId: devId });
-      if (!ok) {
-        setPlayback((p) => ({ ...p, isPlaying: false }));
-        onShowToast(
-          "No active Spotify device found — open Spotify once or pick a track."
-        );
-      }
+      engineRef.current?.resume();
+      setPlayback((p) => ({ ...p, isPlaying: true }));
     }
-  }, [getTargetDeviceId, sdkReady, getValidAccessToken, onShowToast]);
+  }, [advanceToNextQueueTrack, onShowToast]);
 
   const skipNext = useCallback(async () => {
-    playerRef.current?.activateElement?.().catch(() => {});
-    lastUserActionAtRef.current = Date.now();
     const currTrack = playbackRef.current.track;
     if (
       currTrack &&
@@ -1334,320 +1102,149 @@ export const SpotifyProvider: React.FC<SpotifyProviderProps> = ({
         ],
       }));
     }
-    if (queueDirtyRef.current && queueRef.current.length > 0) {
-      const token = await getValidAccessToken();
-      if (token) {
-        const nextQueue = [...queueRef.current];
-        const devId = getTargetDeviceId();
-        setQueueDirty(false);
-        setQueue(nextQueue.slice(1));
-        setPlayback((prev) => ({
-          ...prev,
-          isPlaying: true,
-          track: nextQueue[0],
-          positionMs: 0,
-          durationMs: nextQueue[0].durationMs,
-        }));
-        await playSpotify(token, {
-          deviceId: devId,
-          uris: nextQueue.map((t) => t.uri),
-        });
-        setTimeout(() => refreshLibraryAndQueue(), 900);
-        return;
-      }
-    }
-    if (
-      playerRef.current &&
-      getTargetDeviceId() === sdkDeviceIdRef.current &&
-      sdkReady
-    ) {
-      await playerRef.current.nextTrack();
-    } else {
-      const token = await getValidAccessToken();
-      if (token) await nextSpotifyTrack(token, getTargetDeviceId());
-    }
-    setTimeout(() => refreshLibraryAndQueue(), 700);
-  }, [getTargetDeviceId, sdkReady, getValidAccessToken, refreshLibraryAndQueue]);
+    await advanceToNextQueueTrack(true);
+  }, [advanceToNextQueueTrack]);
 
   const skipPrev = useCallback(async () => {
-    playerRef.current?.activateElement?.().catch(() => {});
-    lastUserActionAtRef.current = Date.now();
-    if (
-      playerRef.current &&
-      getTargetDeviceId() === sdkDeviceIdRef.current &&
-      sdkReady
-    ) {
-      await playerRef.current.previousTrack();
-    } else {
-      const token = await getValidAccessToken();
-      if (token) await prevSpotifyTrack(token, getTargetDeviceId());
+    if (playbackRef.current.positionMs > 4000) {
+      engineRef.current?.seekTo(0);
+      return;
     }
-    setTimeout(() => refreshLibraryAndQueue(), 700);
-  }, [getTargetDeviceId, sdkReady, getValidAccessToken, refreshLibraryAndQueue]);
-
-  const seekTo = useCallback(
-    async (ms: number) => {
-      lastUserActionAtRef.current = Date.now();
-      setPlayback((p) => ({ ...p, positionMs: ms }));
-      if (
-        playerRef.current &&
-        getTargetDeviceId() === sdkDeviceIdRef.current &&
-        sdkReady
-      ) {
-        await playerRef.current.seek(ms);
-        return;
+    const hist = playHistoryRef.current;
+    if (hist.length > 0) {
+      const prevTrack = hist[hist.length - 1];
+      setPlayHistory((h) => h.slice(0, -1));
+      if (playbackRef.current.track) {
+        setQueue((q) => [playbackRef.current.track!, ...q]);
       }
-      const token = await getValidAccessToken();
-      if (token) await seekSpotifyPosition(token, ms, getTargetDeviceId());
-    },
-    [getTargetDeviceId, sdkReady, getValidAccessToken]
-  );
+      await startTrackOnDualDeck(prevTrack, { blend: 0, pushHistory: false });
+    } else {
+      engineRef.current?.seekTo(0);
+    }
+  }, [startTrackOnDualDeck]);
 
-  const changeVolume = useCallback(
-    async (pct: number) => {
-      const clamped = Math.min(100, Math.max(0, Math.round(pct)));
-      setPlayback((p) => ({ ...p, volumePercent: clamped }));
-      if (
-        playerRef.current &&
-        getTargetDeviceId() === sdkDeviceIdRef.current &&
-        sdkReady
-      ) {
-        await playerRef.current.setVolume(clamped / 100);
-        return;
-      }
-      const token = await getValidAccessToken();
-      if (token) await setSpotifyVolume(token, clamped, getTargetDeviceId());
-    },
-    [getTargetDeviceId, sdkReady, getValidAccessToken]
-  );
+  const seekTo = useCallback(async (ms: number) => {
+    setPlayback((p) => ({ ...p, positionMs: ms }));
+    engineRef.current?.seekTo(ms);
+  }, []);
+
+  const changeVolume = useCallback(async (pct: number) => {
+    const clamped = Math.min(100, Math.max(0, Math.round(pct)));
+    setPlayback((p) => ({ ...p, volumePercent: clamped }));
+    engineRef.current?.setVolume(clamped);
+  }, []);
 
   const toggleShuffle = useCallback(async () => {
-    const token = await getValidAccessToken();
-    if (!token) return;
-    const next = !playbackRef.current.shuffleState;
-    await setSpotifyShuffle(token, next, getTargetDeviceId());
-    setPlayback((p) => ({ ...p, shuffleState: next }));
-  }, [getValidAccessToken, getTargetDeviceId]);
+    setPlayback((p) => ({ ...p, shuffleState: !p.shuffleState }));
+    setQueue((prev) => {
+      const pinned = prev.filter((t) => t.pinned);
+      const dj = [...prev.filter((t) => !t.pinned)];
+      for (let i = dj.length - 1; i > 0; i--) {
+        const j = Math.floor(Math.random() * (i + 1));
+        [dj[i], dj[j]] = [dj[j], dj[i]];
+      }
+      return [...pinned, ...dj];
+    });
+    onShowToast("Shuffled DJ Up Next");
+  }, [onShowToast]);
 
   const cycleRepeat = useCallback(async () => {
-    const token = await getValidAccessToken();
-    if (!token) return;
     const order: Array<"off" | "context" | "track"> = [
       "off",
       "context",
       "track",
     ];
-    const next =
-      order[(order.indexOf(playbackRef.current.repeatState) + 1) % order.length];
-    await setSpotifyRepeat(token, next, getTargetDeviceId());
-    setPlayback((p) => ({ ...p, repeatState: next }));
-  }, [getValidAccessToken, getTargetDeviceId]);
+    setPlayback((p) => ({
+      ...p,
+      repeatState: order[(order.indexOf(p.repeatState) + 1) % order.length],
+    }));
+  }, []);
 
   const selectDevice = useCallback(
-    async (deviceId: string) => {
-      const token = await getValidAccessToken();
-      if (!token) return;
-      await transferSpotifyPlayback(
-        token,
-        deviceId,
-        playbackRef.current.isPlaying
-      );
-      const dev = devices.find((d) => d.id === deviceId);
-      setPlayback((p) => ({
-        ...p,
-        activeDeviceId: deviceId,
-        activeDeviceName: dev?.name || "Spotify Device",
-      }));
-      onShowToast(`Playback switched to ${dev?.name || "device"}`);
+    async (_deviceId: string) => {
+      onShowToast("Playing through Kite Dual-Deck Audio Engine");
     },
-    [getValidAccessToken, devices, onShowToast]
+    [onShowToast]
   );
 
+  // ─── Kite DJ Command Execution (Instant local fast-path + YouTube Music Radio AI DJ) ───
   const executeDJCommand = useCallback(
     async (rawPrompt: string): Promise<SpotifyDJResponse> => {
-      await playerRef.current?.activateElement?.().catch(() => {});
-      lastUserActionAtRef.current = Date.now();
       const prompt = rawPrompt.trim();
-      const token = await getValidAccessToken();
-      if (!token) {
-        return {
-          success: false,
-          action: "error",
-          message: "Connect Spotify in my player first.",
-          error: "Not connected",
-        };
+      if (!prompt) {
+        return { success: false, action: "error", message: "Empty request" };
       }
 
-      // 1) Ultra-fast local fast-path (<150ms) for direct transport commands
       const lower = prompt.toLowerCase();
-      if (/^(pause|stop|stop the music|pause music|pause spotify)[.!]*$/.test(lower)) {
+      // Ultra-fast local fast-path (<50ms) for direct transport & undo commands
+      if (/^(pause|stop|stop the music|pause music)[.!]*$/.test(lower)) {
         if (playbackRef.current.isPlaying) await togglePlayPause();
-        const msg = "Paused playback.";
+        const msg = "Paused.";
         setLastDjMessage(msg);
         onShowToast(msg);
-        if (voiceReplyEnabled) speakShortDJReply(msg);
         return { success: true, action: "pause", message: msg };
       }
-      if (/^(resume|unpause|play|continue|keep playing)[.!]*$/.test(lower)) {
+      if (/^(resume|unpause|continue|keep playing)[.!]*$/.test(lower)) {
         if (!playbackRef.current.isPlaying) await togglePlayPause();
-        const msg = "Resumed playback.";
+        const msg = "Resumed.";
         setLastDjMessage(msg);
         onShowToast(msg);
-        if (voiceReplyEnabled) speakShortDJReply(msg);
         return { success: true, action: "resume", message: msg };
       }
       if (/^(skip|next|next song|next track|skip this|skip song)[.!]*$/.test(lower)) {
         await skipNext();
-        const msg = "Skipped to next track.";
+        const msg = "Blending into the next track.";
         setLastDjMessage(msg);
         onShowToast(msg);
-        if (voiceReplyEnabled) speakShortDJReply(msg);
         return { success: true, action: "next", message: msg };
       }
-      if (/^(previous|prev|back|go back|last song|previous track)[.!]*$/.test(lower)) {
+      if (/^(previous|prev|back|go back|last song)[.!]*$/.test(lower)) {
         await skipPrev();
-        const msg = "Playing previous track.";
+        const msg = "Back to the previous track.";
         setLastDjMessage(msg);
         onShowToast(msg);
-        if (voiceReplyEnabled) speakShortDJReply(msg);
         return { success: true, action: "previous", message: msg };
       }
-      const volMatch = /(?:volume\s+(?:to\s+)?|set\s+volume\s+(?:to\s+)?)(\d{1,3})%?/i.exec(
-        lower
-      );
-      if (volMatch) {
-        const v = Math.min(100, Math.max(0, Number(volMatch[1])));
-        await changeVolume(v);
-        const msg = `Volume set to ${v}%.`;
+      if (/^(undo|undo queue|go back to my old queue|revert queue)[.!]*$/.test(lower)) {
+        undoQueueChange();
+        const msg = "Reverted your queue back.";
         setLastDjMessage(msg);
-        onShowToast(msg);
-        if (voiceReplyEnabled) speakShortDJReply(msg);
-        return { success: true, action: "volume", message: msg };
-      }
-      if (/^(volume up|louder|turn it up)[.!]*$/.test(lower)) {
-        const nextV = Math.min(100, playbackRef.current.volumePercent + 15);
-        await changeVolume(nextV);
-        const msg = `Volume up to ${nextV}%.`;
-        setLastDjMessage(msg);
-        onShowToast(msg);
-        return { success: true, action: "volume", message: msg };
-      }
-      if (/^(volume down|quieter|turn it down|lower volume)[.!]*$/.test(lower)) {
-        const nextV = Math.max(0, playbackRef.current.volumePercent - 15);
-        await changeVolume(nextV);
-        const msg = `Volume down to ${nextV}%.`;
-        setLastDjMessage(msg);
-        onShowToast(msg);
-        return { success: true, action: "volume", message: msg };
+        if (voiceReplyEnabled) speakWithDucking(msg);
+        return { success: true, action: "undo_queue", message: msg };
       }
 
-      // Helper: stream NVIDIA NIM Magpie-TTS voiceover cleanly on local SDK OR remote Bluetooth/Spotify Connect
-      const streamNimTtsAndWait = async (
-        text: string,
-        hasTransitionAfter: boolean
-      ): Promise<void> => {
-        const clean = text.trim();
-        if (!clean) return;
-
-        const savedVol = playbackRef.current.volumePercent;
-        const devId = getTargetDeviceId();
-        const isLocalSdkActive = Boolean(
-          playerRef.current && devId === sdkDeviceIdRef.current && sdkReady
-        );
-        const wasPlaying = playbackRef.current.isPlaying;
-        let pausedRemoteConnect = false;
-
-        if (wasPlaying) {
-          if (isLocalSdkActive) {
-            await rampVolume(savedVol, 16, 420);
-          } else {
-            // Streaming to a remote Bluetooth / Spotify Connect device: pause cleanly so DJ voice isn't drowned out
-            await pauseSpotify(token, devId).catch(() => {});
-            pausedRemoteConnect = true;
-            // Give Bluetooth speaker / car stereo ~200ms to clear audio focus so first word isn't clipped
-            await new Promise((r) => setTimeout(r, 200));
-          }
-        }
-
-        setDjSpeaking(true);
-        try {
-          const nvKey =
-            workspaceConfig.nvidiaApiKey ||
-            (effectiveApiKey.startsWith("nvapi-") ? effectiveApiKey : "");
-
-          const ttsRes = await fetch("/api/spotify/tts", {
-            method: "POST",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({
-              text: clean,
-              voice: djVoice,
-              nvidiaApiKey: nvKey,
-            }),
-          });
-
-          if (ttsRes.ok) {
-            const blob = await ttsRes.blob();
-            if (blob.size > 200) {
-              const ok = await playTtsBlobReliably(blob);
-              if (ok) return;
-            }
-          }
-
-          // Graceful fallback to browser SpeechSynthesis
-          await new Promise<void>((resolve) => {
-            if (typeof window === "undefined" || !("speechSynthesis" in window)) {
-              resolve();
-              return;
-            }
-            try {
-              window.speechSynthesis.cancel();
-              const utter = new SpeechSynthesisUtterance(clean);
-              utter.rate = 1.06;
-              utter.volume = 0.9;
-              const safety = setTimeout(resolve, 9000);
-              utter.onend = () => {
-                clearTimeout(safety);
-                resolve();
-              };
-              utter.onerror = () => {
-                clearTimeout(safety);
-                resolve();
-              };
-              window.speechSynthesis.speak(utter);
-            } catch {
-              resolve();
-            }
-          });
-        } finally {
-          setDjSpeaking(false);
-          if (wasPlaying && !hasTransitionAfter) {
-            if (isLocalSdkActive) {
-              rampVolume(16, savedVol, 700).catch(() => {});
-            } else if (pausedRemoteConnect) {
-              playSpotify(token, { deviceId: devId }).catch(() => {});
-            }
-          }
-        }
-      };
-
-      // 2) Full AI DJ Agent path via /api/spotify/dj
       setDjBusy(true);
       try {
-        const devId = getTargetDeviceId();
-        const savedVol = playbackRef.current.volumePercent;
+        const token = await getValidAccessToken();
+        const qSummary =
+          queueRef.current.length > 0
+            ? queueRef.current
+                .slice(0, 6)
+                .map(
+                  (t, i) =>
+                    `${i + 1}. ${t.name} - ${t.artists[0] || ""}${
+                      t.pinned ? " [PINNED]" : ""
+                    }`
+                )
+                .join(", ")
+            : "";
+
         const res = await fetch("/api/spotify/dj", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({
             prompt,
-            spotifyAccessToken: token,
-            deviceId: devId,
+            spotifyAccessToken: token || "",
             isPlaying: playbackRef.current.isPlaying,
             currentTrackName: playbackRef.current.track
               ? `${playbackRef.current.track.name} by ${playbackRef.current.track.artists.join(", ")}`
               : "",
-            currentTrackId: playbackRef.current.track?.id || "",
-            deferPlayback: voiceReplyEnabled,
+            currentTrackId:
+              playbackRef.current.track?.youtubeId ||
+              playbackRef.current.track?.uri ||
+              "",
+            currentQueueSummary: qSummary,
+            recentTrackKeys: recentPlayedKeysRef.current.slice(-25),
             kiteContext: buildKiteContextString(),
             djPrefs: djPrefsRef.current,
             sessionFeedback: sessionFeedbackRef.current,
@@ -1656,12 +1253,13 @@ export const SpotifyProvider: React.FC<SpotifyProviderProps> = ({
             customApiKey: effectiveApiKey,
             nvidiaApiKey: workspaceConfig.nvidiaApiKey || "",
             geminiApiKey: workspaceConfig.geminiApiKey || "",
-            aiProvider: workspaceConfig.aiProvider || "nvidia",
+            aiProvider: workspaceConfig.aiProvider || "gemini",
             nvidiaModel: workspaceConfig.nvidiaModel || DEFAULT_NVIDIA_MODEL,
-            geminiModel: workspaceConfig.geminiModel || "flash",
+            geminiModel: workspaceConfig.geminiModel || "lite",
           }),
         });
-        const data: SpotifyDJResponse = await res.json();
+
+        const data: SpotifyDJResponse & { volume?: number } = await res.json();
         setLastDjMessage(data.message);
         setDjHistory((prev) => [
           ...prev.slice(-10),
@@ -1670,79 +1268,69 @@ export const SpotifyProvider: React.FC<SpotifyProviderProps> = ({
         ]);
         onShowToast(data.message);
 
-        const hasTransition = Boolean(data.success && data.pendingTransition);
-
-        // Stream NVIDIA NIM TTS DJ intro BEFORE executing track/playlist transition!
+        // Speak DJ reply over smoothly ducked Dual-Deck music!
         if (voiceReplyEnabled && data.message) {
-          await streamNimTtsAndWait(data.message, hasTransition);
+          await speakWithDucking(data.message);
         }
 
-        // Execute deferred transition right after DJ finishes speaking & swell volume smoothly!
-        let transitionOk = true;
-        if (hasTransition && data.pendingTransition) {
-          lastUserActionAtRef.current = Date.now();
-          const pt = data.pendingTransition;
-          if (pt.type === "play_tracks" && pt.uris && pt.uris.length > 0) {
-            transitionOk = await playSpotify(token, {
-              deviceId: devId,
-              uris: pt.uris,
-            });
-          } else if (pt.type === "play_playlist" && pt.contextUri) {
-            transitionOk = await playSpotify(token, {
-              deviceId: devId,
-              contextUri: pt.contextUri,
-            });
-          }
-          if (!transitionOk) {
-            onShowToast(
-              "No active Spotify device found — open Spotify once on your phone/desktop and try again."
-            );
-          } else if (playerRef.current && voiceReplyEnabled) {
-            // Smooth swell into the incoming track
-            await rampVolume(16, savedVol, 850);
-          }
-        }
-
-        if (data.success && transitionOk) {
-          lastUserActionAtRef.current = Date.now();
-          if (
-            data.action === "play_tracks" ||
-            data.action === "play_playlist" ||
-            data.action === "resume"
-          ) {
-            ensureSdkPlayingIfActive(devId);
-          }
-          if (data.nowPlaying) {
-            setPlayback((prev) => ({
-              ...prev,
-              isPlaying: true,
-              track: data.nowPlaying || prev.track,
-              positionMs: 0,
-              durationMs: data.nowPlaying?.durationMs || prev.durationMs,
-            }));
-          }
-          if (data.action === "clear_queue") {
-            lastQueueMutationAtRef.current = Date.now();
-            setQueue([]);
-            setQueueDirty(true);
+        if (data.success) {
+          if (data.action === "pause" && playbackRef.current.isPlaying) {
+            await togglePlayPause();
+          } else if (data.action === "resume" && !playbackRef.current.isPlaying) {
+            await togglePlayPause();
+          } else if (data.action === "next") {
+            await skipNext();
+          } else if (data.action === "previous") {
+            await skipPrev();
+          } else if (data.action === "volume" && typeof data.volume === "number") {
+            await changeVolume(data.volume);
+          } else if (data.action === "undo_queue") {
+            undoQueueChange();
+          } else if (data.action === "clear_dj_queue") {
+            clearDjQueueOnly();
+          } else if (data.action === "clear_all_queue") {
+            clearQueue();
           } else if (
+            data.action === "play_tracks" &&
+            data.pendingTransition?.tracks &&
+            data.pendingTransition.tracks.length > 0
+          ) {
+            const [first, ...rest] = data.pendingTransition.tracks;
+            pushQueueUndoSnapshot(queueRef.current);
+            // Preserve user's Pinned tracks at the top of Up Next, replace DJ Up Next with the new set!
+            setQueue((prev) => [
+              ...prev.filter((t) => t.pinned),
+              ...rest.map((t) => ({ ...t, pinned: false })),
+            ]);
+            await startTrackOnDualDeck(first, {
+              blend: playbackRef.current.isPlaying
+                ? Math.min(4, blendSecondsRef.current)
+                : 0,
+            });
+          } else if (
+            data.action === "replace_queue" &&
             Array.isArray(data.tracksQueued) &&
             data.tracksQueued.length > 0
           ) {
-            lastQueueMutationAtRef.current = Date.now();
-            if (data.action === "replace_queue") {
-              setQueue(data.tracksQueued);
-              setQueueDirty(true);
-            } else if (data.action === "play_tracks") {
-              setQueue(data.tracksQueued);
-              setQueueDirty(false);
-            } else {
-              setQueue((prev) => [...prev, ...(data.tracksQueued || [])]);
-            }
+            pushQueueUndoSnapshot(queueRef.current);
+            // Preserve Pinned tracks, cleanly replace DJ Up Next!
+            setQueue((prev) => [
+              ...prev.filter((t) => t.pinned),
+              ...(data.tracksQueued || []).map((t) => ({ ...t, pinned: false })),
+            ]);
+          } else if (
+            data.action === "queue_tracks" &&
+            Array.isArray(data.tracksQueued) &&
+            data.tracksQueued.length > 0
+          ) {
+            pushQueueUndoSnapshot(queueRef.current);
+            setQueue((prev) => [
+              ...prev,
+              ...(data.tracksQueued || []).map((t) => ({ ...t, pinned: false })),
+            ]);
           }
         }
 
-        setTimeout(() => refreshLibraryAndQueue(), 1100);
         return data;
       } catch (err) {
         const msg =
@@ -1754,31 +1342,30 @@ export const SpotifyProvider: React.FC<SpotifyProviderProps> = ({
       }
     },
     [
-      getValidAccessToken,
       togglePlayPause,
       skipNext,
       skipPrev,
       changeVolume,
-      getTargetDeviceId,
-      ensureSdkPlayingIfActive,
-      sdkReady,
+      undoQueueChange,
+      clearDjQueueOnly,
+      clearQueue,
+      pushQueueUndoSnapshot,
+      startTrackOnDualDeck,
+      getValidAccessToken,
+      buildKiteContextString,
       effectiveApiKey,
-      workspaceConfig.aiProvider,
-      workspaceConfig.nvidiaModel,
       workspaceConfig.nvidiaApiKey,
       workspaceConfig.geminiApiKey,
+      workspaceConfig.aiProvider,
+      workspaceConfig.nvidiaModel,
       workspaceConfig.geminiModel,
       voiceReplyEnabled,
-      djVoice,
-      rampVolume,
-      playTtsBlobReliably,
-      buildKiteContextString,
+      speakWithDucking,
       onShowToast,
-      refreshLibraryAndQueue,
     ]
   );
 
-  // Hands-free wake-word listener ("Hey Kite" / "Kite") + Push-to-Talk with volume ducking
+  // Hands-free wake-word listener ("Hey Kite") with silky Dual-Deck FM-radio ducking!
   const geminiKeyForVoice =
     workspaceConfig.geminiApiKey ||
     (effectiveApiKey.startsWith("AIza") ? effectiveApiKey : "");
@@ -1792,54 +1379,18 @@ export const SpotifyProvider: React.FC<SpotifyProviderProps> = ({
     heardPreview: voiceHeardPreview,
     triggerManualListen: triggerVoiceListen,
   } = useKiteVoiceDJ({
-    enabled: handsFreeEnabled && Boolean(auth?.accessToken) && !djSpeaking,
+    enabled: handsFreeEnabled && !djSpeaking,
     geminiApiKey: geminiKeyForVoice,
     onWakeDetected: () => {
-      // Cleanly pause playback on BOTH local SDK and remote Bluetooth/Spotify Connect devices while listening
-      if (playbackRef.current.isPlaying) {
-        pausedForVoiceRef.current = true;
-        preDuckVolumeRef.current = playbackRef.current.volumePercent;
-        const devId = getTargetDeviceId();
-        if (playerRef.current && devId === sdkDeviceIdRef.current && sdkReady) {
-          playerRef.current.togglePlay().catch(() => {
-            rampVolume(playbackRef.current.volumePercent, 10, 200).catch(() => {});
-          });
-        } else {
-          getValidAccessToken().then((t) => {
-            if (t) pauseSpotify(t, devId).catch(() => {});
-          });
-        }
-      }
+      // Smoothly duck Dual-Deck music to 16% while you talk (music stays alive underneath!)
+      engineRef.current?.setVoiceDucking(true).catch(() => {});
     },
     onCommandCaptured: async (cmd) => {
-      const res = await executeDJCommand(cmd);
-      // If DJ already started a new track/playlist or explicitly paused, don't resume the old song
-      if (
-        res.action === "play_tracks" ||
-        res.action === "play_playlist" ||
-        res.action === "pause"
-      ) {
-        pausedForVoiceRef.current = false;
-      }
+      await executeDJCommand(cmd);
     },
     onEndListeningWindow: () => {
-      if (pausedForVoiceRef.current) {
-        pausedForVoiceRef.current = false;
-        const devId = getTargetDeviceId();
-        if (playerRef.current && devId === sdkDeviceIdRef.current && sdkReady) {
-          if (!playbackRef.current.isPlaying) {
-            playerRef.current.togglePlay().catch(() => {});
-          }
-        } else {
-          getValidAccessToken().then((t) => {
-            if (t) playSpotify(t, { deviceId: devId }).catch(() => {});
-          });
-        }
-      }
-      if (preDuckVolumeRef.current !== null && playerRef.current) {
-        const restore = preDuckVolumeRef.current;
-        preDuckVolumeRef.current = null;
-        playerRef.current.setVolume(restore / 100).catch(() => {});
+      if (!djSpeaking) {
+        engineRef.current?.setVoiceDucking(false).catch(() => {});
       }
     },
     onError: (msg) => {
@@ -1848,21 +1399,15 @@ export const SpotifyProvider: React.FC<SpotifyProviderProps> = ({
     },
   });
 
-  // Media Session API: enables steering-wheel & lock-screen Play/Pause/Next/Previous buttons!
+  // Media Session API for steering-wheel & lock-screen controls
   useEffect(() => {
-    if (
-      typeof navigator === "undefined" ||
-      !("mediaSession" in navigator) ||
-      !auth?.accessToken
-    ) {
-      return;
-    }
+    if (typeof navigator === "undefined" || !("mediaSession" in navigator)) return;
     try {
       if (playback.track) {
         navigator.mediaSession.metadata = new MediaMetadata({
           title: playback.track.name,
           artist: playback.track.artists.join(", "),
-          album: playback.track.albumName || "kite player",
+          album: playback.track.albumName || "Kite Dual-Deck",
           artwork: playback.track.albumArt
             ? [{ src: playback.track.albumArt, sizes: "512x512", type: "image/jpeg" }]
             : [],
@@ -1877,25 +1422,14 @@ export const SpotifyProvider: React.FC<SpotifyProviderProps> = ({
       navigator.mediaSession.setActionHandler("pause", () => {
         if (playbackRef.current.isPlaying) togglePlayPause();
       });
-      navigator.mediaSession.setActionHandler("nexttrack", () => {
-        skipNext();
-      });
-      navigator.mediaSession.setActionHandler("previoustrack", () => {
-        skipPrev();
-      });
+      navigator.mediaSession.setActionHandler("nexttrack", () => skipNext());
+      navigator.mediaSession.setActionHandler("previoustrack", () => skipPrev());
     } catch {}
-  }, [
-    auth?.accessToken,
-    playback.track,
-    playback.isPlaying,
-    togglePlayPause,
-    skipNext,
-    skipPrev,
-  ]);
+  }, [playback.track, playback.isPlaying, togglePlayPause, skipNext, skipPrev]);
 
-  // Global Option+Space (Alt+Space) hotkey for instant zero-static HD audio Push-to-Talk DJ
+  // Global Option+Space hotkey for instant Push-to-Talk DJ
   useEffect(() => {
-    if (!auth?.accessToken || typeof window === "undefined") return;
+    if (typeof window === "undefined") return;
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.altKey && e.code === "Space" && !e.metaKey && !e.ctrlKey) {
         const tag = (e.target as HTMLElement | null)?.tagName?.toLowerCase();
@@ -1906,7 +1440,7 @@ export const SpotifyProvider: React.FC<SpotifyProviderProps> = ({
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [auth?.accessToken, triggerVoiceListen]);
+  }, [triggerVoiceListen]);
 
   const radioInterval = Math.max(
     2,
@@ -1917,197 +1451,36 @@ export const SpotifyProvider: React.FC<SpotifyProviderProps> = ({
     radioInterval - tracksPlayedSinceBreak
   );
 
-  // Track songs played in the current Radio Mode set
-  useEffect(() => {
-    const tr = playback.track;
-    if (!tr?.uri || !playback.isPlaying) return;
-    if (lastCountedRadioUriRef.current === tr.uri) return;
-    lastCountedRadioUriRef.current = tr.uri;
-    recentSetTracksRef.current = [
-      ...recentSetTracksRef.current.slice(-3),
-      { name: tr.name, artists: tr.artists.join(", ") },
-    ];
-    if (radioMode) {
-      setTracksPlayedSinceBreak((c) => c + 1);
-    }
-  }, [playback.track, playback.isPlaying, radioMode]);
-
-  // Execute an 8-10s personalized Kite Radio DJ break & transition cleanly into the next set
-  const triggerRadioBreakNow = useCallback(async () => {
-    if (radioBreakRunningRef.current || !authRef.current?.accessToken) return;
-    radioBreakRunningRef.current = true;
-    const finishedTrack = playbackRef.current.track;
-    const savedVol = playbackRef.current.volumePercent;
-    const wasPlaying = playbackRef.current.isPlaying;
-
-    try {
-      const token = await getValidAccessToken();
-      const devId = getTargetDeviceId();
-
-      // 1) Smoothly fade down & pause at the outro (works on BOTH Desktop SDK & Mobile Spotify Connect!)
-      if (wasPlaying) {
-        if (playerRef.current && devId === sdkDeviceIdRef.current && sdkReady) {
-          await rampVolume(savedVol, 12, 420);
-          await playerRef.current.togglePlay().catch(() => {});
-        } else if (token) {
-          await pauseSpotify(token, devId);
-        }
-      }
-
-      // 2) Generate personalized 8-10s radio script referencing the finished track + upcoming set
-      const scriptRes = await fetch("/api/spotify/radio-break", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          finishedTrack: finishedTrack
-            ? {
-                name: finishedTrack.name,
-                artists: finishedTrack.artists.join(", "),
-              }
-            : null,
-          recentTracks: recentSetTracksRef.current,
-          nextTracks: queueRef.current.slice(0, 3).map((t) => ({
-            name: t.name,
-            artists: t.artists.join(", "),
-          })),
-          kiteContext: buildKiteContextString(),
-          userName: authRef.current.user?.display_name || "",
-          customApiKey: effectiveApiKey,
-          aiProvider: workspaceConfig.aiProvider || "nvidia",
-          nvidiaModel: workspaceConfig.nvidiaModel || DEFAULT_NVIDIA_MODEL,
-        }),
-      });
-      const scriptData = await scriptRes.json().catch(() => ({}));
-      const script =
-        typeof scriptData.script === "string" && scriptData.script.trim()
-          ? scriptData.script.trim()
-          : "Wrapping up that run — keeping the vibes moving right into the next set.";
-
-      setLastDjMessage(script);
-      onShowToast(`📻 Kite Radio: ${script}`);
-
-      // 3) Stream the radio break via unlocked persistent audio / Web Audio API (works on iOS & Android!)
-      setDjSpeaking(true);
-      try {
-        const nvKey =
-          workspaceConfig.nvidiaApiKey ||
-          (effectiveApiKey.startsWith("nvapi-") ? effectiveApiKey : "");
-        const ttsRes = await fetch("/api/spotify/tts", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
-            text: script,
-            voice: djVoice,
-            nvidiaApiKey: nvKey,
-          }),
-        });
-        let playedAudio = false;
-        if (ttsRes.ok) {
-          const blob = await ttsRes.blob();
-          if (blob.size > 200) {
-            playedAudio = await playTtsBlobReliably(blob);
-          }
-        }
-        if (!playedAudio && typeof window !== "undefined" && "speechSynthesis" in window) {
-          await new Promise<void>((resolve) => {
-            try {
-              window.speechSynthesis.cancel();
-              const u = new SpeechSynthesisUtterance(script);
-              u.rate = 1.04;
-              const safety = setTimeout(resolve, 12000);
-              u.onend = () => {
-                clearTimeout(safety);
-                resolve();
-              };
-              u.onerror = () => {
-                clearTimeout(safety);
-                resolve();
-              };
-              window.speechSynthesis.speak(u);
-            } catch {
-              resolve();
-            }
-          });
-        }
-      } finally {
-        setDjSpeaking(false);
-      }
-
-      // 4) Reset counter & drop smoothly into the next track!
-      setTracksPlayedSinceBreak(0);
-      await skipNext();
-      if (playerRef.current && devId === sdkDeviceIdRef.current && sdkReady) {
-        await rampVolume(20, savedVol, 700);
-      }
-    } finally {
-      radioBreakRunningRef.current = false;
-    }
-  }, [
-    getValidAccessToken,
-    getTargetDeviceId,
-    sdkReady,
-    rampVolume,
-    playTtsBlobReliably,
-    buildKiteContextString,
-    effectiveApiKey,
-    workspaceConfig.aiProvider,
-    workspaceConfig.nvidiaModel,
-    workspaceConfig.nvidiaApiKey,
-    djVoice,
-    onShowToast,
-    skipNext,
-  ]);
-
-  // Automatic Radio Break every N songs (default 3) right as the Nth song wraps up!
-  useEffect(() => {
-    if (
-      !radioMode ||
-      !playback.isPlaying ||
-      !playback.track?.uri ||
-      playback.durationMs < 25_000 ||
-      tracksPlayedSinceBreak < radioInterval ||
-      radioBreakRunningRef.current ||
-      djBusy ||
-      djSpeaking
-    ) {
-      return;
-    }
-    const remainingMs = playback.durationMs - playback.positionMs;
-    const uri = playback.track.uri;
-    if (
-      remainingMs > 600 &&
-      remainingMs <= 3600 &&
-      radioBreakUriRef.current !== uri
-    ) {
-      radioBreakUriRef.current = uri;
-      triggerRadioBreakNow();
-    }
-  }, [
-    radioMode,
-    playback.isPlaying,
-    playback.track?.uri,
-    playback.positionMs,
-    playback.durationMs,
-    tracksPlayedSinceBreak,
-    radioInterval,
-    djBusy,
-    djSpeaking,
-    triggerRadioBreakNow,
-  ]);
-
   return (
     <SpotifyContext.Provider
       value={{
         auth,
-        isConnected: Boolean(auth?.accessToken),
-        isPremium,
-        sdkReady,
-        sdkDeviceId,
+        // Always ready immediately via Kite Dual-Deck (no forced Spotify login wall!)
+        isConnected: true,
+        isSpotifyLinked: Boolean(auth?.accessToken),
+        isPremium: true,
+        sdkReady: true,
+        sdkDeviceId: "kite-dual-deck",
+        activeDeck,
+        isCrossfading,
         playback,
-        devices,
+        devices: [
+          {
+            id: "kite-dual-deck",
+            name: `Kite Dual-Deck (Deck ${activeDeck})`,
+            type: "Computer",
+            is_active: true,
+            volume_percent: playback.volumePercent,
+          },
+        ],
         playlists,
         queue,
-        queueDirty,
+        queueDirty: false,
+        canUndoQueue: queueHistory.length > 0,
+        undoQueueChange,
+        togglePinQueueItem,
+        clearDjQueueOnly,
+        playQueueItemAt,
         likedTrackIds,
         djBusy,
         djSpeaking,

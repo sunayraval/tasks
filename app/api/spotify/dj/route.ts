@@ -15,30 +15,12 @@ import {
   type SpotifyTrack,
 } from "@/types/spotify";
 import {
-  createSpotifyPlaylistWithTracks,
-  getLikedTracks,
-  getPlaylistTracks,
-  getRecentlyPlayedTracks,
-  getSpotifyQueue,
-  getTrackDedupeKey,
-  getUserTopArtists,
-  getUserTopTracks,
-  nextSpotifyTrack,
-  pauseSpotify,
-  playSpotify,
-  prevSpotifyTrack,
-  queueSpotifyTrack,
-  saveSpotifyTrack,
-  searchSpotifyTracks,
-  setSpotifyRepeat,
-  setSpotifyShuffle,
-  setSpotifyVolume,
-} from "@/utils/spotify/api";
-import {
-  getLastFmSimilarArtists,
-  getLastFmSimilarTracks,
-  getLastFmTagTopTracks,
-} from "@/utils/spotify/discovery";
+  extractYouTubeVideoId,
+  getYouTubeMusicRadio,
+  resolveQueryToYouTubeTrack,
+  searchYouTubeMusic,
+} from "@/utils/music/youtube";
+import { getPlaylistTracks } from "@/utils/spotify/api";
 
 export const maxDuration = 45;
 
@@ -52,34 +34,32 @@ function tightenDJTransitionLine(raw: string): string {
   const sentences = clean.split(/(?<=[.!?])\s+/).filter(Boolean);
   let out = sentences[0] || clean;
   if (
-    out.length < 55 &&
+    out.length < 65 &&
     sentences[1] &&
-    out.length + sentences[1].length <= 125
+    out.length + sentences[1].length <= 155
   ) {
     out = `${out} ${sentences[1]}`;
   }
-  return out.length > 135 ? `${out.slice(0, 132).trim()}…` : out;
+  return out.length > 165 ? `${out.slice(0, 162).trim()}…` : out;
 }
 
-const RATIO_GUIDE: Record<SpotifyDJPreferences["discoveryRatio"], string> = {
-  familiar:
-    "80% core requested artist/familiar favorites + 20% closely related adjacent tracks.",
-  balanced:
-    "60% core requested vibe/artist + 30% fresh adjacent discovery + 10% throwback favorite.",
-  explorer:
-    "30% anchor vibe + 55% deep discovery & fresh adjacent artists + 15% wildcard deep-cuts.",
-};
+function getTrackKey(t: SpotifyTrack): string {
+  const name = (t.name || "")
+    .toLowerCase()
+    .replace(/\([^)]*\)|\[[^\]]*\]/g, "")
+    .replace(/[^a-z0-9]/g, "");
+  const artist = (t.artists?.[0] || "")
+    .toLowerCase()
+    .replace(/[^a-z0-9]/g, "");
+  return `${name}::${artist}`;
+}
 
 const ENERGY_ARC_GUIDE: Record<SpotifyDJPreferences["energyArc"], string> = {
   auto: "Match BPM & energy curve to the request and time of day.",
-  steady_focus:
-    "STEADY FOCUS: Consistent, hypnotic, low-distraction groove.",
-  build_up:
-    "BUILD-UP: Start smooth on track 1, progressively lift energy through track 6.",
-  peak_hype:
-    "PEAK HYPE: Open immediately with an iconic hook/drop and keep energy high.",
-  wind_down:
-    "WIND-DOWN: Start warm & mid-tempo, smoothly step down into chill atmospheric tracks.",
+  steady_focus: "STEADY FOCUS: Consistent, hypnotic, low-distraction groove.",
+  build_up: "BUILD-UP: Start smooth on track 1, progressively lift energy through track 6.",
+  peak_hype: "PEAK HYPE: Open immediately with an iconic hook/drop and keep energy high.",
+  wind_down: "WIND-DOWN: Start warm & mid-tempo, smoothly step down into chill atmospheric tracks.",
 };
 
 export async function POST(request: Request) {
@@ -87,14 +67,16 @@ export async function POST(request: Request) {
     const body = await request.json().catch(() => ({}));
     const prompt = String(body.prompt || "").trim();
     const spotifyAccessToken = String(body.spotifyAccessToken || "").trim();
-    const deviceId = body.deviceId ? String(body.deviceId) : null;
     const isCurrentlyPlaying = Boolean(body.isPlaying);
     const currentTrackName = String(body.currentTrackName || "").trim();
     const currentTrackId = String(body.currentTrackId || "").trim();
-    const deferPlayback = Boolean(body.deferPlayback);
+    const currentQueueSummary = String(body.currentQueueSummary || "").trim();
     const kiteContext = String(body.kiteContext || "").trim();
     const playlists: SpotifyPlaylist[] = Array.isArray(body.playlists)
       ? body.playlists
+      : [];
+    const recentTrackKeys: string[] = Array.isArray(body.recentTrackKeys)
+      ? body.recentTrackKeys.slice(-30)
       : [];
     const history: SpotifyDJTurn[] = Array.isArray(body.history)
       ? body.history.slice(-6)
@@ -114,6 +96,14 @@ export async function POST(request: Request) {
         ? body.sessionFeedback.completed.slice(-8)
         : [],
     };
+
+    if (!prompt) {
+      return NextResponse.json(
+        { success: false, action: "error", message: "Empty DJ request", error: "Empty" } satisfies SpotifyDJResponse,
+        { status: 400 }
+      );
+    }
+
     const customApiKey = String(body.customApiKey || "").trim();
     const bodyNvidiaKey = String(body.nvidiaApiKey || "").trim();
     const bodyGeminiKey = String(body.geminiApiKey || "").trim();
@@ -141,29 +131,12 @@ export async function POST(request: Request) {
         ? "gemini"
         : body.aiProvider === "nvidia" && nvidiaKey
         ? "nvidia"
-        : geminiKey && !nvidiaKey
+        : geminiKey
         ? "gemini"
         : "nvidia";
 
     const nvidiaModel = String(body.nvidiaModel || DEFAULT_NVIDIA_MODEL);
-    const geminiModel = String(body.geminiModel || "flash");
-
-    if (!prompt) {
-      return NextResponse.json(
-        { success: false, error: "Empty DJ request" },
-        { status: 400 }
-      );
-    }
-    if (!spotifyAccessToken) {
-      return NextResponse.json(
-        { success: false, error: "Spotify is not connected." },
-        { status: 401 }
-      );
-    }
-
-    const lastFmKey =
-      (djPrefs.lastFmApiKey || "").trim() ||
-      (process.env.LASTFM_API_KEY || "").trim();
+    const geminiModel = String(body.geminiModel || "lite");
 
     if (!nvidiaKey && !geminiKey) {
       return NextResponse.json(
@@ -171,43 +144,27 @@ export async function POST(request: Request) {
           success: false,
           action: "error",
           message:
-            "Add your AI API key (NVIDIA NIM or Gemini) in Settings to use Kite DJ.",
+            "Add your AI API key (Gemini or NVIDIA NIM) in Settings to use Kite DJ.",
           error: "Missing AI API key",
         } satisfies SpotifyDJResponse,
         { status: 400 }
       );
     }
 
-    // 1) Pre-fetch Anti-Recency blocklist (last 25 recently played tracks)
-    const recentUris = new Set<string>();
-    const recentKeys = new Set<string>();
-    if (djPrefs.antiRecencyEnabled) {
-      const recentList = await getRecentlyPlayedTracks(
-        spotifyAccessToken,
-        25
-      ).catch(() => []);
-      for (const r of recentList) {
-        recentUris.add(r.uri);
-        recentKeys.add(getTrackDedupeKey(r));
-      }
-    }
-
-    // Verified track catalog discovered by tools during this turn
+    const recentKeySet = new Set<string>(recentTrackKeys);
     const trackCatalog = new Map<string, SpotifyTrack>();
     const registerTracks = (list: SpotifyTrack[]) => {
       for (const t of list) {
         trackCatalog.set(t.uri, t);
+        if (t.youtubeId) {
+          trackCatalog.set(t.youtubeId, t);
+          trackCatalog.set(`yt:${t.youtubeId}`, t);
+        }
       }
     };
 
-    const isRecentlyPlayed = (track: SpotifyTrack): boolean =>
-      recentUris.has(track.uri) || recentKeys.has(getTrackDedupeKey(track));
-
-    let lastAction = "none";
-    let playbackFailed = false;
-    let nowPlayingTrack: SpotifyTrack | undefined;
-    let pendingTransition: SpotifyPendingTransition | null = null;
-    const queuedTracksList: SpotifyTrack[] = [];
+    const isRecentlyPlayed = (t: SpotifyTrack) =>
+      recentKeySet.has(t.uri) || recentKeySet.has(getTrackKey(t));
 
     const dedupeUris = (
       uris: string[],
@@ -221,7 +178,7 @@ export async function POST(request: Request) {
       for (const uri of uris) {
         const track = trackCatalog.get(uri);
         if (!track) continue;
-        const key = getTrackDedupeKey(track);
+        const key = getTrackKey(track);
         if (seenUris.has(track.uri) || seenKeys.has(key)) continue;
         seenUris.add(track.uri);
         seenKeys.add(key);
@@ -235,28 +192,32 @@ export async function POST(request: Request) {
           fallbackRecent.push(track);
           continue;
         }
-        out.push(track);
+        out.push({ ...track, pinned: false });
       }
-      return out.length > 0 ? out : fallbackRecent;
+      return out.length > 0 ? out : fallbackRecent.map((t) => ({ ...t, pinned: false }));
     };
 
-    // Streamlined 5-tool set (+ optional Last.fm tool only when configured)
-    // NOTE: No Zod .min()/.max() on schemas so @ai-sdk/google@1.0.0 NEVER fails Gemini OpenAPI validation!
+    let lastAction = "none";
+    let nowPlayingTrack: SpotifyTrack | undefined;
+    let pendingTransition: SpotifyPendingTransition | null = null;
+    const queuedTracksList: SpotifyTrack[] = [];
+    let volumeTarget: number | undefined;
+
+    // 5 crisp tools — NO Zod .min()/.max() constraints so @ai-sdk/google@1.0.0 NEVER rejects schemas!
     const tools: Record<string, CoreTool> = {
-      search_tracks: tool({
+      search_music: tool({
         description:
-          "Search Spotify for real tracks by artist, song name, or vibe/genre (max 10 results). Always use URIs returned here.",
+          "Search YouTube Music for real songs by artist, song name, or vibe/genre. Returns real yt:<videoId> URIs.",
         parameters: z.object({
           query: z
             .string()
-            .describe("Search query (e.g. 'John Summit', 'Dom Dolla', 'melodic house')"),
+            .describe("Song, artist, or genre query (e.g. 'John Summit Where You Are', 'Fred again', 'late night melodic house')"),
           limit: z.number().optional(),
         }),
         execute: async ({ query, limit = 8 }) => {
-          const results = await searchSpotifyTracks(
-            spotifyAccessToken,
+          const results = await searchYouTubeMusic(
             query,
-            Math.min(10, Math.max(1, limit))
+            Math.min(15, Math.max(1, Math.round(limit)))
           );
           registerTracks(results);
           return {
@@ -272,111 +233,53 @@ export async function POST(request: Request) {
         },
       }),
 
-      get_library: tool({
+      get_similar_tracks: tool({
         description:
-          "Inspect the listener's Spotify library/taste: 'top_taste' (top artists & tracks), 'forgotten_throwbacks' (long-term favorites not played recently), 'playlist_dna' (top artists & sample tracks in a playlist_id), 'liked' (Liked Songs), or 'queue' (current track & Up Next).",
+          "Query YouTube Music's real Radio similarity graph to find genuinely similar songs by vibe, energy, and listening overlap (NOT title keywords!). Pass either a video_id/uri (like the current track) OR song_title + artist.",
         parameters: z.object({
-          mode: z.enum([
-            "top_taste",
-            "forgotten_throwbacks",
-            "playlist_dna",
-            "liked",
-            "queue",
-          ]),
-          playlist_id: z
+          video_id: z
             .string()
             .optional()
-            .describe("Required only when mode is 'playlist_dna'"),
+            .describe("Seed yt:<videoId> or 11-char videoId (use current track ID for 'more like this')"),
+          song_title: z.string().optional(),
+          artist: z.string().optional(),
+          limit: z.number().optional(),
         }),
-        execute: async ({ mode, playlist_id }) => {
-          if (mode === "top_taste") {
-            const [topTracks, topArtists] = await Promise.all([
-              getUserTopTracks(spotifyAccessToken, 12, "medium_term"),
-              getUserTopArtists(spotifyAccessToken, 8, "medium_term"),
-            ]);
-            registerTracks(topTracks);
-            return {
-              top_artists: topArtists.map((a) => a.name),
-              top_tracks: topTracks.map((t) => ({
-                uri: t.uri,
-                name: t.name,
-                artists: t.artists.join(", "),
-                recentlyPlayed: isRecentlyPlayed(t),
-              })),
-            };
-          }
-          if (mode === "forgotten_throwbacks") {
-            const [longTerm, shortTerm] = await Promise.all([
-              getUserTopTracks(spotifyAccessToken, 20, "long_term"),
-              getUserTopTracks(spotifyAccessToken, 15, "short_term"),
-            ]);
-            const shortKeys = new Set(shortTerm.map(getTrackDedupeKey));
-            const forgotten = longTerm.filter(
-              (t) => !shortKeys.has(getTrackDedupeKey(t)) && !isRecentlyPlayed(t)
-            );
-            registerTracks(forgotten);
-            return {
-              throwbacks: forgotten.slice(0, 10).map((t) => ({
-                uri: t.uri,
-                name: t.name,
-                artists: t.artists.join(", "),
-              })),
-            };
-          }
-          if (mode === "playlist_dna" && playlist_id) {
-            const tracks = await getPlaylistTracks(
-              spotifyAccessToken,
-              playlist_id,
-              25
-            );
-            registerTracks(tracks);
-            const artistCounts = new Map<string, number>();
-            for (const t of tracks) {
-              for (const a of t.artists) {
-                artistCounts.set(a, (artistCounts.get(a) || 0) + 1);
-              }
+        execute: async ({ video_id, song_title, artist, limit = 14 }) => {
+          let vid = extractYouTubeVideoId(video_id);
+          if (!vid && song_title) {
+            const resolved = await resolveQueryToYouTubeTrack(song_title, artist);
+            if (resolved) {
+              registerTracks([resolved]);
+              vid = resolved.youtubeId || null;
             }
-            const topArtists = Array.from(artistCounts.entries())
-              .sort((a, b) => b[1] - a[1])
-              .slice(0, 8)
-              .map(([name]) => name);
-            return {
-              top_artists: topArtists,
-              sample_tracks: tracks.slice(0, 10).map((t) => ({
-                uri: t.uri,
-                name: t.name,
-                artists: t.artists.join(", "),
-                recentlyPlayed: isRecentlyPlayed(t),
-              })),
-            };
           }
-          if (mode === "liked") {
-            const liked = await getLikedTracks(spotifyAccessToken, 15);
-            registerTracks(liked);
-            return {
-              liked: liked.map((t) => ({
-                uri: t.uri,
-                name: t.name,
-                artists: t.artists.join(", "),
-                recentlyPlayed: isRecentlyPlayed(t),
-              })),
-            };
+          if (!vid && currentTrackId) {
+            vid = extractYouTubeVideoId(currentTrackId);
           }
-          const q = await getSpotifyQueue(spotifyAccessToken);
-          if (q.current) registerTracks([q.current]);
-          registerTracks(q.queue);
+          if (!vid && currentTrackName) {
+            const resolved = await resolveQueryToYouTubeTrack(currentTrackName);
+            if (resolved) {
+              registerTracks([resolved]);
+              vid = resolved.youtubeId || null;
+            }
+          }
+          if (!vid) {
+            return { count: 0, error: "Could not resolve seed song for radio." };
+          }
+          const radio = await getYouTubeMusicRadio(
+            vid,
+            Math.min(20, Math.max(4, Math.round(limit)))
+          );
+          registerTracks(radio);
           return {
-            currently_playing: q.current
-              ? {
-                  uri: q.current.uri,
-                  name: q.current.name,
-                  artists: q.current.artists.join(", "),
-                }
-              : null,
-            up_next: q.queue.slice(0, 8).map((t) => ({
+            seed_video_id: vid,
+            count: radio.length,
+            similar_tracks: radio.map((t) => ({
               uri: t.uri,
               name: t.name,
               artists: t.artists.join(", "),
+              recentlyPlayed: isRecentlyPlayed(t),
             })),
           };
         },
@@ -384,97 +287,41 @@ export async function POST(request: Request) {
 
       play_music: tool({
         description:
-          "Play curated Spotify track URIs (track_uris: 1–10 URIs, first plays immediately, rest load into Up Next) OR play a playlist/album directly (context_uri).",
+          "Start playing a curated list of real yt:<videoId> URIs immediately on the Dual-Deck player (track 1 crossfades in now, remaining tracks become DJ Up Next). Pass 6–8 sequenced tracks for sets/vibes!",
         parameters: z.object({
-          track_uris: z.array(z.string()).optional(),
-          context_uri: z
-            .string()
-            .optional()
-            .describe("Exact spotify:playlist:... or spotify:album:... URI"),
+          track_uris: z.array(z.string()),
           allow_recently_played: z.boolean().optional(),
         }),
-        execute: async ({
-          track_uris,
-          context_uri,
-          allow_recently_played = false,
-        }) => {
-          if (context_uri && context_uri.startsWith("spotify:")) {
-            if (deferPlayback) {
-              lastAction = "play_playlist";
-              pendingTransition = {
-                type: "play_playlist",
-                contextUri: context_uri,
-              };
-              return { success: true, deferred_for_dj_intro: true };
-            }
-            const played = await playSpotify(spotifyAccessToken, {
-              deviceId,
-              contextUri: context_uri,
-            });
-            if (!played) {
-              playbackFailed = true;
-              return {
-                success: false,
-                error: "No active Spotify device available.",
-              };
-            }
-            lastAction = "play_playlist";
-            return { success: true };
-          }
-
+        execute: async ({ track_uris, allow_recently_played = false }) => {
           let tracks = dedupeUris(
-            (track_uris || []).slice(0, 10),
+            (track_uris || []).slice(0, 12),
             allow_recently_played
           );
           if (tracks.length === 0) {
             return {
               success: false,
-              error: "Pass exact spotify:track:... URIs returned by search_tracks or get_library.",
+              error: "Pass exact yt:... URIs returned by search_music or get_similar_tracks.",
             };
           }
-          // If the DJ passed fewer than 6 tracks for a set/vibe request, pad from discovered catalog
-          // so Spotify's Up Next queue is always genuinely rebuilt with fresh matching tracks!
+          // If only 1–2 tracks were passed and we have more discovered tracks in catalog, pad to 6 so Up Next is rich!
           if (tracks.length < 6 && trackCatalog.size > tracks.length) {
-            const extraUris = Array.from(trackCatalog.keys());
-            const combined = dedupeUris(
+            const extraUris = Array.from(trackCatalog.values()).map((t) => t.uri);
+            tracks = dedupeUris(
               [...tracks.map((t) => t.uri), ...extraUris],
               allow_recently_played
-            );
-            tracks = combined.slice(0, 6);
+            ).slice(0, 6);
           }
 
-          if (deferPlayback) {
-            lastAction = "play_tracks";
-            nowPlayingTrack = tracks[0];
-            queuedTracksList.length = 0;
-            queuedTracksList.push(...tracks.slice(1));
-            pendingTransition = {
-              type: "play_tracks",
-              uris: tracks.map((t) => t.uri),
-            };
-            return {
-              success: true,
-              deferred_for_dj_intro: true,
-              now_playing: `${tracks[0].name} — ${tracks[0].artists.join(", ")}`,
-              up_next_count: tracks.length - 1,
-            };
-          }
-
-          const played = await playSpotify(spotifyAccessToken, {
-            deviceId,
-            uris: tracks.map((t) => t.uri),
-          });
-          if (!played) {
-            playbackFailed = true;
-            return {
-              success: false,
-              error: "No active Spotify device available.",
-            };
-          }
           lastAction = "play_tracks";
           nowPlayingTrack = tracks[0];
           queuedTracksList.length = 0;
           queuedTracksList.push(...tracks.slice(1));
+          pendingTransition = {
+            type: "play_tracks",
+            uris: tracks.map((t) => t.uri),
+            tracks,
+          };
+
           return {
             success: true,
             now_playing: `${tracks[0].name} — ${tracks[0].artists.join(", ")}`,
@@ -485,122 +332,54 @@ export async function POST(request: Request) {
 
       queue_music: tool({
         description:
-          "Add real Spotify track URIs to Up Next without interrupting the current song. Set replace_queue: true when the listener asks to clear/replace the queue or play 'more like this' up next.",
+          "Update the Up Next queue without interrupting the currently playing song. Set replace_dj_queue: true to replace all unpinned DJ Up Next tracks (preserves user's Pinned songs!).",
         parameters: z.object({
           track_uris: z.array(z.string()),
-          replace_queue: z
+          replace_dj_queue: z
             .boolean()
             .optional()
-            .describe(
-              "Set true to clear existing Up Next and replace it with these curated tracks."
-            ),
+            .describe("Set true to replace the unpinned DJ Up Next queue (e.g. 'more like this', 'change the queue')."),
           allow_recently_played: z.boolean().optional(),
         }),
         execute: async ({
           track_uris,
-          replace_queue = false,
+          replace_dj_queue = true,
           allow_recently_played = false,
         }) => {
           let tracks = dedupeUris(
-            (track_uris || []).slice(0, 10),
+            (track_uris || []).slice(0, 12),
             allow_recently_played
           );
           if (tracks.length === 0) {
             return {
               success: false,
-              error: "Pass exact spotify:track:... URIs returned by search_tracks or get_library.",
+              error: "Pass exact yt:... URIs returned by search_music or get_similar_tracks.",
             };
           }
-          if (replace_queue && tracks.length < 6 && trackCatalog.size > tracks.length) {
-            const extraUris = Array.from(trackCatalog.keys());
+          if (replace_dj_queue && tracks.length < 6 && trackCatalog.size > tracks.length) {
+            const extraUris = Array.from(trackCatalog.values()).map((t) => t.uri);
             tracks = dedupeUris(
               [...tracks.map((t) => t.uri), ...extraUris],
               allow_recently_played
             ).slice(0, 6);
           }
 
-          // When replacing Up Next while a song is already playing, push every new track to Spotify's
-          // manual Up Next queue (which jumps ahead of old context tracks on native Desktop/iPhone too!)
-          // AND replace Kite's local Up Next queue.
-          if (replace_queue && isCurrentlyPlaying) {
-            for (let i = 0; i < tracks.length; i++) {
-              await queueSpotifyTrack(
-                spotifyAccessToken,
-                tracks[i].uri,
-                deviceId
-              );
-            }
-            lastAction = "replace_queue";
-            queuedTracksList.length = 0;
-            queuedTracksList.push(...tracks);
-            return {
-              success: true,
-              replaced_queue: true,
-              up_next_count: tracks.length,
-              next_up: `${tracks[0].name} — ${tracks[0].artists.join(", ")}`,
-            };
-          }
-
-          const firstOk = await queueSpotifyTrack(
-            spotifyAccessToken,
-            tracks[0].uri,
-            deviceId
-          );
-          if (!firstOk) {
-            if (deferPlayback) {
-              lastAction = "play_tracks";
-              nowPlayingTrack = tracks[0];
-              queuedTracksList.length = 0;
-              queuedTracksList.push(...tracks.slice(1));
-              pendingTransition = {
-                type: "play_tracks",
-                uris: tracks.map((t) => t.uri),
-              };
-              return {
-                success: true,
-                deferred_for_dj_intro: true,
-                now_playing: `${tracks[0].name} — ${tracks[0].artists.join(", ")}`,
-              };
-            }
-            const started = await playSpotify(spotifyAccessToken, {
-              deviceId,
-              uris: tracks.map((t) => t.uri),
-            });
-            if (!started) {
-              playbackFailed = true;
-              return {
-                success: false,
-                error: "No active Spotify device available.",
-              };
-            }
-            lastAction = "play_tracks";
-            nowPlayingTrack = tracks[0];
-            queuedTracksList.length = 0;
-            queuedTracksList.push(...tracks.slice(1));
-            return {
-              success: true,
-              started_playback: true,
-              now_playing: `${tracks[0].name} — ${tracks[0].artists.join(", ")}`,
-            };
-          }
-          let queuedCount = 1;
-          for (let i = 1; i < tracks.length; i++) {
-            const ok = await queueSpotifyTrack(
-              spotifyAccessToken,
-              tracks[i].uri,
-              deviceId
-            );
-            if (ok) queuedCount++;
-          }
-          lastAction = "queue_tracks";
+          lastAction = replace_dj_queue ? "replace_queue" : "queue_tracks";
+          queuedTracksList.length = 0;
           queuedTracksList.push(...tracks);
-          return { success: true, queued_count: queuedCount };
+
+          return {
+            success: true,
+            action: lastAction,
+            up_next_count: tracks.length,
+            next_up: `${tracks[0].name} — ${tracks[0].artists.join(", ")}`,
+          };
         },
       }),
 
       player_action: tool({
         description:
-          "Control playback or library: pause, resume, next, previous, volume (0-100), shuffle, repeat, clear_queue, like (save current track), or create_playlist.",
+          "Control playback or queue: pause, resume, next, previous, volume (0-100), clear_dj_queue (clears unpinned DJ tracks), clear_all_queue (clears everything including pinned), or undo_queue (reverts last queue change).",
         parameters: z.object({
           action: z.enum([
             "pause",
@@ -608,118 +387,49 @@ export async function POST(request: Request) {
             "next",
             "previous",
             "volume",
-            "shuffle",
-            "repeat",
-            "clear_queue",
-            "like",
-            "create_playlist",
+            "clear_dj_queue",
+            "clear_all_queue",
+            "undo_queue",
           ]),
           volume: z.number().optional(),
-          shuffle: z.boolean().optional(),
-          repeat: z.enum(["off", "track", "context"]).optional(),
-          playlist_name: z.string().optional(),
-          track_uris: z.array(z.string()).optional(),
         }),
-        execute: async ({
-          action,
-          volume,
-          shuffle,
-          repeat,
-          playlist_name,
-          track_uris,
-        }) => {
+        execute: async ({ action, volume }) => {
           lastAction = action;
-          if (action === "pause") {
-            await pauseSpotify(spotifyAccessToken, deviceId);
-            return { success: true };
-          }
-          if (action === "resume") {
-            const ok = await playSpotify(spotifyAccessToken, { deviceId });
-            if (!ok) playbackFailed = true;
-            return { success: ok };
-          }
-          if (action === "next") {
-            await nextSpotifyTrack(spotifyAccessToken, deviceId);
-            return { success: true };
-          }
-          if (action === "previous") {
-            await prevSpotifyTrack(spotifyAccessToken, deviceId);
-            return { success: true };
-          }
           if (action === "volume") {
-            const v = Math.min(100, Math.max(0, Math.round(volume ?? 50)));
-            await setSpotifyVolume(spotifyAccessToken, v, deviceId);
-            return { success: true, volume: v };
+            volumeTarget = Math.min(100, Math.max(0, Math.round(volume ?? 60)));
+            return { success: true, volume: volumeTarget };
           }
-          if (action === "shuffle") {
-            await setSpotifyShuffle(spotifyAccessToken, Boolean(shuffle), deviceId);
-            return { success: true };
-          }
-          if (action === "repeat") {
-            const rep =
-              repeat === "track" || repeat === "context" ? repeat : "off";
-            await setSpotifyRepeat(spotifyAccessToken, rep, deviceId);
-            return { success: true };
-          }
-          if (action === "clear_queue") {
-            queuedTracksList.length = 0;
-            return { success: true, cleared: true };
-          }
-          if (action === "like") {
-            if (!currentTrackId) {
-              return { success: false, error: "No track is currently playing." };
-            }
-            const ok = await saveSpotifyTrack(spotifyAccessToken, currentTrackId);
-            return { success: ok, track: currentTrackName || currentTrackId };
-          }
-          const valid = (track_uris || []).filter((u) =>
-            u.startsWith("spotify:track:")
-          );
-          if (!playlist_name || valid.length === 0) {
-            return {
-              success: false,
-              error: "Provide playlist_name and valid spotify:track: URIs.",
-            };
-          }
-          const created = await createSpotifyPlaylistWithTracks(
-            spotifyAccessToken,
-            playlist_name,
-            "Curated by Kite DJ",
-            valid
-          );
-          return created.ok
-            ? { success: true, playlist_name: created.name, count: valid.length }
-            : { success: false, error: "Could not create playlist." };
+          return { success: true, action };
         },
       }),
     };
 
-    // Only expose Last.fm tool when API key is actually configured (saves tokens & prevents wasted tool calls!)
-    if (lastFmKey) {
-      tools.find_similar_music = tool({
+    // Optional Spotify playlist inspector ONLY when Spotify is connected & playlists exist
+    if (spotifyAccessToken && playlists.length > 0) {
+      tools.inspect_spotify_playlist = tool({
         description:
-          "Query Last.fm to discover similar artists, similar tracks, or top tracks for a sub-genre tag. Then use search_tracks to resolve Spotify URIs.",
+          "Read tracks from one of the listener's imported Spotify playlists so you can play it or build a fresh set matching its DNA.",
         parameters: z.object({
-          artist: z.string().optional(),
-          track: z.string().optional(),
-          tag: z.string().optional(),
+          playlist_id: z.string(),
         }),
-        execute: async ({ artist, track, tag }) => {
-          const [simTracks, simArtists, tagTracks] = await Promise.all([
-            artist && track
-              ? getLastFmSimilarTracks(artist, track, lastFmKey, 8)
-              : Promise.resolve([]),
-            artist
-              ? getLastFmSimilarArtists(artist, lastFmKey, 6)
-              : Promise.resolve([]),
-            tag
-              ? getLastFmTagTopTracks(tag, lastFmKey, 8)
-              : Promise.resolve([]),
-          ]);
+        execute: async ({ playlist_id }) => {
+          const spTracks = await getPlaylistTracks(spotifyAccessToken, playlist_id, 15);
+          const artistCounts = new Map<string, number>();
+          for (const t of spTracks) {
+            for (const a of t.artists) {
+              artistCounts.set(a, (artistCounts.get(a) || 0) + 1);
+            }
+          }
+          const topArtists = Array.from(artistCounts.entries())
+            .sort((a, b) => b[1] - a[1])
+            .slice(0, 8)
+            .map(([name]) => name);
           return {
-            similar_tracks: simTracks,
-            similar_artists: simArtists,
-            tag_top_tracks: tagTracks,
+            top_artists: topArtists,
+            sample_tracks: spTracks.slice(0, 8).map((t) => ({
+              name: t.name,
+              artists: t.artists.join(", "),
+            })),
           };
         },
       });
@@ -728,23 +438,23 @@ export async function POST(request: Request) {
     const playlistContext =
       playlists.length > 0
         ? playlists
-            .slice(0, 20)
-            .map((p) => `- "${p.name}" (id: ${p.id}, uri: ${p.uri})`)
+            .slice(0, 15)
+            .map((p) => `- "${p.name}" (id: ${p.id})`)
             .join("\n")
-        : "(none loaded)";
+        : "";
 
     const feedbackLines: string[] = [];
     if (djPrefs.useSkipFeedback) {
       if (sessionFeedback.skipped.length > 0) {
         feedbackLines.push(
-          `- SKIPPED (<20s, AVOID): ${sessionFeedback.skipped
+          `- SKIPPED / REMOVED (AVOID these artists/vibe): ${sessionFeedback.skipped
             .map((t) => `${t.name} (${t.artists})`)
             .join(", ")}`
         );
       }
       if (sessionFeedback.liked.length > 0) {
         feedbackLines.push(
-          `- LIKED THIS SESSION: ${sessionFeedback.liked
+          `- PINNED / LIKED (LEAN INTO this vibe): ${sessionFeedback.liked
             .map((t) => `${t.name} (${t.artists})`)
             .join(", ")}`
         );
@@ -758,46 +468,43 @@ export async function POST(request: Request) {
             .join("\n")}`
         : "";
 
-    const systemPrompt = `You are Kite DJ — a sharp, conversational, elite Spotify DJ who actually listens and follows complex instructions.
+    const systemPrompt = `You are Kite DJ — a sharp, warm, fast music curator running a Dual-Deck YouTube Music player with true crossfading and a Pinned vs DJ Up Next queue.
 
-CONTEXT:
-- Now Playing: ${currentTrackName || "nothing"} (isPlaying: ${isCurrentlyPlaying})
-${djPrefs.useKiteContext && kiteContext ? `- Schedule/Time: ${kiteContext}` : ""}
-- Playlists:
-${playlistContext}${
+LIVE CONTEXT:
+- Now Playing: ${currentTrackName || "nothing"} (id: ${currentTrackId || "none"}, isPlaying: ${isCurrentlyPlaying})
+${currentQueueSummary ? `- Current Queue: ${currentQueueSummary}` : "- Current Queue: empty"}
+${djPrefs.useKiteContext && kiteContext ? `- Schedule/Time: ${kiteContext}` : ""}${
+      playlistContext ? `\n- Spotify Playlists:\n${playlistContext}` : ""
+    }${
       feedbackLines.length > 0 ? `\nFEEDBACK:\n${feedbackLines.join("\n")}` : ""
     }${historyContext}
 
 TUNER:
-- Mix: ${RATIO_GUIDE[djPrefs.discoveryRatio]}
 - Arc: ${ENERGY_ARC_GUIDE[djPrefs.energyArc]}
-- Anti-Recency: ${
-      djPrefs.antiRecencyEnabled
-        ? "ON — avoid `recentlyPlayed: true` unless explicitly requested."
-        : "OFF"
-    }${
+- Anti-Recency: ${djPrefs.antiRecencyEnabled ? "ON — avoid recentlyPlayed: true unless asked." : "OFF"}${
       djPrefs.customPersonaNote?.trim()
         ? `\n- Personal Rule: ${djPrefs.customPersonaNote.trim()}`
         : ""
     }
 
-HOW TO RESPOND:
-1. **CASUAL CHAT & QUESTIONS (NO MUSIC ACTION):**
-   - If the listener is just greeting you ("hi", "yo", "what's up", "how are you"), chatting casually, or asking a question ("what song is this?", "who's singing?", "what's in my queue?"):
-   - **DO NOT call \`play_music\` or \`queue_music\`!** Never search Spotify for "hi" or hijack their music.
-   - Only call \`get_library\` if you need to check their queue/taste to answer their question. Reply naturally like a chill radio DJ friend.
-2. **COMPLEX DJ & CURATION REQUESTS:**
-   - **"Play more music like this" / "clear the queue and add songs like this"**: Look at \`Now Playing\`, run 2–3 \`search_tracks\` calls across *complementary/similar artists and sub-genres* (not just the same artist!), pick 6–8 fresh non-recent tracks, and call:
-     - \`queue_music({ track_uris, replace_queue: true })\` if a song is currently playing and they want to keep it going with a brand-new Up Next queue, OR
-     - \`play_music({ track_uris })\` if they want to switch right now (which also replaces the queue).
-   - **"Vibe of my [X] playlist (but fresh)"**: Call \`get_library({ mode: "playlist_dna", playlist_id })\`, then search for *new* tracks by those artists & adjacent collaborators, and play/replace queue.
-   - **"Clear the queue"**: Call \`player_action({ action: "clear_queue" })\`.
-   - **Play a listed playlist directly**: Call \`play_music({ context_uri })\`.
-   - Always use REAL \`spotify:track:...\` URIs returned by \`search_tracks\` or \`get_library\`. Never invent URIs!
-3. **SPOKEN STYLE:**
-   - Reply in 1–2 punchy, natural spoken sentences (10–24 words max), zero markdown, zero bullet lists.`;
+HOW TO BEHAVE:
+1. **CASUAL CHAT & QUESTIONS (ZERO MUSIC ACTION):**
+   - If the listener says "hi", "yo", "what's up", "how are you", asks "what song is this?", "what's in my queue?", or just chats:
+   - **DO NOT call \`play_music\` or \`queue_music\`!** Reply naturally like a cool radio host friend (1–2 short spoken sentences).
+2. **SIMILARITY & "MORE LIKE THIS" (USE REAL RADIO GRAPH!):**
+   - Whenever the user asks for *"more music like this"*, *"songs like [X]"*, or *"match this vibe"*:
+   - **ALWAYS call \`get_similar_tracks\`** (which queries YouTube Music's real similarity graph — NEVER just search the song title!).
+   - Pick 6–8 fresh, diverse tracks from \`similar_tracks\` (don't repeat the same artist 4 times!) and call:
+     - \`queue_music({ track_uris, replace_dj_queue: true })\` if a song is already playing and they want to keep it going with a fresh Up Next queue, OR
+     - \`play_music({ track_uris })\` if they want to switch right now!
+3. **GENRE / MOOD / ARTIST SETS:**
+   - Call \`search_music\` for a seed track/artist, then optionally \`get_similar_tracks\` on the best match so you get a real, cohesive 6–8 song mix — then call \`play_music({ track_uris })\` or \`queue_music({ track_uris, replace_dj_queue: true })\`!
+4. **QUEUE CONTROLS & UNDO:**
+   - "undo" / "go back to my old queue" → \`player_action({ action: "undo_queue" })\`
+   - "clear the queue" → \`player_action({ action: "clear_dj_queue" })\` (or \`clear_all_queue\` if they say "clear everything including pinned")
+5. **SPOKEN STYLE:**
+   - 1–2 crisp, natural spoken sentences (10–22 words max). Zero markdown, zero bullet points.`;
 
-    // Detect if the prompt is actually asking to play/queue/curate music (vs casual chat like "hi")
     const looksLikePlaybackRequest =
       /\b(play|put on|spin|queue|up next|more like|similar to|songs like|music like|vibe of|build a set|drop some|throw on|switch to)\b/i.test(
         prompt
@@ -821,10 +528,10 @@ HOW TO RESPOND:
             system: systemPrompt,
             prompt,
             tools,
-            maxSteps: 7,
+            maxSteps: 6,
             temperature: 0.45,
-            maxTokens: 1000,
-            abortSignal: AbortSignal.timeout(25000),
+            maxTokens: 900,
+            abortSignal: AbortSignal.timeout(22000),
           });
           finalMessage = tightenDJTransitionLine(res.text || "");
           succeeded = true;
@@ -859,16 +566,15 @@ HOW TO RESPOND:
             system: systemPrompt,
             prompt,
             tools,
-            maxSteps: 7,
+            maxSteps: 6,
             temperature: 0.45,
-            maxTokens: 1000,
-            abortSignal: AbortSignal.timeout(25000),
+            maxTokens: 900,
+            abortSignal: AbortSignal.timeout(22000),
           });
           finalMessage = tightenDJTransitionLine(res.text || "");
           succeeded = true;
           if (
             lastAction !== "none" ||
-            playbackFailed ||
             (!looksLikePlaybackRequest && finalMessage.length > 0)
           ) {
             return true;
@@ -886,47 +592,47 @@ HOW TO RESPOND:
 
     if (preferredProvider === "gemini") {
       const ok = await runGemini();
-      if (!ok && nvidiaKey) {
-        await runNvidia();
-      }
+      if (!ok && nvidiaKey) await runNvidia();
     } else {
       const ok = await runNvidia();
-      if (!ok && geminiKey) {
-        await runGemini();
-      }
+      if (!ok && geminiKey) await runGemini();
     }
 
-    // If Spotify explicitly rejected playback (no active device at all), surface a clear, honest error
-    if (playbackFailed && lastAction === "none") {
-      return NextResponse.json({
-        success: false,
-        action: "error",
-        message:
-          "No active Spotify device found — open Spotify once on your phone or desktop and try again.",
-        error: "NO_ACTIVE_DEVICE",
-      } satisfies SpotifyDJResponse);
-    }
-
-    // Guaranteed Action Safety Net: ONLY runs if the listener actually asked to play/queue music
-    // (or the model already searched tracks and forgot to call play/queue) — NEVER hijacks casual chat like "hi"!
-    if (lastAction === "none" && !playbackFailed && looksLikePlaybackRequest) {
+    // Smart Fallback ONLY when user explicitly asked to play/queue music and LLM didn't execute
+    if (lastAction === "none" && looksLikePlaybackRequest) {
       let candidatesList = Array.from(trackCatalog.values());
       if (candidatesList.length === 0) {
-        const cleanedQuery = prompt
-          .replace(
-            /^(?:please\s+)?(?:can you\s+)?(?:hey\s+kite\s+)?(?:play|put on|queue(?:\s+up)?|find|add|spin|give me)\s+/i,
-            ""
-          )
-          .replace(/\b(?:some|a few|to (?:my |the )?queue|on spotify)\b/gi, " ")
-          .replace(/\s+/g, " ")
-          .trim();
-        const found = await searchSpotifyTracks(
-          spotifyAccessToken,
-          cleanedQuery || prompt,
-          10
+        const isMoreLikeThis = /\b(more like this|similar to this|songs like this|music like this)\b/i.test(
+          prompt
         );
-        registerTracks(found);
-        candidatesList = found;
+        if (isMoreLikeThis && (currentTrackId || currentTrackName)) {
+          let vid = extractYouTubeVideoId(currentTrackId);
+          if (!vid && currentTrackName) {
+            const r = await resolveQueryToYouTubeTrack(currentTrackName);
+            vid = r?.youtubeId || null;
+          }
+          if (vid) {
+            candidatesList = await getYouTubeMusicRadio(vid, 10);
+          }
+        }
+        if (candidatesList.length === 0) {
+          const cleanedQuery = prompt
+            .replace(
+              /^(?:please\s+)?(?:can you\s+)?(?:hey\s+kite\s+)?(?:play|put on|queue(?:\s+up)?|find|add|spin|give me)\s+/i,
+              ""
+            )
+            .replace(/\b(?:some|a few|to (?:my |the )?queue)\b/gi, " ")
+            .replace(/\s+/g, " ")
+            .trim();
+          const found = await searchYouTubeMusic(cleanedQuery || prompt, 8);
+          if (found[0]?.youtubeId) {
+            const radio = await getYouTubeMusicRadio(found[0].youtubeId, 8);
+            candidatesList = [found[0], ...radio];
+          } else {
+            candidatesList = found;
+          }
+        }
+        registerTracks(candidatesList);
       }
 
       const fresh = dedupeUris(
@@ -936,52 +642,22 @@ HOW TO RESPOND:
 
       if (fresh.length > 0) {
         const wantsQueue =
-          /\b(queue|add to queue|up next)\b/i.test(prompt) && isCurrentlyPlaying;
-
+          /\b(queue|up next|more like this|songs like this)\b/i.test(prompt) &&
+          isCurrentlyPlaying;
         if (wantsQueue) {
-          const firstOk = await queueSpotifyTrack(
-            spotifyAccessToken,
-            fresh[0].uri,
-            deviceId
-          );
-          if (firstOk) {
-            for (let i = 1; i < fresh.length; i++) {
-              await queueSpotifyTrack(spotifyAccessToken, fresh[i].uri, deviceId);
-            }
-            lastAction = "queue_tracks";
-            queuedTracksList.push(...fresh);
-          }
-        }
-
-        if (lastAction === "none") {
-          if (deferPlayback) {
-            lastAction = "play_tracks";
-            nowPlayingTrack = fresh[0];
-            queuedTracksList.length = 0;
-            queuedTracksList.push(...fresh.slice(1));
-            pendingTransition = {
-              type: "play_tracks",
-              uris: fresh.map((t) => t.uri),
-            };
-          } else {
-            const ok = await playSpotify(spotifyAccessToken, {
-              deviceId,
-              uris: fresh.map((t) => t.uri),
-            });
-            if (!ok) {
-              return NextResponse.json({
-                success: false,
-                action: "error",
-                message:
-                  "No active Spotify device found — open Spotify once on your phone or desktop and try again.",
-                error: "NO_ACTIVE_DEVICE",
-              } satisfies SpotifyDJResponse);
-            }
-            lastAction = "play_tracks";
-            nowPlayingTrack = fresh[0];
-            queuedTracksList.length = 0;
-            queuedTracksList.push(...fresh.slice(1));
-          }
+          lastAction = "replace_queue";
+          queuedTracksList.length = 0;
+          queuedTracksList.push(...fresh);
+        } else {
+          lastAction = "play_tracks";
+          nowPlayingTrack = fresh[0];
+          queuedTracksList.length = 0;
+          queuedTracksList.push(...fresh.slice(1));
+          pendingTransition = {
+            type: "play_tracks",
+            uris: fresh.map((t) => t.uri),
+            tracks: fresh,
+          };
         }
         succeeded = true;
       }
@@ -999,13 +675,18 @@ HOW TO RESPOND:
       );
     }
 
-    const fallbackSummary = nowPlayingTrack
-      ? `Dropping into ${nowPlayingTrack.name} by ${
-          nowPlayingTrack.artists[0] || "Spotify"
-        }.`
-      : queuedTracksList.length > 0
-      ? `Queued ${queuedTracksList.length} fresh tracks up next.`
-      : "Updated Spotify playback.";
+    const fallbackSummary =
+      lastAction === "undo_queue"
+        ? "Reverted back to your previous queue."
+        : lastAction === "clear_dj_queue" || lastAction === "clear_all_queue"
+        ? "Cleared the queue for you."
+        : nowPlayingTrack
+        ? `Blending into ${nowPlayingTrack.name} by ${
+            nowPlayingTrack.artists[0] || "YouTube Music"
+          }.`
+        : queuedTracksList.length > 0
+        ? `Loaded ${queuedTracksList.length} fresh tracks into Up Next.`
+        : "Got you.";
 
     return NextResponse.json({
       success: true,
@@ -1014,7 +695,8 @@ HOW TO RESPOND:
       tracksQueued: queuedTracksList.length > 0 ? queuedTracksList : undefined,
       pendingTransition,
       message: finalMessage || fallbackSummary,
-    } satisfies SpotifyDJResponse);
+      ...(volumeTarget !== undefined ? { volume: volumeTarget } : {}),
+    } satisfies SpotifyDJResponse & { volume?: number });
   } catch (err: unknown) {
     return NextResponse.json(
       {
