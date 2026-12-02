@@ -146,15 +146,19 @@ export class DualDeckEngine {
       if (!window.YT?.Player) return;
 
       if (!this.container) {
+        // Must stay in-viewport (>=200x200, opacity > 0) so Chrome & iOS Safari
+        // NEVER throttle onReady or block YouTube audio playback!
         const host = document.createElement("div");
         host.id = "kite-dual-deck-host";
         host.style.position = "fixed";
-        host.style.left = "-9999px";
-        host.style.top = "0";
-        host.style.width = "2px";
-        host.style.height = "2px";
-        host.style.opacity = "0";
+        host.style.bottom = "0";
+        host.style.right = "0";
+        host.style.width = "200px";
+        host.style.height = "200px";
+        host.style.opacity = "0.01";
         host.style.pointerEvents = "none";
+        host.style.zIndex = "-1";
+        host.style.overflow = "hidden";
         host.setAttribute("aria-hidden", "true");
         const elA = document.createElement("div");
         elA.id = "kite-deck-a";
@@ -168,13 +172,24 @@ export class DualDeckEngine {
 
       const createDeck = (which: "A" | "B", elId: string) =>
         new Promise<YTPlayer>((resolve) => {
-          const p = new window.YT!.Player(elId, {
+          let settled = false;
+          let playerRef!: YTPlayer;
+          const finish = () => {
+            if (settled) return;
+            settled = true;
+            resolve(playerRef);
+          };
+          // Safety timeout so ensureReady() can NEVER hang the UI on "Curating..."
+          const safety = setTimeout(finish, 4000);
+
+          playerRef = new window.YT!.Player(elId, {
             width: 200,
             height: 200,
             playerVars: {
-              autoplay: 0,
+              autoplay: 1,
               controls: 0,
               disablekb: 1,
+              enablejsapi: 1,
               fs: 0,
               iv_load_policy: 3,
               modestbranding: 1,
@@ -184,12 +199,13 @@ export class DualDeckEngine {
             },
             events: {
               onReady: () => {
+                clearTimeout(safety);
                 if (which === "A") this.readyA = true;
                 else this.readyB = true;
                 try {
-                  p.setVolume(this.targetVolume);
+                  playerRef.setVolume(this.targetVolume);
                 } catch {}
-                resolve(p);
+                finish();
               },
               onStateChange: (e) => {
                 if (which !== this.activeDeck) return;
@@ -205,6 +221,8 @@ export class DualDeckEngine {
               },
             },
           });
+          if (which === "A") this.deckA = playerRef;
+          else this.deckB = playerRef;
         });
 
       const [pA, pB] = await Promise.all([

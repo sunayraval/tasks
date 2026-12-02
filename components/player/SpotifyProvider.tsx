@@ -942,6 +942,8 @@ export const SpotifyProvider: React.FC<SpotifyProviderProps> = ({
       },
     });
     engineRef.current = engine;
+    // Warm up both YouTube decks immediately on mount so playback starts with 0ms delay!
+    engine.ensureReady().catch(() => {});
     return () => {
       engine.destroy();
       engineRef.current = null;
@@ -1446,6 +1448,8 @@ export const SpotifyProvider: React.FC<SpotifyProviderProps> = ({
         });
 
         const data: SpotifyDJResponse & { volume?: number } = await res.json();
+        setDjBusy(false);
+
         const displayMsg = stripEmotionTags(data.message || "");
         setLastDjMessage(displayMsg);
         setDjHistory((prev) => [
@@ -1455,7 +1459,40 @@ export const SpotifyProvider: React.FC<SpotifyProviderProps> = ({
         ]);
         onShowToast(displayMsg);
 
-        // Speak DJ reply (with Fish Audio emotion tags intact!) over smoothly ducked Dual-Deck music
+        // Apply queue/playback updates immediately — for play_tracks, start softly underneath DEVON's voice!
+        const hasPlayTracks =
+          data.success &&
+          data.action === "play_tracks" &&
+          data.pendingTransition?.tracks &&
+          data.pendingTransition.tracks.length > 0;
+
+        if (hasPlayTracks && data.pendingTransition?.tracks) {
+          const [first, ...rest] = data.pendingTransition.tracks;
+          pushQueueUndoSnapshot(queueRef.current);
+          setQueue((prev) => [
+            ...prev.filter((t) => t.pinned),
+            ...rest.map((t) => ({ ...t, pinned: false })),
+          ]);
+          if (voiceReplyEnabled && data.message) {
+            // Duck first so the new song starts softly under DEVON's intro, then swells to 100% when DEVON finishes!
+            await engineRef.current?.setVoiceDucking(true).catch(() => {});
+            startTrackOnDualDeck(first, {
+              blend: playbackRef.current.isPlaying
+                ? Math.min(4, blendSecondsRef.current)
+                : 0,
+            }).catch(() => {});
+            await speakWithDucking(data.message);
+          } else {
+            await startTrackOnDualDeck(first, {
+              blend: playbackRef.current.isPlaying
+                ? Math.min(4, blendSecondsRef.current)
+                : 0,
+            });
+          }
+          return data;
+        }
+
+        // For non-play_tracks actions (chat, replace_queue, pause, skip, etc.), speak over ducked audio
         if (voiceReplyEnabled && data.message) {
           await speakWithDucking(data.message);
         }
@@ -1478,29 +1515,11 @@ export const SpotifyProvider: React.FC<SpotifyProviderProps> = ({
           } else if (data.action === "clear_all_queue") {
             clearQueue();
           } else if (
-            data.action === "play_tracks" &&
-            data.pendingTransition?.tracks &&
-            data.pendingTransition.tracks.length > 0
-          ) {
-            const [first, ...rest] = data.pendingTransition.tracks;
-            pushQueueUndoSnapshot(queueRef.current);
-            // Preserve user's Pinned tracks at the top of Up Next, replace DJ Up Next with the new set!
-            setQueue((prev) => [
-              ...prev.filter((t) => t.pinned),
-              ...rest.map((t) => ({ ...t, pinned: false })),
-            ]);
-            await startTrackOnDualDeck(first, {
-              blend: playbackRef.current.isPlaying
-                ? Math.min(4, blendSecondsRef.current)
-                : 0,
-            });
-          } else if (
             data.action === "replace_queue" &&
             Array.isArray(data.tracksQueued) &&
             data.tracksQueued.length > 0
           ) {
             pushQueueUndoSnapshot(queueRef.current);
-            // Preserve Pinned tracks, cleanly replace DJ Up Next!
             setQueue((prev) => [
               ...prev.filter((t) => t.pinned),
               ...(data.tracksQueued || []).map((t) => ({ ...t, pinned: false })),
