@@ -124,6 +124,7 @@ export class DualDeckEngine {
   private notifiedOutroForVideoId: string | null = null;
   private callbacks: DualDeckCallbacks;
   private isIOS = false;
+  private iosUnlocked = false;
   private iosUnlockWatchdog: ReturnType<typeof setTimeout> | null = null;
   private overlayBadge: HTMLDivElement | null = null;
 
@@ -265,7 +266,8 @@ export class DualDeckEngine {
               onStateChange: (e) => {
                 if (which !== this.activeDeck) return;
                 if (e.data === 1) {
-                  // Playback is actively running — hide iOS unlock pill automatically!
+                  // Playback is actively running — unlock iOS session & hide unlock pill automatically!
+                  this.iosUnlocked = true;
                   if (this.iosUnlockWatchdog) {
                     clearTimeout(this.iosUnlockWatchdog);
                     this.iosUnlockWatchdog = null;
@@ -383,13 +385,16 @@ export class DualDeckEngine {
     if (this.iosUnlockWatchdog) clearTimeout(this.iosUnlockWatchdog);
     this.iosUnlockWatchdog = setTimeout(() => {
       try {
-        const st = player.getPlayerState();
-        // -1 unstarted, 2 paused, 5 cued -> iOS WebKit blocked programmatic play; show 1-tap unlock pill!
-        if (st === -1 || st === 2 || st === 5) {
+        const st = player.getPlayerState?.();
+        // On iOS Safari, hidden YouTube iframes can stall in -1, 2, 3 (buffering), 5, or undefined.
+        // If it's NOT actively playing (1), immediately surface the 1-tap YouTube play card!
+        if (st !== 1) {
           this.setInteractiveOverlay(true);
         }
-      } catch {}
-    }, 1300);
+      } catch {
+        this.setInteractiveOverlay(true);
+      }
+    }, 1000);
   }
 
   /**
@@ -485,6 +490,9 @@ export class DualDeckEngine {
     } catch {}
 
     if (outgoing) {
+      if (this.isIOS && !this.iosUnlocked) {
+        this.setInteractiveOverlay(true);
+      }
       try {
         outgoing.unMute();
         outgoing.setVolume(Math.round(this.targetVolume * this.duckMultiplier));
