@@ -64,7 +64,8 @@ export async function POST(request: Request) {
     const fishKey = (process.env.FISH_AUDIO_API_KEY || "").trim();
     const fishVoiceMap: Record<string, string> = {
       "Kite-DJ-ZeroShot": (
-        process.env.FISH_AUDIO_VOICE_ID || "1efa21f7e848421daca07be291adcfb9"
+        process.env.FISH_AUDIO_VOICE_ID_SPEED ||
+        "bdd21bb7c33f400db5dc044398686ee4"
       ).trim(),
       "Kite-DJ-Voice2": (
         process.env.FISH_AUDIO_VOICE_ID_2 || "93eb0e27b1be4ea5b74ce7179abd3a94"
