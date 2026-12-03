@@ -43,6 +43,7 @@ import {
   Plus,
   Circle,
   CheckCircle2,
+  GraduationCap,
 } from "lucide-react";
 
 interface TaskDocumentEditorProps {
@@ -52,6 +53,7 @@ interface TaskDocumentEditorProps {
   onClose: () => void;
   onUpdateTask: (taskId: string, updates: Partial<TaskItem>) => void;
   onDeleteTask: (taskId: string) => void;
+  onStudyTask?: (task: TaskItem) => void;
 }
 
 export const TaskDocumentEditor: React.FC<TaskDocumentEditorProps> = ({
@@ -61,6 +63,7 @@ export const TaskDocumentEditor: React.FC<TaskDocumentEditorProps> = ({
   onClose,
   onUpdateTask,
   onDeleteTask,
+  onStudyTask,
 }) => {
   const [title, setTitle] = useState(task?.title || "");
   const [notes, setNotes] = useState(task?.notes || "");
@@ -262,6 +265,20 @@ export const TaskDocumentEditor: React.FC<TaskDocumentEditorProps> = ({
         </div>
 
         <div className="flex items-center gap-2">
+          {onStudyTask && (
+            <button
+              type="button"
+              onClick={() => {
+                onClose();
+                onStudyTask(task);
+              }}
+              className="inline-flex items-center gap-1.5 rounded-lg border border-primary/40 bg-primary/15 px-2.5 py-1.5 text-xs font-semibold text-highlight hover:bg-primary hover:text-black transition-colors"
+              title="Study this task in Flo"
+            >
+              <GraduationCap className="w-3.5 h-3.5" />
+              <span>Study in Flo</span>
+            </button>
+          )}
           <button
             type="button"
             onClick={() => {

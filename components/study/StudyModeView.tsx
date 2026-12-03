@@ -6,34 +6,58 @@ import {
   DEFAULT_NVIDIA_MODEL,
   NVIDIA_MODEL_OPTIONS,
   SavedStudyCourse,
+  StudyAcademicLevel,
+  StudyAttachment,
   StudyCheckpoint,
+  StudyCramSheet,
+  StudyDrillQuestion,
+  StudyFlashcard,
   StudyLessonTurn,
   StudyMCQOption,
   StudySessionState,
   StudySyllabus,
+  StudyWorkspaceMode,
+  TaskItem,
   UserProfile,
   WorkspaceConfig,
   computeSyllabusProgress,
   normalizeSyllabusStates,
 } from "@/types/taskit";
+import { isTaskDoneStatus } from "@/utils/myDayUtils";
 import { StudySyllabusSidebar } from "@/components/study/StudySyllabusSidebar";
-import { StudyMarkdown } from "@/components/study/StudyMarkdown";
+import { StudyMarkdown, renderStudyInline } from "@/components/study/StudyMarkdown";
 import { StudyVisualRenderer } from "@/components/study/StudyVisualRenderer";
 import { StudyCheckpointCard } from "@/components/study/StudyCheckpointCard";
+import { StudyCramView } from "@/components/study/StudyCramView";
+import { StudyFlashcardsView } from "@/components/study/StudyFlashcardsView";
+import { StudyPracticeDrillView } from "@/components/study/StudyPracticeDrillView";
+import { StudyFeynmanView } from "@/components/study/StudyFeynmanView";
+import { StudyVoiceQuizView } from "@/components/study/StudyVoiceQuizView";
+import { StudyDiagnosticCard } from "@/components/study/StudyDiagnosticCard";
 import {
   ArrowLeft,
   ArrowRight,
+  BookOpen,
+  Brain,
+  CalendarPlus,
   Check,
   CheckCircle2,
   ChevronDown,
   Cpu,
+  Eye,
   FastForward,
+  FileText,
+  FileUp,
+  GraduationCap,
   KeyRound,
+  Layers,
   Loader2,
   Menu,
+  Mic,
   RotateCcw,
   Send,
   Sparkles,
+  Target,
   Trash2,
   Trophy,
   X,
@@ -68,11 +92,45 @@ const QUICK_TOPICS = [
   },
 ];
 
+function stripHtmlForStudy(raw: string): string {
+  return (raw || "")
+    .replace(/<[^>]+>/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+function extractLiveLessonStreamPreview(rawText: string): string {
+  const cleaned = rawText.replace(/<think>[\s\S]*?<\/think>/gi, "").trim();
+  const lessonStart = cleaned.search(/<LESSON>/i);
+  if (lessonStart === -1) return "";
+  let body = cleaned.slice(lessonStart + "<LESSON>".length);
+  const lessonEnd = body.search(/<\/LESSON>|<WORKED_STEPS>|<TAKEAWAYS>|<VISUAL|<CHECKPOINT>/i);
+  if (lessonEnd !== -1) {
+    body = body.slice(0, lessonEnd);
+  }
+  return body.trim();
+}
+
+const ACADEMIC_LEVELS: StudyAcademicLevel[] = [
+  "College level",
+  "High School / AP",
+  "Graduate level",
+  "Beginner friendly",
+];
+
 interface StudyModeViewProps {
   profile: UserProfile;
   workspaceConfig: WorkspaceConfig;
   hasApiKey: boolean;
   effectiveApiKey: string;
+  tasks?: TaskItem[];
+  queuedStudyTask?: TaskItem | null;
+  onConsumeQueuedStudyTask?: () => void;
+  onScheduleStudyBlock?: (
+    title: string,
+    durationMinutes?: number,
+    taskId?: string
+  ) => void;
   onUpdateWorkspaceConfig: (updates: Partial<WorkspaceConfig>) => void;
   onOpenApiKeySetup: () => void;
   onShowToast: (msg: string) => void;
@@ -83,12 +141,25 @@ export const StudyModeView: React.FC<StudyModeViewProps> = ({
   workspaceConfig,
   hasApiKey,
   effectiveApiKey,
+  tasks = [],
+  queuedStudyTask,
+  onConsumeQueuedStudyTask,
+  onScheduleStudyBlock,
   onUpdateWorkspaceConfig,
   onOpenApiKeySetup,
   onShowToast,
 }) => {
   const [floSubView, setFloSubView] = useState<"home" | "lesson">("home");
+  const [workspaceMode, setWorkspaceMode] =
+    useState<StudyWorkspaceMode>("learn");
   const [topicInput, setTopicInput] = useState<string>("");
+  const [academicLevel, setAcademicLevel] =
+    useState<StudyAcademicLevel>("College level");
+  const [attachments, setAttachments] = useState<StudyAttachment[]>([]);
+  const [isDraggingFiles, setIsDraggingFiles] = useState<boolean>(false);
+  const [streamingLessonText, setStreamingLessonText] = useState<string>("");
+  const [revealedWorkedSteps, setRevealedWorkedSteps] = useState<number>(0);
+  const [showDiagnostic, setShowDiagnostic] = useState<boolean>(false);
 
   const [syllabus, setSyllabus] = useState<StudySyllabus | null>(null);
   const [turns, setTurns] = useState<StudyLessonTurn[]>([]);
@@ -109,6 +180,7 @@ export const StudyModeView: React.FC<StudyModeViewProps> = ({
 
   const hydratedRef = useRef<boolean>(false);
   const streamEndRef = useRef<HTMLDivElement | null>(null);
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
   const abortControllerRef = useRef<AbortController | null>(null);
   const lastTurnParamsRef = useRef<{
     currentSyllabus: StudySyllabus;
@@ -143,10 +215,10 @@ export const StudyModeView: React.FC<StudyModeViewProps> = ({
     activeProvider === "nvidia"
       ? activeModelMeta.shortName
       : geminiTier === "pro"
-      ? "Gemini 1.5 Pro"
+      ? "Gemini 2.5 Pro"
       : geminiTier === "lite"
-      ? "Gemini Flash-Lite"
-      : "Gemini 2.0 Flash";
+      ? "Gemini 2.5 Flash-Lite"
+      : "Gemini 2.5 Flash";
 
   // 1. Hydrate & Merge from both WorkspaceConfig (Supabase) and localStorage
   useEffect(() => {
@@ -352,6 +424,8 @@ export const StudyModeView: React.FC<StudyModeViewProps> = ({
 
       setIsTutorThinking(true);
       setLastTutorError(null);
+      setStreamingLessonText("");
+      setRevealedWorkedSteps(0);
 
       let updatedTurns = baseTurns !== undefined ? [...baseTurns] : [...turns];
       if (appendUserBubble && userMessage?.trim()) {
@@ -379,7 +453,9 @@ export const StudyModeView: React.FC<StudyModeViewProps> = ({
           signal: controller.signal,
           body: JSON.stringify({
             mode: "tutor_turn",
+            stream: true,
             syllabus: currentSyllabus,
+            attachments,
             actionType,
             userMessage,
             targetSubtopicId,
@@ -397,8 +473,50 @@ export const StudyModeView: React.FC<StudyModeViewProps> = ({
           }),
         });
 
-        const data = await res.json();
-        if (!res.ok || !data.turn) {
+        const contentType = res.headers.get("content-type") || "";
+        let data: {
+          syllabus?: StudySyllabus;
+          turn?: StudyLessonTurn;
+          error?: string;
+          message?: string;
+        } = {};
+
+        if (res.body && contentType.includes("ndjson")) {
+          const reader = res.body.getReader();
+          const decoder = new TextDecoder();
+          let buffer = "";
+          let rawAcc = "";
+
+          while (true) {
+            const { done, value } = await reader.read();
+            if (done) break;
+            buffer += decoder.decode(value, { stream: true });
+            const lines = buffer.split("\n");
+            buffer = lines.pop() || "";
+            for (const rawLine of lines) {
+              const trimmed = rawLine.trim();
+              if (!trimmed) continue;
+              try {
+                const evt = JSON.parse(trimmed);
+                if (evt.type === "delta" && typeof evt.text === "string") {
+                  rawAcc += evt.text;
+                  const preview = extractLiveLessonStreamPreview(rawAcc);
+                  if (preview) {
+                    setStreamingLessonText(preview);
+                  }
+                } else if (evt.type === "done") {
+                  data = { syllabus: evt.syllabus, turn: evt.turn };
+                } else if (evt.type === "error") {
+                  data = { error: evt.message, message: evt.message };
+                }
+              } catch {}
+            }
+          }
+        } else {
+          data = await res.json();
+        }
+
+        if (!data.turn) {
           const errMsg =
             data.message ||
             data.error ||
@@ -451,11 +569,13 @@ export const StudyModeView: React.FC<StudyModeViewProps> = ({
       } finally {
         if (abortControllerRef.current === controller) {
           setIsTutorThinking(false);
+          setStreamingLessonText("");
         }
       }
     },
     [
       turns,
+      attachments,
       activeProvider,
       activeNvidiaModel,
       geminiTier,
@@ -489,10 +609,10 @@ export const StudyModeView: React.FC<StudyModeViewProps> = ({
         ? NVIDIA_MODEL_OPTIONS.find((m) => m.id === nextNvidia)?.shortName ||
           nextNvidia
         : nextGem === "pro"
-        ? "Gemini 1.5 Pro"
+        ? "Gemini 2.5 Pro"
         : nextGem === "lite"
         ? "Gemini 2.5 Flash-Lite"
-        : "Gemini 2.0 Flash";
+        : "Gemini 2.5 Flash";
 
     onShowToast(`Model set to ${label}`);
 
@@ -511,15 +631,73 @@ export const StudyModeView: React.FC<StudyModeViewProps> = ({
     }
   };
 
+  const handleUploadFiles = (files: FileList | File[]) => {
+    const list = Array.from(files);
+    if (list.length === 0) return;
+
+    list.slice(0, 4).forEach((file) => {
+      if (file.size > 10 * 1024 * 1024) {
+        onShowToast(`${file.name} exceeds 10MB limit.`);
+        return;
+      }
+      const isTextLike =
+        file.type.startsWith("text/") ||
+        /\.(txt|md|csv|json)$/i.test(file.name);
+
+      const reader = new FileReader();
+      reader.onload = () => {
+        const result = String(reader.result || "");
+        if (isTextLike) {
+          setAttachments((prev) => [
+            ...prev.slice(0, 3),
+            {
+              id: makeLocalId("att"),
+              name: file.name,
+              mimeType: file.type || "text/plain",
+              textContent: result.slice(0, 12000),
+              sizeBytes: file.size,
+            },
+          ]);
+        } else {
+          const base64 = result.includes(",") ? result.split(",")[1] : result;
+          setAttachments((prev) => [
+            ...prev.slice(0, 3),
+            {
+              id: makeLocalId("att"),
+              name: file.name,
+              mimeType: file.type || "application/pdf",
+              base64Data: base64,
+              sizeBytes: file.size,
+            },
+          ]);
+        }
+      };
+      if (isTextLike) {
+        reader.readAsText(file);
+      } else {
+        reader.readAsDataURL(file);
+      }
+    });
+  };
+
   // ===========================================================================
   // Generate Syllabus & Start Learning
   // ===========================================================================
-  const handleGenerateSyllabus = async (overrideTopic?: string) => {
+  const handleGenerateSyllabus = async (
+    overrideTopic?: string,
+    meta?: {
+      sourceTaskId?: string;
+      courseCode?: string | null;
+      dueDate?: string | null;
+      referenceNotes?: string;
+    }
+  ) => {
     const query = (overrideTopic ?? topicInput).trim();
-    if (!query || isGeneratingSyllabus) return;
+    if ((!query && attachments.length === 0) || isGeneratingSyllabus) return;
 
     setIsGeneratingSyllabus(true);
     setLastTutorError(null);
+    setShowDiagnostic(false);
     try {
       const res = await fetch("/api/study", {
         method: "POST",
@@ -527,6 +705,12 @@ export const StudyModeView: React.FC<StudyModeViewProps> = ({
         body: JSON.stringify({
           mode: "generate_syllabus",
           topicInput: query,
+          academicLevel,
+          attachments,
+          sourceTaskId: meta?.sourceTaskId,
+          courseCode: meta?.courseCode,
+          dueDate: meta?.dueDate,
+          referenceNotes: meta?.referenceNotes,
           tone: profile.ai_tone,
           aiProvider: activeProvider,
           nvidiaModel: activeNvidiaModel,
@@ -546,6 +730,7 @@ export const StudyModeView: React.FC<StudyModeViewProps> = ({
       setSyllabus(generatedSyllabus);
       setTurns([]);
       setSessionStarted(true);
+      setWorkspaceMode("learn");
       setFloSubView("lesson");
       setTopicInput("");
       persistSession(generatedSyllabus, [], true);
@@ -562,6 +747,81 @@ export const StudyModeView: React.FC<StudyModeViewProps> = ({
       setIsGeneratingSyllabus(false);
     }
   };
+
+  const handleStudyFromTask = useCallback(
+    (task: TaskItem) => {
+      const existingCourse = savedCourses.find(
+        (c) => c.syllabus.sourceTaskId === task.id
+      );
+      if (existingCourse) {
+        setSyllabus(existingCourse.syllabus);
+        setTurns(existingCourse.turns || []);
+        setSessionStarted(true);
+        setWorkspaceMode("learn");
+        setFloSubView("lesson");
+        if (!existingCourse.turns || existingCourse.turns.length === 0) {
+          requestTutorTurn({
+            currentSyllabus: existingCourse.syllabus,
+            actionType: "start_or_continue",
+            baseTurns: [],
+          });
+        }
+        return;
+      }
+
+      const subtasksText = (task.subtasks || [])
+        .map((st) => `- ${st.title}${st.completed ? " (done)" : ""}`)
+        .join("\n");
+      const contentText = stripHtmlForStudy(task.content || "");
+      const combinedNotes = [
+        task.canvas_course_code ? `Course: ${task.canvas_course_code}` : "",
+        task.due_date ? `Due: ${task.due_date.slice(0, 10)}` : "",
+        task.notes ? `Task Notes: ${task.notes}` : "",
+        subtasksText ? `Subtasks:\n${subtasksText}` : "",
+        contentText ? `Details:\n${contentText}` : "",
+      ]
+        .filter(Boolean)
+        .join("\n");
+
+      const promptTitle = task.canvas_course_code
+        ? `${task.canvas_course_code}: ${task.title}`
+        : task.title;
+
+      handleGenerateSyllabus(promptTitle, {
+        sourceTaskId: task.id,
+        courseCode: task.canvas_course_code,
+        dueDate: task.due_date,
+        referenceNotes: combinedNotes,
+      });
+    },
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [savedCourses]
+  );
+
+  useEffect(() => {
+    if (queuedStudyTask) {
+      handleStudyFromTask(queuedStudyTask);
+      onConsumeQueuedStudyTask?.();
+    }
+  }, [queuedStudyTask, handleStudyFromTask, onConsumeQueuedStudyTask]);
+
+  const studyReadyTasks = React.useMemo(() => {
+    const active = tasks.filter(
+      (t) => !t.custom_properties?.is_header && !isTaskDoneStatus(t)
+    );
+    const score = (t: TaskItem) => {
+      let s = 0;
+      if (t.is_canvas_assignment) s += 4;
+      const typeLower = (t.type || "").toLowerCase();
+      if (typeLower === "school" || typeLower === "college") s += 3;
+      const hay = `${t.title} ${(t.tags || []).join(" ")}`.toLowerCase();
+      if (/(exam|midterm|final|quiz|homework|lab|essay|study|project)/.test(hay)) {
+        s += 2;
+      }
+      return s;
+    };
+    return [...active].sort((a, b) => score(b) - score(a)).slice(0, 6);
+  }, [tasks]);
 
   const handleOpenSavedCourse = (course: SavedStudyCourse) => {
     setSyllabus(course.syllabus);
@@ -860,8 +1120,8 @@ export const StudyModeView: React.FC<StudyModeViewProps> = ({
                     {tier === "lite"
                       ? "Gemini 2.5 Flash-Lite"
                       : tier === "flash"
-                      ? "Gemini 2.0 Flash"
-                      : "Gemini 1.5 Pro"}
+                      ? "Gemini 2.5 Flash"
+                      : "Gemini 2.5 Pro"}
                   </span>
                   {isSelected && (
                     <Check className="h-3.5 w-3.5 text-primary shrink-0" />
@@ -874,6 +1134,137 @@ export const StudyModeView: React.FC<StudyModeViewProps> = ({
       )}
     </div>
   );
+
+  const handleSaveCramSheet = (sheet: StudyCramSheet) => {
+    if (!syllabus) return;
+    const nextSyl: StudySyllabus = {
+      ...syllabus,
+      cramSheet: sheet,
+      updatedAt: new Date().toISOString(),
+    };
+    setSyllabus(nextSyl);
+    persistSession(nextSyl, turns, sessionStarted);
+  };
+
+  const handleUpdateFlashcards = (
+    cards: StudyFlashcard[],
+    impact?: { subtopicId: string; needsReview: boolean; mastered?: boolean }
+  ) => {
+    if (!syllabus) return;
+    let nextSyl: StudySyllabus = {
+      ...syllabus,
+      flashcards: cards,
+      updatedAt: new Date().toISOString(),
+    };
+    if (impact?.subtopicId) {
+      nextSyl = normalizeSyllabusStates({
+        ...nextSyl,
+        modules: nextSyl.modules.map((m) => ({
+          ...m,
+          subtopics: m.subtopics.map((s) =>
+            s.id === impact.subtopicId
+              ? {
+                  ...s,
+                  needsReview: impact.needsReview,
+                  ...(impact.mastered ? { state: "mastered" as const } : {}),
+                }
+              : s
+          ),
+        })),
+      });
+    }
+    setSyllabus(nextSyl);
+    persistSession(nextSyl, turns, sessionStarted);
+  };
+
+  const handleSaveDrillQuestions = (
+    questions: StudyDrillQuestion[],
+    impact?: { subtopicId: string; isCorrect: boolean }
+  ) => {
+    if (!syllabus) return;
+    let nextSyl: StudySyllabus = {
+      ...syllabus,
+      lastDrillQuestions: questions,
+      updatedAt: new Date().toISOString(),
+    };
+    if (impact?.subtopicId) {
+      nextSyl = normalizeSyllabusStates({
+        ...nextSyl,
+        modules: nextSyl.modules.map((m) => ({
+          ...m,
+          subtopics: m.subtopics.map((s) =>
+            s.id === impact.subtopicId
+              ? {
+                  ...s,
+                  needsReview: !impact.isCorrect,
+                  ...(impact.isCorrect && s.state !== "skipped_known"
+                    ? { state: "mastered" as const }
+                    : {}),
+                }
+              : s
+          ),
+        })),
+      });
+    }
+    setSyllabus(nextSyl);
+    persistSession(nextSyl, turns, sessionStarted);
+  };
+
+  const handleSubtopicResult = (subtopicId: string, passed: boolean) => {
+    if (!syllabus || !subtopicId) return;
+    const nextSyl = normalizeSyllabusStates({
+      ...syllabus,
+      modules: syllabus.modules.map((m) => ({
+        ...m,
+        subtopics: m.subtopics.map((s) =>
+          s.id === subtopicId
+            ? {
+                ...s,
+                needsReview: !passed,
+                ...(passed ? { state: "mastered" as const } : {}),
+              }
+            : s
+        ),
+      })),
+      updatedAt: new Date().toISOString(),
+    });
+    setSyllabus(nextSyl);
+    persistSession(nextSyl, turns, sessionStarted);
+  };
+
+  const handleApplyDiagnosticResults = (
+    passedIds: string[],
+    missedIds: string[]
+  ) => {
+    if (!syllabus) return;
+    const passedSet = new Set(passedIds);
+    const missedSet = new Set(missedIds);
+    const nextSyl = normalizeSyllabusStates({
+      ...syllabus,
+      diagnosticCompleted: true,
+      modules: syllabus.modules.map((m) => ({
+        ...m,
+        subtopics: m.subtopics.map((s) => {
+          if (missedSet.has(s.id)) {
+            return { ...s, needsReview: true };
+          }
+          if (passedSet.has(s.id) && s.state !== "mastered") {
+            return { ...s, state: "skipped_known" as const, needsReview: false };
+          }
+          return s;
+        }),
+      })),
+      updatedAt: new Date().toISOString(),
+    });
+    setSyllabus(nextSyl);
+    setShowDiagnostic(false);
+    persistSession(nextSyl, turns, true);
+    onShowToast(
+      `Diagnostic applied: skipped ${passedIds.length} known topic${
+        passedIds.length === 1 ? "" : "s"
+      } & flagged ${missedIds.length} for review!`
+    );
+  };
 
   // Only show the latest assistant lesson turn (plus any user follow-ups after it) so the screen stays clean and focused on 1 lesson at a time
   const latestAssistantIdx = (() => {
@@ -934,8 +1325,26 @@ export const StudyModeView: React.FC<StudyModeViewProps> = ({
               </div>
             )}
 
-            {/* Simple Input Box */}
-            <div className="rounded-2xl border border-white/15 bg-black/45 p-4 focus-within:border-primary/60 transition-colors">
+            {/* Materials Dropzone + Topic Input Box */}
+            <div
+              onDragOver={(e) => {
+                e.preventDefault();
+                setIsDraggingFiles(true);
+              }}
+              onDragLeave={() => setIsDraggingFiles(false)}
+              onDrop={(e) => {
+                e.preventDefault();
+                setIsDraggingFiles(false);
+                if (e.dataTransfer.files?.length) {
+                  handleUploadFiles(e.dataTransfer.files);
+                }
+              }}
+              className={`rounded-2xl border p-4 transition-colors space-y-3 ${
+                isDraggingFiles
+                  ? "border-primary bg-primary/10"
+                  : "border-white/15 bg-black/45 focus-within:border-primary/60"
+              }`}
+            >
               <textarea
                 id="flo-study-topic-input"
                 value={topicInput}
@@ -947,9 +1356,77 @@ export const StudyModeView: React.FC<StudyModeViewProps> = ({
                   }
                 }}
                 rows={3}
-                placeholder="e.g. Calculus limits & continuity, Cellular respiration, Principles of microeconomics..."
+                placeholder="Type a topic, paste lecture notes, or drag & drop PDF slides / homework images here..."
                 className="w-full resize-none bg-transparent text-sm sm:text-base text-white placeholder:text-white/35 focus:outline-none leading-relaxed"
               />
+
+              {/* Attached Materials Pills */}
+              {attachments.length > 0 && (
+                <div className="flex flex-wrap gap-2 pt-1">
+                  {attachments.map((att) => (
+                    <span
+                      key={att.id}
+                      className="inline-flex items-center gap-1.5 rounded-full border border-primary/40 bg-primary/15 px-3 py-1 text-xs text-highlight"
+                    >
+                      <FileText className="h-3 w-3 text-primary shrink-0" />
+                      <span className="truncate max-w-[180px]">{att.name}</span>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setAttachments((p) => p.filter((x) => x.id !== att.id))
+                        }
+                        className="text-white/60 hover:text-white"
+                      >
+                        <X className="h-3 w-3" />
+                      </button>
+                    </span>
+                  ))}
+                </div>
+              )}
+
+              {/* Upload Trigger + Academic Level Pills */}
+              <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-white/10">
+                <div className="flex items-center gap-2">
+                  <input
+                    ref={fileInputRef}
+                    type="file"
+                    multiple
+                    accept=".pdf,image/*,.txt,.md"
+                    onChange={(e) => {
+                      if (e.target.files?.length) {
+                        handleUploadFiles(e.target.files);
+                      }
+                      e.target.value = "";
+                    }}
+                    className="hidden"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => fileInputRef.current?.click()}
+                    className="inline-flex items-center gap-1.5 rounded-xl border border-white/15 bg-white/5 px-3 py-1.5 text-xs font-medium text-white/80 hover:border-primary/50 hover:text-white transition-colors"
+                  >
+                    <FileUp className="h-3.5 w-3.5 text-primary" />
+                    <span>Attach PDF / Slides / Notes</span>
+                  </button>
+                </div>
+
+                <div className="flex flex-wrap items-center gap-1">
+                  {ACADEMIC_LEVELS.map((lvl) => (
+                    <button
+                      key={lvl}
+                      type="button"
+                      onClick={() => setAcademicLevel(lvl)}
+                      className={`rounded-lg px-2 py-1 text-[11px] font-medium transition-colors ${
+                        academicLevel === lvl
+                          ? "bg-primary/25 border border-primary/50 text-highlight"
+                          : "text-white/55 hover:text-white hover:bg-white/5"
+                      }`}
+                    >
+                      {lvl.replace(" level", "")}
+                    </button>
+                  ))}
+                </div>
+              </div>
             </div>
 
             {/* Bottom Row: Quick Topic Chips + Generate Button */}
@@ -970,7 +1447,10 @@ export const StudyModeView: React.FC<StudyModeViewProps> = ({
 
               <button
                 type="button"
-                disabled={!topicInput.trim() || isGeneratingSyllabus}
+                disabled={
+                  (!topicInput.trim() && attachments.length === 0) ||
+                  isGeneratingSyllabus
+                }
                 onClick={() => handleGenerateSyllabus()}
                 className="inline-flex items-center gap-2 rounded-xl bg-primary px-5 py-2.5 text-xs sm:text-sm font-bold text-black hover:brightness-110 transition-all shadow-neon disabled:opacity-40 shrink-0"
               >
@@ -989,6 +1469,53 @@ export const StudyModeView: React.FC<StudyModeViewProps> = ({
               </button>
             </div>
           </div>
+
+          {/* Study Directly From My Tasks & Canvas Assignments */}
+          {studyReadyTasks.length > 0 && (
+            <div className="space-y-3">
+              <div className="flex items-center justify-between px-1">
+                <h2 className="text-sm font-bold uppercase tracking-wider text-white/70 flex items-center gap-2">
+                  <GraduationCap className="h-4 w-4 text-primary" />
+                  <span>Study From My Tasks & Canvas</span>
+                </h2>
+                <span className="text-xs text-white/45">
+                  1-click import from your board
+                </span>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-3">
+                {studyReadyTasks.map((t) => (
+                  <button
+                    key={t.id}
+                    type="button"
+                    disabled={isGeneratingSyllabus}
+                    onClick={() => handleStudyFromTask(t)}
+                    className="group text-left rounded-2xl border theme-panel p-3.5 hover:border-primary/50 transition-all flex flex-col justify-between gap-2 disabled:opacity-50"
+                  >
+                    <div className="space-y-1">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="rounded-full border border-primary/35 bg-primary/15 px-2 py-0.5 text-[10px] font-semibold text-highlight">
+                          {t.canvas_course_code || t.type || "Task"}
+                        </span>
+                        {t.due_date && (
+                          <span className="text-[10px] font-mono text-white/50">
+                            Due {t.due_date.slice(0, 10)}
+                          </span>
+                        )}
+                      </div>
+                      <div className="text-xs sm:text-sm font-bold text-white group-hover:text-highlight line-clamp-1">
+                        {t.title}
+                      </div>
+                    </div>
+                    <div className="flex items-center justify-between text-[11px] text-primary font-semibold pt-1 border-t border-white/10">
+                      <span>Study this in Flo</span>
+                      <ArrowRight className="h-3.5 w-3.5 group-hover:translate-x-0.5 transition-transform" />
+                    </div>
+                  </button>
+                ))}
+              </div>
+            </div>
+          )}
 
           {/* Saved Courses ("Prior Study Topics") — always visible when user has prior topics */}
           {savedCourses.length > 0 && (
@@ -1152,10 +1679,42 @@ export const StudyModeView: React.FC<StudyModeViewProps> = ({
               </h2>
             </div>
 
-            <div className="flex items-center gap-3">
+            <div className="flex flex-wrap items-center gap-2">
+              {onScheduleStudyBlock && (
+                <button
+                  type="button"
+                  onClick={() =>
+                    onScheduleStudyBlock(
+                      `Study: ${syllabus.title}`,
+                      45,
+                      syllabus.sourceTaskId
+                    )
+                  }
+                  className="inline-flex items-center gap-1 rounded-xl border border-white/15 bg-white/5 px-2.5 py-1.5 text-[11px] font-semibold text-white/80 hover:border-primary/45 hover:text-white transition-colors"
+                  title="Add a 45-minute study block to My Day"
+                >
+                  <CalendarPlus className="h-3.5 w-3.5 text-primary" />
+                  <span className="hidden sm:inline">+ 45m My Day</span>
+                </button>
+              )}
+
+              <button
+                type="button"
+                onClick={() => setShowDiagnostic((v) => !v)}
+                className={`inline-flex items-center gap-1 rounded-xl border px-2.5 py-1.5 text-[11px] font-semibold transition-colors ${
+                  showDiagnostic
+                    ? "border-primary/60 bg-primary/20 text-highlight"
+                    : "border-white/15 bg-white/5 text-white/80 hover:border-primary/45 hover:text-white"
+                }`}
+                title="Take a 3-question diagnostic to skip topics you already know"
+              >
+                <FastForward className="h-3.5 w-3.5 text-primary" />
+                <span>Test Out</span>
+              </button>
+
               {/* Simple Progress Pill */}
               <div className="flex items-center gap-2">
-                <div className="w-24 sm:w-32 h-2 overflow-hidden rounded-full bg-white/10">
+                <div className="w-20 sm:w-28 h-2 overflow-hidden rounded-full bg-white/10">
                   <progress
                     aria-label="Study progress"
                     value={progress.completedCount}
@@ -1178,6 +1737,57 @@ export const StudyModeView: React.FC<StudyModeViewProps> = ({
               {ModelSelectorDropdown}
             </div>
           </div>
+
+          {/* 6-Mode Study Workspace Switcher */}
+          <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar rounded-2xl border theme-panel p-1.5">
+            {(
+              [
+                { id: "learn", label: "Learn", icon: BookOpen },
+                { id: "cram", label: "Cram Sheet", icon: FileText },
+                {
+                  id: "flashcards",
+                  label: syllabus.flashcards?.length
+                    ? `Flashcards (${syllabus.flashcards.length})`
+                    : "Flashcards",
+                  icon: Layers,
+                },
+                { id: "drill", label: "Practice Drill", icon: Target },
+                { id: "feynman", label: "Feynman", icon: Brain },
+                { id: "voice_quiz", label: "Voice Quiz", icon: Mic },
+              ] as const
+            ).map((tab) => {
+              const Icon = tab.icon;
+              const active = workspaceMode === tab.id;
+              return (
+                <button
+                  key={tab.id}
+                  type="button"
+                  onClick={() => setWorkspaceMode(tab.id)}
+                  className={`inline-flex items-center gap-1.5 rounded-xl px-3 py-1.5 text-xs font-semibold whitespace-nowrap transition-all ${
+                    active
+                      ? "bg-primary text-black font-bold shadow-sm"
+                      : "text-white/70 hover:text-white hover:bg-white/10"
+                  }`}
+                >
+                  <Icon className="h-3.5 w-3.5 shrink-0" />
+                  <span>{tab.label}</span>
+                </button>
+              );
+            })}
+          </div>
+
+          {showDiagnostic && (
+            <StudyDiagnosticCard
+              syllabus={syllabus}
+              aiProvider={activeProvider}
+              nvidiaModel={activeNvidiaModel}
+              geminiTier={geminiTier}
+              workspaceConfig={workspaceConfig}
+              effectiveApiKey={effectiveApiKey}
+              onClose={() => setShowDiagnostic(false)}
+              onApplyDiagnosticResults={handleApplyDiagnosticResults}
+            />
+          )}
 
           {/* 2-Column Workspace: Left Checklist + Right Active Lesson */}
           <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 items-start">
@@ -1426,18 +2036,80 @@ export const StudyModeView: React.FC<StudyModeViewProps> = ({
               </div>
             )}
 
-            {/* Right 8 Cols: Focused Single Lesson View */}
+            {/* Right 8 Cols: Active Study Mode Workspace */}
             <div className="lg:col-span-8 space-y-4">
+              {workspaceMode === "cram" ? (
+                <StudyCramView
+                  syllabus={syllabus}
+                  attachments={attachments}
+                  aiProvider={activeProvider}
+                  nvidiaModel={activeNvidiaModel}
+                  geminiTier={geminiTier}
+                  workspaceConfig={workspaceConfig}
+                  effectiveApiKey={effectiveApiKey}
+                  onSaveCramSheet={handleSaveCramSheet}
+                />
+              ) : workspaceMode === "flashcards" ? (
+                <StudyFlashcardsView
+                  syllabus={syllabus}
+                  attachments={attachments}
+                  aiProvider={activeProvider}
+                  nvidiaModel={activeNvidiaModel}
+                  geminiTier={geminiTier}
+                  workspaceConfig={workspaceConfig}
+                  effectiveApiKey={effectiveApiKey}
+                  onUpdateFlashcards={handleUpdateFlashcards}
+                />
+              ) : workspaceMode === "drill" ? (
+                <StudyPracticeDrillView
+                  syllabus={syllabus}
+                  attachments={attachments}
+                  aiProvider={activeProvider}
+                  nvidiaModel={activeNvidiaModel}
+                  geminiTier={geminiTier}
+                  workspaceConfig={workspaceConfig}
+                  effectiveApiKey={effectiveApiKey}
+                  onSaveDrillQuestions={handleSaveDrillQuestions}
+                />
+              ) : workspaceMode === "feynman" ? (
+                <StudyFeynmanView
+                  syllabus={syllabus}
+                  activeSubtopicId={progress.activeSubtopic?.id}
+                  aiProvider={activeProvider}
+                  nvidiaModel={activeNvidiaModel}
+                  geminiTier={geminiTier}
+                  workspaceConfig={workspaceConfig}
+                  effectiveApiKey={effectiveApiKey}
+                  onShowToast={onShowToast}
+                  onSubtopicResult={handleSubtopicResult}
+                />
+              ) : workspaceMode === "voice_quiz" ? (
+                <StudyVoiceQuizView
+                  syllabus={syllabus}
+                  aiProvider={activeProvider}
+                  nvidiaModel={activeNvidiaModel}
+                  geminiTier={geminiTier}
+                  workspaceConfig={workspaceConfig}
+                  effectiveApiKey={effectiveApiKey}
+                  onSubtopicResult={handleSubtopicResult}
+                />
+              ) : (
+                <>
               {isTutorThinking ? (
-                /* Clean Loading State with Model Switcher */
+                /* Live Streaming / Loading State with Model Switcher */
                 <div className="rounded-2xl border theme-panel p-6 space-y-4">
                   <div className="flex flex-wrap items-center justify-between gap-3">
                     <div className="flex items-center gap-3">
                       <Loader2 className="h-5 w-5 animate-spin text-primary shrink-0" />
                       <div>
                         <div className="text-sm font-bold text-white">
-                          Preparing lesson:{" "}
-                          {progress.activeSubtopic?.title || "Next topic"}...
+                          {streamingLessonText
+                            ? `Streaming lesson: ${
+                                progress.activeSubtopic?.title || "Next topic"
+                              }`
+                            : `Preparing lesson: ${
+                                progress.activeSubtopic?.title || "Next topic"
+                              }...`}
                         </div>
                         <div className="text-xs text-white/55">
                           Using {activeModelLabel} • Switch models on the right
@@ -1447,6 +2119,11 @@ export const StudyModeView: React.FC<StudyModeViewProps> = ({
                     </div>
                     {ModelSelectorDropdown}
                   </div>
+                  {streamingLessonText && (
+                    <div className="pt-3 border-t border-white/10">
+                      <StudyMarkdown content={streamingLessonText} />
+                    </div>
+                  )}
                 </div>
               ) : lastTutorError ? (
                 /* Simple Retry Card */
@@ -1537,6 +2214,61 @@ export const StudyModeView: React.FC<StudyModeViewProps> = ({
                   {/* Lesson Content (Formulas, Step-by-Step, Worked Examples) */}
                   <StudyMarkdown content={activeLessonTurn.content} />
 
+                  {/* Interactive Step-Through Worked Example Stepper */}
+                  {activeLessonTurn.workedSteps &&
+                    activeLessonTurn.workedSteps.length > 0 && (
+                      <div className="rounded-xl border border-white/12 bg-black/35 p-4 space-y-2.5">
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="text-[11px] font-mono font-bold uppercase tracking-wider text-highlight">
+                            Interactive Step-Through Walkthrough (
+                            {Math.min(
+                              revealedWorkedSteps,
+                              activeLessonTurn.workedSteps.length
+                            )}
+                            /{activeLessonTurn.workedSteps.length})
+                          </span>
+                          {revealedWorkedSteps <
+                            activeLessonTurn.workedSteps.length && (
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setRevealedWorkedSteps((c) => c + 1)
+                              }
+                              className="inline-flex items-center gap-1 rounded-lg border border-primary/40 bg-primary/15 px-2.5 py-1 text-[11px] font-semibold text-highlight hover:bg-primary/25 transition-colors"
+                            >
+                              <Eye className="h-3 w-3" />
+                              <span>
+                                Reveal Step {revealedWorkedSteps + 1}
+                              </span>
+                            </button>
+                          )}
+                        </div>
+                        {revealedWorkedSteps > 0 ? (
+                          <div className="space-y-2">
+                            {activeLessonTurn.workedSteps
+                              .slice(0, revealedWorkedSteps)
+                              .map((ws, wsIdx) => (
+                                <div
+                                  key={wsIdx}
+                                  className="rounded-lg border border-white/10 bg-white/[0.03] px-3 py-2 text-xs space-y-0.5"
+                                >
+                                  <div className="font-bold text-primary">
+                                    {renderStudyInline(ws.title)}
+                                  </div>
+                                  <div className="text-zinc-200 leading-relaxed">
+                                    {renderStudyInline(ws.detail)}
+                                  </div>
+                                </div>
+                              ))}
+                          </div>
+                        ) : (
+                          <p className="text-xs text-white/50">
+                            Try working it out yourself first, then click &ldquo;Reveal Step 1&rdquo; to check each step.
+                          </p>
+                        )}
+                      </div>
+                    )}
+
                   {/* Key Takeaways */}
                   {activeLessonTurn.keyTakeaways &&
                     activeLessonTurn.keyTakeaways.length > 0 && (
@@ -1619,6 +2351,8 @@ export const StudyModeView: React.FC<StudyModeViewProps> = ({
                   <span>Ask</span>
                 </button>
               </form>
+                </>
+              )}
             </div>
           </div>
         </div>

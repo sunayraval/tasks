@@ -54,6 +54,7 @@ import {
   RotateCcw,
   CornerDownRight,
   CheckSquare,
+  GraduationCap,
   ListChecks,
   Table2,
 } from "lucide-react";
@@ -76,6 +77,7 @@ interface TaskTableProps {
   onInlineCreateTask: (afterRowId?: string) => string;
   onInlineCreateHeader: (afterRowId?: string, defaultTitle?: string) => string;
   onUpdateWorkspaceConfig: (updates: Partial<WorkspaceConfig>) => void;
+  onStudyTask?: (task: TaskItem) => void;
   onOpenSettingsTab: (
     tab: "appearance" | "customize" | "view" | "ai" | "integrations"
   ) => void;
@@ -668,6 +670,7 @@ export const TaskTable: React.FC<TaskTableProps> = ({
   onInlineCreateTask,
   onInlineCreateHeader,
   onUpdateWorkspaceConfig,
+  onStudyTask,
   onOpenSettingsTab,
 }) => {
   const [globalFilter, setGlobalFilter] = useState("");
@@ -1462,6 +1465,7 @@ export const TaskTable: React.FC<TaskTableProps> = ({
           onToggleSubtask={handleToggleSubtask}
           onAddSubtask={handleAddSubtask}
           onDeleteSubtask={handleDeleteSubtask}
+          onStudyTask={onStudyTask}
         />
       ) : (
       <div className="rounded-xl border theme-panel overflow-hidden shadow-2xl">
@@ -1956,6 +1960,20 @@ export const TaskTable: React.FC<TaskTableProps> = ({
                                       Subtask
                                     </span>
                                   </button>
+
+                                  {onStudyTask && (
+                                    <button
+                                      type="button"
+                                      onClick={(e) => {
+                                        e.stopPropagation();
+                                        onStudyTask(t);
+                                      }}
+                                      className="inline-flex items-center gap-1 rounded border border-white/15 bg-white/5 px-1.5 py-0.5 text-[10px] text-white/60 hover:border-primary/60 hover:text-highlight transition-all shrink-0 opacity-0 group-hover:opacity-100 focus:opacity-100"
+                                      title="Study this task in Flo"
+                                    >
+                                      <GraduationCap className="w-3 h-3 text-primary" />
+                                    </button>
+                                  )}
 
                                   <button
                                     type="button"
@@ -2507,6 +2525,7 @@ export const TaskTable: React.FC<TaskTableProps> = ({
                                   onClose={() => onSelectTask(null)}
                                   onUpdateTask={onUpdateTask}
                                   onDeleteTask={onDeleteTask}
+                                  onStudyTask={onStudyTask}
                                 />
                               </td>
                             </tr>
@@ -2583,6 +2602,7 @@ export const TaskTable: React.FC<TaskTableProps> = ({
             onClose={() => onSelectTask(null)}
             onUpdateTask={onUpdateTask}
             onDeleteTask={onDeleteTask}
+            onStudyTask={onStudyTask}
           />
         )}
     </div>

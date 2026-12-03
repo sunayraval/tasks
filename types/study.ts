@@ -16,12 +16,97 @@ export type StudyAcademicLevel =
   | "Graduate level"
   | "Beginner friendly";
 
+export type StudyWorkspaceMode =
+  | "learn"
+  | "cram"
+  | "flashcards"
+  | "drill"
+  | "feynman"
+  | "voice_quiz";
+
+export interface StudyAttachment {
+  id: string;
+  name: string;
+  mimeType: string;
+  base64Data?: string;
+  textContent?: string;
+  sizeBytes: number;
+}
+
+export interface StudyAttachmentMeta {
+  name: string;
+  mimeType: string;
+  sizeBytes: number;
+}
+
+export interface StudyCramSheet {
+  generatedAt: string;
+  oneMinuteSummary: string;
+  formulasAndLaws: Array<{ label: string; formula: string; whenToUse: string }>;
+  keyTerms: Array<{ term: string; definition: string }>;
+  examTraps: Array<{ trap: string; howToAvoid: string }>;
+  mnemonics: string[];
+}
+
+export type FlashcardRating = "again" | "hard" | "good" | "easy";
+
+export interface StudyFlashcard {
+  id: string;
+  subtopicId?: string;
+  tag?: string;
+  front: string;
+  back: string;
+  hint?: string;
+  box: number;
+  lastRated?: FlashcardRating;
+  nextReviewAt?: string;
+  reviewCount: number;
+}
+
+export interface StudyDrillQuestion {
+  id: string;
+  subtopicId?: string;
+  subtopicTitle?: string;
+  questionType: "mcq" | "short_answer";
+  difficulty: "core" | "exam" | "challenge";
+  question: string;
+  hint?: string;
+  options?: StudyMCQOption[];
+  stepByStepSolution: string[];
+  finalAnswer: string;
+  userSelectedOptionId?: string | null;
+  userShortAnswer?: string | null;
+  isSubmitted?: boolean;
+  isCorrect?: boolean | null;
+  scorePct?: number;
+  aiFeedback?: string | null;
+}
+
+export interface StudyFeynmanEvaluation {
+  clarityScore: number;
+  verdict: "mastered" | "solid_with_gaps" | "needs_work";
+  whatYouNailed: string[];
+  gapsOrMistakes: string[];
+  socraticFollowUp: string;
+  modelExplanation?: string;
+}
+
+export interface StudyDiagnosticQuestion {
+  id: string;
+  subtopicIds: string[];
+  moduleTitle: string;
+  question: string;
+  options: StudyMCQOption[];
+}
+
 export interface StudySubtopic {
   id: string;
   title: string;
   description?: string;
   estimatedMinutes?: number;
   state: StudySubtopicState;
+  needsReview?: boolean;
+  masteryScore?: number;
 }
 
 export interface StudyModule {
@@ -39,6 +124,14 @@ export interface StudySyllabus {
   academicLevel?: StudyAcademicLevel;
   studyStyle?: StudyModeStyle;
   referenceNotes?: string;
+  sourceTaskId?: string;
+  courseCode?: string | null;
+  dueDate?: string | null;
+  attachmentsMeta?: StudyAttachmentMeta[];
+  cramSheet?: StudyCramSheet | null;
+  flashcards?: StudyFlashcard[];
+  lastDrillQuestions?: StudyDrillQuestion[];
+  diagnosticCompleted?: boolean;
   modules: StudyModule[];
   createdAt: string;
   updatedAt: string;
@@ -121,6 +214,7 @@ export interface StudyLessonTurn {
   keyTakeaways?: string[];
   visual?: StudyVisualPayload | null;
   checkpoint?: StudyCheckpoint | null;
+  workedSteps?: Array<{ title: string; detail: string }>;
   syllabusMutationsApplied?: string[];
   isRemediation?: boolean;
   evaluationResult?: {
@@ -153,6 +247,7 @@ export interface SyllabusProgressMetrics {
   completedCount: number;
   lockedCount: number;
   inProgressCount: number;
+  needsReviewCount: number;
   percentage: number;
   activeSubtopic: StudySubtopic | null;
   activeModule: StudyModule | null;
@@ -256,6 +351,7 @@ export function computeSyllabusProgress(
       completedCount: 0,
       lockedCount: 0,
       inProgressCount: 0,
+      needsReviewCount: 0,
       percentage: 0,
       activeSubtopic: null,
       activeModule: null,
@@ -269,6 +365,7 @@ export function computeSyllabusProgress(
   let skippedKnownCount = 0;
   let lockedCount = 0;
   let inProgressCount = 0;
+  let needsReviewCount = 0;
   let activeSubtopic: StudySubtopic | null = null;
   let activeModule: StudyModule | null = null;
   let activeSubtopicIndexGlobal = -1;
@@ -277,6 +374,9 @@ export function computeSyllabusProgress(
   for (const mod of syllabus.modules) {
     for (const sub of mod.subtopics) {
       totalActive++;
+      if (sub.needsReview && sub.state !== "mastered") {
+        needsReviewCount++;
+      }
       if (sub.state === "mastered") {
         masteredCount++;
       } else if (sub.state === "skipped_known") {
@@ -323,6 +423,7 @@ export function computeSyllabusProgress(
     completedCount,
     lockedCount,
     inProgressCount,
+    needsReviewCount,
     percentage,
     activeSubtopic,
     activeModule,

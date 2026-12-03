@@ -8,6 +8,7 @@ import {
   computeSyllabusProgress,
 } from "@/types/study";
 import {
+  AlertTriangle,
   ArrowDown,
   ArrowUp,
   Check,
@@ -86,9 +87,17 @@ export const StudySyllabusSidebar: React.FC<StudySyllabusSidebarProps> = ({
           <h3 className="text-xs font-bold uppercase tracking-wider text-white">
             Syllabus Outline
           </h3>
-          <p className="text-[11px] text-white/50">
-            {progress.completedCount} of {progress.totalActive} completed
-          </p>
+          <div className="flex items-center gap-2 mt-0.5">
+            <p className="text-[11px] text-white/50">
+              {progress.completedCount} of {progress.totalActive} completed
+            </p>
+            {progress.needsReviewCount > 0 && (
+              <span className="inline-flex items-center gap-1 rounded-full border border-rose-400/40 bg-rose-500/15 px-1.5 py-0.5 text-[9.5px] font-semibold text-rose-200">
+                <AlertTriangle className="h-2.5 w-2.5 text-rose-400" />
+                {progress.needsReviewCount} weak
+              </span>
+            )}
+          </div>
         </div>
         <button
           type="button"
@@ -213,11 +222,13 @@ export const StudySyllabusSidebar: React.FC<StudySyllabusSidebarProps> = ({
                   const isActive = sub.state === "in_progress";
                   const isMastered = sub.state === "mastered";
                   const isKnown = sub.state === "skipped_known";
+                  const isWeakSpot = Boolean(sub.needsReview) && !isMastered;
                   const isEditingSub = editingId === sub.id;
 
                   return (
                     <div
                       key={sub.id}
+                      title="Click to jump to this topic anytime"
                       onClick={() => {
                         if (!isEditingSub && !isBusy) {
                           onSelectActiveSubtopic(sub.id);
@@ -225,11 +236,15 @@ export const StudySyllabusSidebar: React.FC<StudySyllabusSidebarProps> = ({
                       }}
                       className={`group flex items-center justify-between gap-2 rounded-xl border px-3 py-2 text-xs transition-all cursor-pointer ${
                         isActive
-                          ? "border-primary/60 bg-primary/15 text-white font-semibold shadow-sm"
+                          ? isWeakSpot
+                            ? "border-rose-400/70 bg-rose-500/15 text-white font-semibold shadow-sm"
+                            : "border-primary/60 bg-primary/15 text-white font-semibold shadow-sm"
                           : isMastered
                           ? "border-emerald-500/25 bg-emerald-500/[0.06] text-emerald-200"
                           : isKnown
                           ? "border-amber-400/25 bg-amber-500/[0.05] text-white/50 line-through"
+                          : isWeakSpot
+                          ? "border-rose-400/40 bg-rose-500/10 text-rose-100 hover:bg-rose-500/15"
                           : "border-transparent bg-white/[0.03] text-zinc-300 hover:bg-white/[0.07] hover:text-white"
                       }`}
                     >
@@ -239,13 +254,15 @@ export const StudySyllabusSidebar: React.FC<StudySyllabusSidebarProps> = ({
                           <CheckCircle2 className="h-4 w-4 text-emerald-400 shrink-0" />
                         ) : isKnown ? (
                           <FastForward className="h-3.5 w-3.5 text-amber-300 shrink-0" />
+                        ) : isWeakSpot ? (
+                          <AlertTriangle className="h-3.5 w-3.5 text-rose-400 shrink-0" />
                         ) : isActive ? (
                           <span
                             className="h-2.5 w-2.5 rounded-full shrink-0 animate-pulse"
                             style={{ backgroundColor: "var(--primary)" }}
                           />
                         ) : (
-                          <span className="h-2 w-2 rounded-full border border-white/30 shrink-0" />
+                          <span className="h-2 w-2 rounded-full border border-primary/45 shrink-0" />
                         )}
 
                         {isEditingSub ? (
@@ -291,7 +308,12 @@ export const StudySyllabusSidebar: React.FC<StudySyllabusSidebarProps> = ({
                             </button>
                           </div>
                         ) : (
-                          <span className="truncate">{sub.title}</span>
+                          <span className="truncate flex-1">{sub.title}</span>
+                        )}
+                        {isWeakSpot && !isEditingSub && (
+                          <span className="rounded bg-rose-500/20 border border-rose-400/35 px-1.5 py-0.5 text-[9px] font-semibold text-rose-200 shrink-0">
+                            Review
+                          </span>
                         )}
                       </div>
 

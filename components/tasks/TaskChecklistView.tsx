@@ -28,6 +28,7 @@ import {
   Clock,
   FileText,
   Flag,
+  GraduationCap,
   Plus,
   Trash2,
   X,
@@ -48,6 +49,7 @@ interface TaskChecklistViewProps {
   onToggleSubtask: (taskId: string, subtaskId: string) => void;
   onAddSubtask: (taskId: string, title: string) => void;
   onDeleteSubtask: (taskId: string, subtaskId: string) => void;
+  onStudyTask?: (task: TaskItem) => void;
 }
 
 function isHeaderItem(t: TaskItem): boolean {
@@ -165,6 +167,7 @@ interface ChecklistTaskCardProps {
   onToggleSubtask: (taskId: string, subtaskId: string) => void;
   onAddSubtask: (taskId: string, title: string) => void;
   onDeleteSubtask: (taskId: string, subtaskId: string) => void;
+  onStudyTask?: (task: TaskItem) => void;
 }
 
 const ChecklistTaskCard: React.FC<ChecklistTaskCardProps> = React.memo(
@@ -184,6 +187,7 @@ const ChecklistTaskCard: React.FC<ChecklistTaskCardProps> = React.memo(
     onToggleSubtask,
     onAddSubtask,
     onDeleteSubtask,
+    onStudyTask,
   }) => {
     const subtasks = getTaskSubtasks(task);
     const totalSteps = subtasks.length;
@@ -537,6 +541,16 @@ const ChecklistTaskCard: React.FC<ChecklistTaskCardProps> = React.memo(
               >
                 <ArrowDown className="w-3.5 h-3.5" />
               </button>
+              {onStudyTask && (
+                <button
+                  type="button"
+                  onClick={() => onStudyTask(task)}
+                  title="Study this task in Flo"
+                  className="rounded-lg p-1.5 text-white/50 hover:text-primary hover:bg-white/10 transition-colors"
+                >
+                  <GraduationCap className="w-3.5 h-3.5" />
+                </button>
+              )}
               <button
                 type="button"
                 onClick={() =>
@@ -763,6 +777,7 @@ export const TaskChecklistView: React.FC<TaskChecklistViewProps> = ({
   onToggleSubtask,
   onAddSubtask,
   onDeleteSubtask,
+  onStudyTask,
 }) => {
   // Group visible rows by section header while preserving exact document order
   const sections = useMemo(() => {
@@ -938,6 +953,7 @@ export const TaskChecklistView: React.FC<TaskChecklistViewProps> = ({
                           onToggleSubtask={onToggleSubtask}
                           onAddSubtask={onAddSubtask}
                           onDeleteSubtask={onDeleteSubtask}
+                          onStudyTask={onStudyTask}
                         />
                       );
                     })}

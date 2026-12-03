@@ -3,7 +3,14 @@ import {
   AIProvider,
   AITone,
   DEFAULT_NVIDIA_MODEL,
+  StudyAttachment,
+  StudyAttachmentMeta,
   StudyCheckpoint,
+  StudyCramSheet,
+  StudyDiagnosticQuestion,
+  StudyDrillQuestion,
+  StudyFeynmanEvaluation,
+  StudyFlashcard,
   StudyModule,
   StudySubtopic,
   StudySyllabus,
@@ -131,6 +138,7 @@ function parseStructuredTutorOutput(rawText: string): {
   keyTakeaways: string[];
   visual: unknown;
   checkpoint: unknown;
+  workedSteps?: Array<{ title: string; detail: string }>;
   evaluation?: { passed?: boolean; feedback?: string } | null;
   syllabusMutations?: StudySyllabusMutation[];
   isRemediation?: boolean;
@@ -139,7 +147,7 @@ function parseStructuredTutorOutput(rawText: string): {
   const cleaned = rawText.replace(/<think>[\s\S]*?<\/think>/gi, "").trim();
 
   // Check if response uses <LESSON>...</LESSON> tags
-  const lessonMatch = /<LESSON>([\s\S]*?)(?:<\/LESSON>|(?=<TAKEAWAYS>|<VISUAL|<CHECKPOINT>|$))/i.exec(
+  const lessonMatch = /<LESSON>([\s\S]*?)(?:<\/LESSON>|(?=<TAKEAWAYS>|<WORKED_STEPS>|<VISUAL|<CHECKPOINT>|$))/i.exec(
     cleaned
   );
 
@@ -147,7 +155,7 @@ function parseStructuredTutorOutput(rawText: string): {
     const lessonMarkdown = lessonMatch[1].trim();
 
     // Extract <TAKEAWAYS>
-    const takeawaysMatch = /<TAKEAWAYS>([\s\S]*?)(?:<\/TAKEAWAYS>|(?=<VISUAL|<CHECKPOINT>|$))/i.exec(
+    const takeawaysMatch = /<TAKEAWAYS>([\s\S]*?)(?:<\/TAKEAWAYS>|(?=<WORKED_STEPS>|<VISUAL|<CHECKPOINT>|$))/i.exec(
       cleaned
     );
     const keyTakeaways: string[] = [];
@@ -156,6 +164,41 @@ function parseStructuredTutorOutput(rawText: string): {
         const t = line.replace(/^[-*•\d.)\s]+/, "").trim();
         if (t.length > 3) keyTakeaways.push(t);
       }
+    }
+
+    // Extract optional <WORKED_STEPS>...</WORKED_STEPS>
+    let workedSteps: Array<{ title: string; detail: string }> | undefined;
+    const workedMatch =
+      /<WORKED_STEPS>([\s\S]*?)(?:<\/WORKED_STEPS>|(?=<VISUAL|<CHECKPOINT>|$))/i.exec(
+        cleaned
+      );
+    if (workedMatch && workedMatch[1]) {
+      const stepRaw = workedMatch[1].trim();
+      try {
+        const startArr = stepRaw.indexOf("[");
+        const endArr = stepRaw.lastIndexOf("]");
+        if (startArr !== -1 && endArr > startArr) {
+          const parsedArr = JSON.parse(
+            repairJsonWithLatex(stepRaw.slice(startArr, endArr + 1))
+          );
+          if (Array.isArray(parsedArr)) {
+            const validSteps = parsedArr
+              .filter(
+                (item) =>
+                  item &&
+                  typeof item === "object" &&
+                  typeof item.title === "string" &&
+                  typeof item.detail === "string"
+              )
+              .map((item) => ({
+                title: String(item.title).trim(),
+                detail: String(item.detail).trim(),
+              }))
+              .slice(0, 6);
+            if (validSteps.length > 0) workedSteps = validSteps;
+          }
+        }
+      } catch {}
     }
 
     // Extract <VISUAL ...>...</VISUAL>
@@ -234,6 +277,7 @@ function parseStructuredTutorOutput(rawText: string): {
       keyTakeaways,
       visual,
       checkpoint,
+      workedSteps,
       evaluation,
       syllabusMutations,
     };
@@ -245,6 +289,7 @@ function parseStructuredTutorOutput(rawText: string): {
     keyTakeaways?: string[];
     visual?: unknown;
     checkpoint?: unknown;
+    workedSteps?: Array<{ title: string; detail: string }>;
     evaluation?: { passed?: boolean; feedback?: string } | null;
     syllabusMutations?: StudySyllabusMutation[];
     isRemediation?: boolean;
@@ -262,6 +307,9 @@ function parseStructuredTutorOutput(rawText: string): {
         : [],
       visual: parsedJson.visual,
       checkpoint: parsedJson.checkpoint,
+      workedSteps: Array.isArray(parsedJson.workedSteps)
+        ? parsedJson.workedSteps
+        : undefined,
       evaluation: parsedJson.evaluation,
       syllabusMutations: parsedJson.syllabusMutations,
       isRemediation: parsedJson.isRemediation,
@@ -785,11 +833,75 @@ function normalizeCheckpoint(
   };
 }
 
+function extractJsonArray<T = Record<string, unknown>>(rawText: string): T[] | null {
+  if (!rawText || typeof rawText !== "string") return null;
+  let cleaned = rawText.replace(/<think>[\s\S]*?<\/think>/gi, "").trim();
+  const fenceMatch = /```(?:json)?\s*([\s\S]*?)```/i.exec(cleaned);
+  if (fenceMatch && fenceMatch[1] && fenceMatch[1].includes("[")) {
+    cleaned = fenceMatch[1].trim();
+  }
+  const firstBracket = cleaned.indexOf("[");
+  const lastBracket = cleaned.lastIndexOf("]");
+  if (firstBracket === -1 || lastBracket <= firstBracket) return null;
+  const candidate = cleaned.slice(firstBracket, lastBracket + 1);
+  try {
+    const parsed = JSON.parse(candidate);
+    return Array.isArray(parsed) ? (parsed as T[]) : null;
+  } catch {
+    try {
+      const repaired = repairJsonWithLatex(candidate);
+      const parsed = JSON.parse(repaired);
+      return Array.isArray(parsed) ? (parsed as T[]) : null;
+    } catch {
+      return null;
+    }
+  }
+}
+
 export async function POST(request: Request) {
   try {
     const body = await request.json();
-    const mode: "generate_syllabus" | "tutor_turn" =
-      body.mode === "generate_syllabus" ? "generate_syllabus" : "tutor_turn";
+    const mode:
+      | "generate_syllabus"
+      | "tutor_turn"
+      | "generate_diagnostic"
+      | "generate_cram"
+      | "generate_flashcards"
+      | "generate_drill"
+      | "grade_drill_short_answer"
+      | "feynman_evaluate"
+      | "voice_quiz_turn" = body.mode || "tutor_turn";
+
+    const rawAttachments: StudyAttachment[] = Array.isArray(body.attachments)
+      ? (body.attachments as StudyAttachment[]).slice(0, 4)
+      : [];
+
+    const attachmentTextContext = rawAttachments
+      .filter((a) => a && (a.textContent || a.name))
+      .map((a) => {
+        const textPart = a.textContent
+          ? `\n${String(a.textContent).slice(0, 6000)}`
+          : "";
+        return `[Attached Material: ${a.name} (${a.mimeType})]${textPart}`;
+      })
+      .join("\n\n")
+      .slice(0, 24000);
+
+    const binaryAttachments = rawAttachments.filter(
+      (a) =>
+        a &&
+        typeof a.base64Data === "string" &&
+        a.base64Data.length > 20 &&
+        (a.mimeType === "application/pdf" || a.mimeType.startsWith("image/"))
+    );
+
+    const attachmentsMeta: StudyAttachmentMeta[] = rawAttachments
+      .filter((a) => a && a.name)
+      .map((a) => ({
+        name: String(a.name),
+        mimeType: String(a.mimeType || "application/octet-stream"),
+        sizeBytes: Number(a.sizeBytes || 0),
+      }));
 
     const customApiKey: string = (body.customApiKey || "").trim();
     const rawExplicitProvider: string | undefined =
@@ -828,6 +940,9 @@ export async function POST(request: Request) {
       (isGemKey(process.env.GOOGLE_GENERATIVE_AI_API_KEY)
         ? process.env.GOOGLE_GENERATIVE_AI_API_KEY
         : "") ||
+      (isGemKey(process.env.GEMINI_API_KEY)
+        ? process.env.GEMINI_API_KEY
+        : "") ||
       "";
 
     const cerebrasKey: string = (process.env.CEREBRAS_API_KEY || "").trim();
@@ -849,15 +964,59 @@ export async function POST(request: Request) {
 
     let lastModelError = "";
 
+    const tryCerebrasFallback = async (
+      systemPrompt: string,
+      userPrompt: string,
+      maxTokens: number
+    ): Promise<{ text: string; modelUsed: string } | null> => {
+      if (!cerebrasKey || cerebrasKey.length < 15) return null;
+      for (const model of ["llama-3.3-70b", "llama3.1-8b"]) {
+        const controller = new AbortController();
+        const timer = setTimeout(() => controller.abort(), 12000);
+        try {
+          const res = await fetch("https://api.cerebras.ai/v1/chat/completions", {
+            method: "POST",
+            headers: {
+              "Content-Type": "application/json",
+              Authorization: `Bearer ${cerebrasKey}`,
+            },
+            signal: controller.signal,
+            body: JSON.stringify({
+              model,
+              messages: [
+                { role: "system", content: systemPrompt },
+                { role: "user", content: userPrompt },
+              ],
+              temperature: 0.3,
+              max_tokens: maxTokens,
+            }),
+          });
+          clearTimeout(timer);
+          if (!res.ok) continue;
+          const data = await res.json();
+          const text = (data?.choices?.[0]?.message?.content || "").trim();
+          if (text && text.length > 15) {
+            return { text, modelUsed: `cerebras/${model}` };
+          }
+        } catch {
+          clearTimeout(timer);
+        }
+      }
+      return null;
+    };
+
     /**
-     * Direct, low-overhead LLM execution with fast timeouts and automatic failover to fast non-blocking models.
+     * Direct, low-overhead LLM execution with fast timeouts, multimodal inlineData support, and automatic failover.
      */
     const runModelPrompt = async (
       systemPrompt: string,
       userPrompt: string,
       maxTokens = 2400,
-      timeoutPerModelMs = 25000
+      timeoutPerModelMs = 25000,
+      options?: { jsonMode?: boolean; useAttachments?: boolean }
     ): Promise<{ text: string; modelUsed: string } | null> => {
+      const useBinaryAttachments =
+        Boolean(options?.useAttachments) && binaryAttachments.length > 0;
       const tryNvidiaDirect = async (
         key: string
       ): Promise<{ text: string; modelUsed: string } | null> => {
@@ -953,18 +1112,35 @@ export async function POST(request: Request) {
             const url = `https://generativelanguage.googleapis.com/v1beta/models/${candidate}:generateContent?key=${encodeURIComponent(
               key
             )}`;
+            const userParts: Array<
+              | { text: string }
+              | { inlineData: { mimeType: string; data: string } }
+            > = [{ text: userPrompt }];
+            if (useBinaryAttachments) {
+              for (const att of binaryAttachments) {
+                if (att.base64Data) {
+                  userParts.push({
+                    inlineData: {
+                      mimeType: att.mimeType,
+                      data: att.base64Data,
+                    },
+                  });
+                }
+              }
+            }
             const res = await fetch(url, {
               method: "POST",
               headers: { "Content-Type": "application/json" },
               signal: controller.signal,
               body: JSON.stringify({
                 systemInstruction: { parts: [{ text: systemPrompt }] },
-                contents: [
-                  { role: "user", parts: [{ text: userPrompt }] },
-                ],
+                contents: [{ role: "user", parts: userParts }],
                 generationConfig: {
                   temperature: 0.3,
                   maxOutputTokens: maxTokens,
+                  ...(options?.jsonMode
+                    ? { responseMimeType: "application/json" }
+                    : {}),
                 },
               }),
             });
@@ -998,48 +1174,11 @@ export async function POST(request: Request) {
         return null;
       };
 
-      const tryCerebrasFallback = async (): Promise<{
-        text: string;
-        modelUsed: string;
-      } | null> => {
-        if (!cerebrasKey || cerebrasKey.length < 15) return null;
-        for (const model of ["llama-3.3-70b", "llama3.1-8b"]) {
-          const controller = new AbortController();
-          const timer = setTimeout(() => controller.abort(), 12000);
-          try {
-            const res = await fetch(
-              "https://api.cerebras.ai/v1/chat/completions",
-              {
-                method: "POST",
-                headers: {
-                  "Content-Type": "application/json",
-                  Authorization: `Bearer ${cerebrasKey}`,
-                },
-                signal: controller.signal,
-                body: JSON.stringify({
-                  model,
-                  messages: [
-                    { role: "system", content: systemPrompt },
-                    { role: "user", content: userPrompt },
-                  ],
-                  temperature: 0.3,
-                  max_tokens: maxTokens,
-                }),
-              }
-            );
-            clearTimeout(timer);
-            if (!res.ok) continue;
-            const data = await res.json();
-            const text = (data?.choices?.[0]?.message?.content || "").trim();
-            if (text && text.length > 15) {
-              return { text, modelUsed: `cerebras/${model}` };
-            }
-          } catch {
-            clearTimeout(timer);
-          }
-        }
-        return null;
-      };
+      // Gemini natively reads uploaded PDFs & images, so prefer Gemini first when binary attachments are present
+      if (useBinaryAttachments && geminiKey.length >= 15) {
+        const gemRes = await tryGeminiDirect(geminiKey);
+        if (gemRes) return gemRes;
+      }
 
       if (detectedProvider === "nvidia") {
         const nvRes = await tryNvidiaDirect(nvidiaKey);
@@ -1057,37 +1196,289 @@ export async function POST(request: Request) {
         }
       }
 
-      return await tryCerebrasFallback();
+      return await tryCerebrasFallback(systemPrompt, userPrompt, maxTokens);
+    };
+
+    /**
+     * Streaming LLM helper emitting raw text deltas as upstream SSE chunks arrive.
+     */
+    const streamModelPrompt = async (
+      systemPrompt: string,
+      userPrompt: string,
+      maxTokens: number,
+      onDelta: (chunk: string) => void
+    ): Promise<{ text: string; modelUsed: string } | null> => {
+      const useBinary = binaryAttachments.length > 0;
+
+      const streamGemini = async (
+        key: string
+      ): Promise<{ text: string; modelUsed: string } | null> => {
+        if (!key || key.length < 15) return null;
+        const candidates = Array.from(
+          new Set([
+            requestedGeminiModel,
+            "gemini-2.5-flash-lite",
+            "gemini-2.5-flash",
+          ])
+        );
+
+        for (const candidate of candidates) {
+          const controller = new AbortController();
+          const timer = setTimeout(() => controller.abort(), 35000);
+          try {
+            const userParts: Array<
+              | { text: string }
+              | { inlineData: { mimeType: string; data: string } }
+            > = [{ text: userPrompt }];
+            if (useBinary) {
+              for (const att of binaryAttachments) {
+                if (att.base64Data) {
+                  userParts.push({
+                    inlineData: { mimeType: att.mimeType, data: att.base64Data },
+                  });
+                }
+              }
+            }
+            const url = `https://generativelanguage.googleapis.com/v1beta/models/${candidate}:streamGenerateContent?alt=sse&key=${encodeURIComponent(
+              key
+            )}`;
+            const res = await fetch(url, {
+              method: "POST",
+              headers: { "Content-Type": "application/json" },
+              signal: controller.signal,
+              body: JSON.stringify({
+                systemInstruction: { parts: [{ text: systemPrompt }] },
+                contents: [{ role: "user", parts: userParts }],
+                generationConfig: {
+                  temperature: 0.3,
+                  maxOutputTokens: maxTokens,
+                },
+              }),
+            });
+            if (!res.ok || !res.body) {
+              clearTimeout(timer);
+              const errJson = await res.json().catch(() => null);
+              lastModelError = `Gemini ${candidate}: ${
+                errJson?.error?.message || `HTTP ${res.status}`
+              }`;
+              continue;
+            }
+
+            const reader = res.body.getReader();
+            const decoder = new TextDecoder();
+            let buffer = "";
+            let fullText = "";
+
+            while (true) {
+              const { done, value } = await reader.read();
+              if (done) break;
+              buffer += decoder.decode(value, { stream: true });
+              const lines = buffer.split("\n");
+              buffer = lines.pop() || "";
+              for (const rawLine of lines) {
+                const line = rawLine.trim();
+                if (!line.startsWith("data:")) continue;
+                const payload = line.slice(5).trim();
+                if (!payload || payload === "[DONE]") continue;
+                try {
+                  const parsed = JSON.parse(payload);
+                  const chunk =
+                    parsed?.candidates?.[0]?.content?.parts
+                      ?.map((p: { text?: string }) => p.text || "")
+                      .join("") || "";
+                  if (chunk) {
+                    fullText += chunk;
+                    onDelta(chunk);
+                  }
+                } catch {}
+              }
+            }
+            clearTimeout(timer);
+            if (fullText.trim().length > 15) {
+              return { text: fullText, modelUsed: candidate };
+            }
+          } catch (err) {
+            clearTimeout(timer);
+            lastModelError = `Gemini ${candidate}: ${
+              err instanceof Error ? err.message : "Stream failed"
+            }`;
+          }
+        }
+        return null;
+      };
+
+      const streamNvidia = async (
+        key: string
+      ): Promise<{ text: string; modelUsed: string } | null> => {
+        if (!key || key.length < 15) return null;
+        const fastFallbacks = [
+          "google/gemma-4-31b-it",
+          "google/gemma-3-12b-it",
+          "nvidia/nemotron-3.5-lightning-30b-a3b",
+        ];
+        const candidates = Array.from(
+          new Set([requestedNvidiaModel, ...fastFallbacks])
+        ).slice(0, 3);
+
+        for (const candidate of candidates) {
+          const isReasoningModel =
+            /nemotron-3\.5-(super|lightning)|nemotron-3-ultra|glm-5|minimax/i.test(
+              candidate
+            );
+          const effectiveMaxTokens = isReasoningModel
+            ? Math.max(maxTokens, 4096)
+            : maxTokens;
+          const controller = new AbortController();
+          const timer = setTimeout(() => controller.abort(), 35000);
+          try {
+            const res = await fetch(
+              "https://integrate.api.nvidia.com/v1/chat/completions",
+              {
+                method: "POST",
+                headers: {
+                  "Content-Type": "application/json",
+                  Authorization: `Bearer ${key}`,
+                },
+                signal: controller.signal,
+                body: JSON.stringify({
+                  model: candidate,
+                  messages: [
+                    { role: "system", content: systemPrompt },
+                    { role: "user", content: userPrompt },
+                  ],
+                  temperature: 0.3,
+                  max_tokens: effectiveMaxTokens,
+                  stream: true,
+                }),
+              }
+            );
+            if (!res.ok || !res.body) {
+              clearTimeout(timer);
+              const errBody = await res.text().catch(() => "");
+              lastModelError = `NVIDIA ${candidate}: HTTP ${res.status}${
+                errBody ? ` — ${errBody.slice(0, 140)}` : ""
+              }`;
+              continue;
+            }
+
+            const reader = res.body.getReader();
+            const decoder = new TextDecoder();
+            let buffer = "";
+            let fullText = "";
+
+            while (true) {
+              const { done, value } = await reader.read();
+              if (done) break;
+              buffer += decoder.decode(value, { stream: true });
+              const lines = buffer.split("\n");
+              buffer = lines.pop() || "";
+              for (const rawLine of lines) {
+                const line = rawLine.trim();
+                if (!line.startsWith("data:")) continue;
+                const payload = line.slice(5).trim();
+                if (!payload || payload === "[DONE]") continue;
+                try {
+                  const parsed = JSON.parse(payload);
+                  const delta = parsed?.choices?.[0]?.delta?.content || "";
+                  if (delta) {
+                    fullText += delta;
+                    onDelta(delta);
+                  }
+                } catch {}
+              }
+            }
+            clearTimeout(timer);
+            if (fullText.trim().length > 15) {
+              return { text: fullText, modelUsed: candidate };
+            }
+          } catch (err) {
+            clearTimeout(timer);
+            lastModelError = `NVIDIA ${candidate}: ${
+              err instanceof Error ? err.message : "Stream failed"
+            }`;
+          }
+        }
+        return null;
+      };
+
+      if (useBinary && geminiKey.length >= 15) {
+        const gemRes = await streamGemini(geminiKey);
+        if (gemRes) return gemRes;
+      }
+
+      if (detectedProvider === "nvidia") {
+        const nvRes = await streamNvidia(nvidiaKey);
+        if (nvRes) return nvRes;
+        if (geminiKey.length >= 15) {
+          const gemRes = await streamGemini(geminiKey);
+          if (gemRes) return gemRes;
+        }
+      } else {
+        const gemRes = await streamGemini(geminiKey);
+        if (gemRes) return gemRes;
+        if (nvidiaKey.length >= 15) {
+          const nvRes = await streamNvidia(nvidiaKey);
+          if (nvRes) return nvRes;
+        }
+      }
+
+      return await tryCerebrasFallback(systemPrompt, userPrompt, maxTokens);
     };
 
     // =========================================================================
-    // MODE 1: Fast Structured Syllabus Generation
+    // MODE 1: Fast Structured Syllabus Generation (with Uploaded Materials & Task Sync)
     // =========================================================================
     if (mode === "generate_syllabus") {
       const topicInput: string = (body.topicInput || "").trim();
       const academicLevel = body.academicLevel || "College level";
       const studyStyle = body.studyStyle || "syllabus";
-      const referenceNotes: string = (body.referenceNotes || "").trim();
+      const rawRefNotes: string = (body.referenceNotes || "").trim();
+      const combinedRefNotes = [rawRefNotes, attachmentTextContext]
+        .filter(Boolean)
+        .join("\n\n")
+        .slice(0, 8000);
+      const sourceTaskId: string | undefined = body.sourceTaskId
+        ? String(body.sourceTaskId)
+        : undefined;
+      const courseCode: string | null = body.courseCode
+        ? String(body.courseCode)
+        : null;
+      const dueDate: string | null = body.dueDate
+        ? String(body.dueDate)
+        : null;
 
-      if (!topicInput) {
+      if (!topicInput && rawAttachments.length === 0) {
         return NextResponse.json(
           {
             error:
-              "Please enter at least one study topic or syllabus focus area.",
+              "Please enter a study topic or attach your lecture slides/notes.",
           },
           { status: 400 }
         );
       }
 
-      const syllabusPrompt = `Break the following user study topic(s), syllabus notes, or exam focus areas into an ordered, hyper-organized JSON curriculum tailored for "${academicLevel}" (mode: "${studyStyle}"):
+      const effectiveTopicQuery =
+        topicInput ||
+        attachmentsMeta.map((a) => a.name).join(", ") ||
+        "Uploaded Study Materials";
+
+      const syllabusPrompt = `Break the following user study topic(s), syllabus notes, or attached materials into an ordered, hyper-organized JSON curriculum tailored for "${academicLevel}" (mode: "${studyStyle}"):
 
 USER INPUT TOPICS:
 """
-${topicInput}${referenceNotes ? `\n\nADDITIONAL REFERENCE NOTES:\n${referenceNotes}` : ""}
+${effectiveTopicQuery}${
+        combinedRefNotes
+          ? `\n\nADDITIONAL REFERENCE NOTES / ATTACHED MATERIALS:\n${combinedRefNotes}`
+          : ""
+      }${
+        binaryAttachments.length > 0
+          ? `\n\nNOTE: ${binaryAttachments.length} PDF/image material(s) are attached directly to this prompt — extract the exact topics, theorems, and problem types from them!`
+          : ""
+      }
 """
 
 REQUIREMENTS:
-1. Ensure 100% coverage of EVERY topic the user entered, calibrated to ${academicLevel}.
+1. Ensure 100% coverage of EVERY topic the user entered or attached, calibrated to ${academicLevel}.
 2. Group into 2 to 4 logical "modules" (Major Topics).
 3. Break each module into 2 to 4 concrete, bite-sized "subtopics" (Micro-Lessons) ordered logically from foundational concepts/notation to problem-solving & applications.
 4. Keep titles and descriptions crisp so generation is instant.
@@ -1113,8 +1504,9 @@ REQUIREMENTS:
       const llmRes = await runModelPrompt(
         TUTOR_SYSTEM_PROMPT,
         syllabusPrompt,
-        1400,
-        15000
+        1500,
+        20000,
+        { jsonMode: true, useAttachments: true }
       );
 
       if (llmRes) {
@@ -1178,18 +1570,23 @@ REQUIREMENTS:
           if (builtModules.length > 0) {
             const syllabus = normalizeSyllabusStates({
               id: makeId("syl"),
-              topicQuery: topicInput,
+              topicQuery: effectiveTopicQuery,
               title:
                 typeof parsed.title === "string" && parsed.title.trim()
                   ? parsed.title.trim()
-                  : `Study Curriculum: ${topicInput.slice(0, 60)}`,
+                  : `Study Curriculum: ${effectiveTopicQuery.slice(0, 60)}`,
               overview:
                 typeof parsed.overview === "string" && parsed.overview.trim()
                   ? parsed.overview.trim()
-                  : `Interactive micro-lesson curriculum covering ${topicInput}.`,
+                  : `Interactive micro-lesson curriculum covering ${effectiveTopicQuery}.`,
               academicLevel,
               studyStyle,
-              referenceNotes: referenceNotes || undefined,
+              referenceNotes: combinedRefNotes || undefined,
+              sourceTaskId,
+              courseCode,
+              dueDate,
+              attachmentsMeta:
+                attachmentsMeta.length > 0 ? attachmentsMeta : undefined,
               modules: builtModules,
               createdAt: nowISO,
               updatedAt: nowISO,
@@ -1203,15 +1600,643 @@ REQUIREMENTS:
         }
       }
 
-      const fallbackSyllabus = {
-        ...buildDeterministicSyllabus(topicInput),
+      const fallbackSyllabus: StudySyllabus = {
+        ...buildDeterministicSyllabus(effectiveTopicQuery),
         academicLevel,
         studyStyle,
-        referenceNotes: referenceNotes || undefined,
+        referenceNotes: combinedRefNotes || undefined,
+        sourceTaskId,
+        courseCode,
+        dueDate,
+        attachmentsMeta:
+          attachmentsMeta.length > 0 ? attachmentsMeta : undefined,
       };
       return NextResponse.json({
         syllabus: fallbackSyllabus,
         modelUsed: requestedNvidiaModel,
+      });
+    }
+
+    // Helper: serialize syllabus + reference materials for all v2 modes
+    const buildCourseContext = (syl: StudySyllabus) => {
+      const refText = [syl.referenceNotes, attachmentTextContext]
+        .filter(Boolean)
+        .join("\n\n")
+        .slice(0, 14000);
+      return `COURSE TITLE: "${syl.title}" (${syl.academicLevel || "College level"})
+OVERVIEW: ${syl.overview}
+TOPICS:
+${syl.modules
+  .map(
+    (m) =>
+      `- ${m.title}:\n${m.subtopics
+        .map(
+          (s) =>
+            `  * [id="${s.id}"] ${s.title}${
+              s.description ? ` — ${s.description}` : ""
+            } (state=${s.state}${s.needsReview ? ", NEEDS_REVIEW" : ""})`
+        )
+        .join("\n")}`
+  )
+  .join("\n")}${
+        refText ? `\n\nUSER NOTES / ATTACHED MATERIALS:\n${refText}` : ""
+      }`;
+    };
+
+    // =========================================================================
+    // MODE: 3-Question Diagnostic ("Test Out" of Known Topics)
+    // =========================================================================
+    if (mode === "generate_diagnostic") {
+      const syl = body.syllabus as StudySyllabus | undefined;
+      if (!syl?.modules) {
+        return NextResponse.json({ error: "Missing syllabus" }, { status: 400 });
+      }
+      const prompt = `Create 3 fast diagnostic multiple-choice questions spanning the modules of this course to test what the student already knows.
+${buildCourseContext(syl)}
+
+Return ONLY valid JSON:
+{
+  "questions": [
+    {
+      "moduleTitle": "Module title",
+      "subtopicIds": ["exact subtopic id(s) this tests"],
+      "question": "Clear problem or concept question (use $...$ for math)",
+      "options": [
+        { "label": "A", "text": "...", "isCorrect": true, "explanation": "Concise explanation" },
+        { "label": "B", "text": "...", "isCorrect": false, "explanation": "Concise explanation" },
+        { "label": "C", "text": "...", "isCorrect": false, "explanation": "Concise explanation" },
+        { "label": "D", "text": "...", "isCorrect": false, "explanation": "Concise explanation" }
+      ]
+    }
+  ]
+}`;
+      const llmRes = await runModelPrompt(
+        "You are an expert diagnostic assessment designer. Output strictly valid JSON.",
+        prompt,
+        1800,
+        22000,
+        { jsonMode: true, useAttachments: true }
+      );
+      if (!llmRes) {
+        return NextResponse.json(
+          { error: lastModelError || "Could not generate diagnostic." },
+          { status: 504 }
+        );
+      }
+      const parsed = extractJsonObject<{ questions?: unknown[] }>(llmRes.text);
+      const labels = ["A", "B", "C", "D"];
+      const validIds = new Set(
+        syl.modules.flatMap((m) => m.subtopics.map((s) => s.id))
+      );
+      const questions: StudyDiagnosticQuestion[] = (parsed?.questions || [])
+        .slice(0, 3)
+        .map((qRaw, idx) => {
+          const q = (qRaw || {}) as Record<string, unknown>;
+          const rawOpts = Array.isArray(q.options) ? q.options : [];
+          let hasCorrect = false;
+          const options = rawOpts.slice(0, 4).map((oRaw, oIdx) => {
+            const o = (oRaw || {}) as Record<string, unknown>;
+            const isCorrect = Boolean(o.isCorrect);
+            if (isCorrect) hasCorrect = true;
+            return {
+              id: makeId(`dopt-${idx}-${oIdx}`),
+              label: labels[oIdx] || String(oIdx + 1),
+              text: String(o.text || `Option ${labels[oIdx]}`),
+              isCorrect,
+              explanation: String(o.explanation || ""),
+            };
+          });
+          if (!hasCorrect && options.length > 0) options[0].isCorrect = true;
+          const subIds = Array.isArray(q.subtopicIds)
+            ? q.subtopicIds.map(String).filter((id) => validIds.has(id))
+            : [];
+          return {
+            id: makeId("diag"),
+            moduleTitle: String(
+              q.moduleTitle || syl.modules[idx]?.title || "Module"
+            ),
+            subtopicIds:
+              subIds.length > 0
+                ? subIds
+                : syl.modules[idx]?.subtopics.map((s) => s.id) || [],
+            question: String(q.question || "Diagnostic question"),
+            options,
+          };
+        });
+      return NextResponse.json({ questions, modelUsed: llmRes.modelUsed });
+    }
+
+    // =========================================================================
+    // MODE: Cram / 1-Page Cheat Sheet
+    // =========================================================================
+    if (mode === "generate_cram") {
+      const syl = body.syllabus as StudySyllabus | undefined;
+      if (!syl?.modules) {
+        return NextResponse.json({ error: "Missing syllabus" }, { status: 400 });
+      }
+      const prompt = `Build an ultra-dense, high-yield 1-page EXAM CRAM CHEAT SHEET for this course. Focus on exact formulas, laws, key definitions, and common traps professors test. Use LaTeX $...$ for math.
+${buildCourseContext(syl)}
+
+Return ONLY valid JSON:
+{
+  "oneMinuteSummary": "Crisp 3-4 sentence big-picture synthesis of how everything connects.",
+  "formulasAndLaws": [
+    { "label": "Rule / Formula Name", "formula": "$...$", "whenToUse": "Exact trigger / condition to apply it" }
+  ],
+  "keyTerms": [
+    { "term": "Term", "definition": "Sharp 1-sentence exam-ready definition" }
+  ],
+  "examTraps": [
+    { "trap": "Common mistake students make", "howToAvoid": "Quick check to avoid it" }
+  ],
+  "mnemonics": ["Memorable shortcut or intuition hook 1", "Shortcut 2"]
+}`;
+      const llmRes = await runModelPrompt(
+        "You are an elite exam-prep strategist creating ultra-clear cheat sheets. Output strictly valid JSON.",
+        prompt,
+        2400,
+        25000,
+        { jsonMode: true, useAttachments: true }
+      );
+      if (!llmRes) {
+        return NextResponse.json(
+          { error: lastModelError || "Failed to generate cram sheet." },
+          { status: 504 }
+        );
+      }
+      const parsed = extractJsonObject<Partial<StudyCramSheet>>(llmRes.text);
+      if (!parsed) {
+        return NextResponse.json(
+          { error: "Could not parse cram sheet JSON. Please retry." },
+          { status: 500 }
+        );
+      }
+      const cramSheet: StudyCramSheet = {
+        generatedAt: new Date().toISOString(),
+        oneMinuteSummary: String(
+          parsed.oneMinuteSummary || syl.overview || ""
+        ),
+        formulasAndLaws: Array.isArray(parsed.formulasAndLaws)
+          ? parsed.formulasAndLaws.slice(0, 10).map((f) => ({
+              label: String(f.label || "Formula"),
+              formula: String(f.formula || ""),
+              whenToUse: String(f.whenToUse || ""),
+            }))
+          : [],
+        keyTerms: Array.isArray(parsed.keyTerms)
+          ? parsed.keyTerms.slice(0, 12).map((t) => ({
+              term: String(t.term || "Term"),
+              definition: String(t.definition || ""),
+            }))
+          : [],
+        examTraps: Array.isArray(parsed.examTraps)
+          ? parsed.examTraps.slice(0, 8).map((tr) => ({
+              trap: String(tr.trap || ""),
+              howToAvoid: String(tr.howToAvoid || ""),
+            }))
+          : [],
+        mnemonics: Array.isArray(parsed.mnemonics)
+          ? parsed.mnemonics.slice(0, 6).map(String)
+          : [],
+      };
+      return NextResponse.json({ cramSheet, modelUsed: llmRes.modelUsed });
+    }
+
+    // =========================================================================
+    // MODE: Active Recall Flashcards
+    // =========================================================================
+    if (mode === "generate_flashcards") {
+      const syl = body.syllabus as StudySyllabus | undefined;
+      if (!syl?.modules) {
+        return NextResponse.json({ error: "Missing syllabus" }, { status: 400 });
+      }
+      const count = Math.min(16, Math.max(6, Number(body.count) || 12));
+      const existingFronts = Array.isArray(body.existingFronts)
+        ? (body.existingFronts as string[]).slice(0, 20)
+        : [];
+      const prompt = `Create ${count} high-yield active-recall flashcards covering all topics in this course (formulas, conceptual "why" questions, mechanisms, edge cases). Use LaTeX $...$ for math.
+${buildCourseContext(syl)}${
+        existingFronts.length > 0
+          ? `\n\nAvoid duplicating these existing fronts:\n- ${existingFronts.join("\n- ")}`
+          : ""
+      }
+
+Return ONLY valid JSON:
+{
+  "flashcards": [
+    {
+      "subtopicId": "matching subtopic id from above",
+      "tag": "Short topic label",
+      "front": "Sharp recall prompt or question",
+      "back": "Concise, exact answer + key formula/reason",
+      "hint": "Optional 1-line nudge"
+    }
+  ]
+}`;
+      const llmRes = await runModelPrompt(
+        "You create spaced-repetition active recall flashcards. Output strictly valid JSON.",
+        prompt,
+        2400,
+        25000,
+        { jsonMode: true, useAttachments: true }
+      );
+      if (!llmRes) {
+        return NextResponse.json(
+          { error: lastModelError || "Failed to generate flashcards." },
+          { status: 504 }
+        );
+      }
+      const parsed = extractJsonObject<{ flashcards?: unknown[] }>(llmRes.text);
+      const rawCards = Array.isArray(parsed?.flashcards)
+        ? parsed!.flashcards!
+        : extractJsonArray(llmRes.text) || [];
+      const flashcards: StudyFlashcard[] = rawCards
+        .slice(0, count)
+        .map((cRaw) => {
+          const c = (cRaw || {}) as Record<string, unknown>;
+          return {
+            id: makeId("fc"),
+            subtopicId: c.subtopicId ? String(c.subtopicId) : undefined,
+            tag: c.tag ? String(c.tag) : undefined,
+            front: String(c.front || "Recall question"),
+            back: String(c.back || ""),
+            hint: c.hint ? String(c.hint) : undefined,
+            box: 1,
+            reviewCount: 0,
+          };
+        })
+        .filter((c) => c.front && c.back);
+      return NextResponse.json({ flashcards, modelUsed: llmRes.modelUsed });
+    }
+
+    // =========================================================================
+    // MODE: Practice Exam / Problem Drill (with Progressive Step-by-Step Solutions)
+    // =========================================================================
+    if (mode === "generate_drill") {
+      const syl = body.syllabus as StudySyllabus | undefined;
+      if (!syl?.modules) {
+        return NextResponse.json({ error: "Missing syllabus" }, { status: 400 });
+      }
+      const count = Math.min(10, Math.max(3, Number(body.count) || 6));
+      const focusSubtopicIds: string[] = Array.isArray(body.focusSubtopicIds)
+        ? body.focusSubtopicIds.map(String)
+        : [];
+      const questionMix: "mixed" | "mcq" | "problem" =
+        body.questionMix === "mcq" || body.questionMix === "problem"
+          ? body.questionMix
+          : "mixed";
+
+      const focusNote =
+        focusSubtopicIds.length > 0
+          ? `\nCRITICAL FOCUS: Generate problems SPECIFICALLY targeting these weak-spot subtopic IDs: ${focusSubtopicIds.join(", ")}. Make them fresh variations so the student masters what they missed!`
+          : "";
+
+      const prompt = `Generate ${count} exam-realistic practice problems for this course (mix: "${questionMix}").
+${buildCourseContext(syl)}${focusNote}
+
+Include a realistic blend of "mcq" and "short_answer" (unless mix specifies otherwise). For EVERY question, provide "stepByStepSolution" (3-4 progressive steps so the student can reveal hints one step at a time) and "finalAnswer". Use $...$ for math.
+
+Return ONLY valid JSON:
+{
+  "questions": [
+    {
+      "subtopicId": "exact subtopic id",
+      "subtopicTitle": "Subtopic title",
+      "questionType": "mcq" | "short_answer",
+      "difficulty": "core" | "exam" | "challenge",
+      "question": "Clear, concrete problem statement",
+      "hint": "Quick starting nudge",
+      "options": [
+        { "label": "A", "text": "...", "isCorrect": true, "explanation": "..." },
+        { "label": "B", "text": "...", "isCorrect": false, "explanation": "..." },
+        { "label": "C", "text": "...", "isCorrect": false, "explanation": "..." },
+        { "label": "D", "text": "...", "isCorrect": false, "explanation": "..." }
+      ],
+      "stepByStepSolution": ["Step 1: ...", "Step 2: ...", "Step 3: ..."],
+      "finalAnswer": "Exact final answer"
+    }
+  ]
+}`;
+      const llmRes = await runModelPrompt(
+        "You are an expert exam problem writer creating worked step-by-step practice drills. Output strictly valid JSON.",
+        prompt,
+        3200,
+        28000,
+        { jsonMode: true, useAttachments: true }
+      );
+      if (!llmRes) {
+        return NextResponse.json(
+          { error: lastModelError || "Failed to generate practice drill." },
+          { status: 504 }
+        );
+      }
+      const parsed = extractJsonObject<{ questions?: unknown[] }>(llmRes.text);
+      const rawQs = Array.isArray(parsed?.questions)
+        ? parsed!.questions!
+        : extractJsonArray(llmRes.text) || [];
+      const labels = ["A", "B", "C", "D"];
+      const questions: StudyDrillQuestion[] = rawQs.slice(0, count).map((qRaw, idx) => {
+        const q = (qRaw || {}) as Record<string, unknown>;
+        const qType: "mcq" | "short_answer" =
+          q.questionType === "short_answer" ? "short_answer" : "mcq";
+        let options: StudyDrillQuestion["options"];
+        if (qType === "mcq" && Array.isArray(q.options) && q.options.length >= 2) {
+          let hasCorrect = false;
+          options = q.options.slice(0, 4).map((oRaw, oIdx) => {
+            const o = (oRaw || {}) as Record<string, unknown>;
+            const isCorrect = Boolean(o.isCorrect);
+            if (isCorrect) hasCorrect = true;
+            return {
+              id: makeId(`qopt-${idx}-${oIdx}`),
+              label: labels[oIdx] || String(oIdx + 1),
+              text: String(o.text || `Option ${labels[oIdx]}`),
+              isCorrect,
+              explanation: String(o.explanation || ""),
+            };
+          });
+          if (!hasCorrect && options.length > 0) options[0].isCorrect = true;
+        }
+        return {
+          id: makeId("drill"),
+          subtopicId: q.subtopicId ? String(q.subtopicId) : undefined,
+          subtopicTitle: q.subtopicTitle ? String(q.subtopicTitle) : undefined,
+          questionType: options ? "mcq" : "short_answer",
+          difficulty:
+            q.difficulty === "challenge" || q.difficulty === "exam"
+              ? q.difficulty
+              : "core",
+          question: String(q.question || "Solve the problem."),
+          hint: q.hint ? String(q.hint) : undefined,
+          options,
+          stepByStepSolution: Array.isArray(q.stepByStepSolution)
+            ? q.stepByStepSolution.map(String)
+            : ["Identify the governing formula.", "Substitute values and simplify."],
+          finalAnswer: String(q.finalAnswer || ""),
+        };
+      });
+      return NextResponse.json({ questions, modelUsed: llmRes.modelUsed });
+    }
+
+    // =========================================================================
+    // MODE: Grade Drill Short Answer (with optional scratch-work image)
+    // =========================================================================
+    if (mode === "grade_drill_short_answer") {
+      const questionText = String(body.question || "").trim();
+      const expectedFinalAnswer = String(body.expectedFinalAnswer || "").trim();
+      const userAnswer = String(body.userAnswer || "").trim();
+      const steps = Array.isArray(body.stepByStepSolution)
+        ? body.stepByStepSolution.map(String)
+        : [];
+      const prompt = `Grade this student's practice problem solution.
+Question: ${questionText}
+Reference Answer: ${expectedFinalAnswer}
+Reference Steps: ${steps.join(" -> ")}
+Student Answer: ${userAnswer || "(See attached scratch work image)"}
+
+Return ONLY valid JSON:
+{
+  "isCorrect": true/false,
+  "scorePct": 0-100,
+  "feedback": "2-3 concise sentences noting what was right or exactly where a step went wrong."
+}`;
+      const llmRes = await runModelPrompt(
+        "You grade student practice problems fairly with partial-credit awareness. Output strictly valid JSON.",
+        prompt,
+        700,
+        18000,
+        { jsonMode: true, useAttachments: true }
+      );
+      if (!llmRes) {
+        return NextResponse.json(
+          { error: lastModelError || "Could not grade answer." },
+          { status: 504 }
+        );
+      }
+      const parsed = extractJsonObject<{
+        isCorrect?: boolean;
+        scorePct?: number;
+        feedback?: string;
+      }>(llmRes.text);
+      return NextResponse.json({
+        isCorrect: Boolean(parsed?.isCorrect),
+        scorePct:
+          typeof parsed?.scorePct === "number"
+            ? Math.max(0, Math.min(100, Math.round(parsed.scorePct)))
+            : parsed?.isCorrect
+            ? 100
+            : 0,
+        feedback: String(
+          parsed?.feedback || "Reviewed your answer against the solution steps."
+        ),
+      });
+    }
+
+    // =========================================================================
+    // MODE: Feynman Mode (Teach-It-Back + Handwritten Scratch Work Evaluation)
+    // =========================================================================
+    if (mode === "feynman_evaluate") {
+      const syl = body.syllabus as StudySyllabus | undefined;
+      const subtopicTitle = String(
+        body.subtopicTitle || syl?.title || "this topic"
+      );
+      const explanationText = String(body.explanationText || "").trim();
+      const prompt = `The student is using the Feynman Technique to explain "${subtopicTitle}" from course "${
+        syl?.title || ""
+      }".
+Student's explanation:
+"""
+${explanationText || "(Student attached handwritten notes/scratch work image to evaluate.)"}
+"""
+
+Evaluate clarity, accuracy, missing conditions/edge cases, and intuition. If an image/PDF is attached, read their handwritten work carefully and point out exact line errors!
+
+Return ONLY valid JSON:
+{
+  "clarityScore": 0-100,
+  "verdict": "mastered" | "solid_with_gaps" | "needs_work",
+  "whatYouNailed": ["Specific accurate point 1", "Point 2"],
+  "gapsOrMistakes": ["Exact gap, missing assumption, or math error 1"],
+  "socraticFollowUp": "1 sharp follow-up question to probe their deepest gap",
+  "modelExplanation": "Crisp 2-3 sentence ideal Feynman explanation for comparison"
+}`;
+      const llmRes = await runModelPrompt(
+        "You are Richard Feynman evaluating a student's explanation & scratch work. Output strictly valid JSON.",
+        prompt,
+        1600,
+        24000,
+        { jsonMode: true, useAttachments: true }
+      );
+      if (!llmRes) {
+        return NextResponse.json(
+          { error: lastModelError || "Failed to evaluate explanation." },
+          { status: 504 }
+        );
+      }
+      const parsed = extractJsonObject<Partial<StudyFeynmanEvaluation>>(
+        llmRes.text
+      );
+      const score =
+        typeof parsed?.clarityScore === "number"
+          ? Math.max(0, Math.min(100, Math.round(parsed.clarityScore)))
+          : 60;
+      const evaluation: StudyFeynmanEvaluation = {
+        clarityScore: score,
+        verdict:
+          parsed?.verdict === "mastered" ||
+          parsed?.verdict === "solid_with_gaps" ||
+          parsed?.verdict === "needs_work"
+            ? parsed.verdict
+            : score >= 80
+            ? "mastered"
+            : score >= 55
+            ? "solid_with_gaps"
+            : "needs_work",
+        whatYouNailed: Array.isArray(parsed?.whatYouNailed)
+          ? parsed.whatYouNailed.map(String)
+          : [],
+        gapsOrMistakes: Array.isArray(parsed?.gapsOrMistakes)
+          ? parsed.gapsOrMistakes.map(String)
+          : [],
+        socraticFollowUp: String(
+          parsed?.socraticFollowUp ||
+            `Can you give one concrete example where ${subtopicTitle} applies or breaks down?`
+        ),
+        modelExplanation: parsed?.modelExplanation
+          ? String(parsed.modelExplanation)
+          : undefined,
+      };
+      return NextResponse.json({ evaluation, modelUsed: llmRes.modelUsed });
+    }
+
+    // =========================================================================
+    // MODE: Voice Quiz ("Quiz Me Out Loud")
+    // =========================================================================
+    if (mode === "voice_quiz_turn") {
+      const syl = body.syllabus as StudySyllabus | undefined;
+      if (!syl?.modules) {
+        return NextResponse.json({ error: "Missing syllabus" }, { status: 400 });
+      }
+      const subAction: "next_question" | "grade_answer" =
+        body.subAction === "grade_answer" ? "grade_answer" : "next_question";
+      const prevQuestions = Array.isArray(body.previousQuestions)
+        ? (body.previousQuestions as string[]).slice(-6)
+        : [];
+      const allSubs = syl.modules.flatMap((m) => m.subtopics);
+      const prioritySub =
+        allSubs.find((s) => s.needsReview && s.state !== "mastered") ||
+        allSubs.find((s) => s.state === "in_progress") ||
+        allSubs[0];
+
+      if (subAction === "next_question") {
+        const prompt = `Pick one subtopic (prioritize weak spots/in-progress: "${
+          prioritySub?.title || ""
+        }", id="${prioritySub?.id || ""}") and ask ONE crisp, conversational conceptual quiz question meant to be spoken aloud (NO raw LaTeX backslashes, NO Markdown formatting, 1-2 sentences max).
+${buildCourseContext(syl)}${
+          prevQuestions.length > 0
+            ? `\nDo NOT repeat:\n- ${prevQuestions.join("\n- ")}`
+            : ""
+        }
+
+Return ONLY valid JSON:
+{
+  "subtopicId": "matching subtopic id",
+  "subtopicTitle": "Subtopic title",
+  "question": "Natural spoken question",
+  "hint": "Short 1-sentence spoken hint"
+}`;
+        const llmRes = await runModelPrompt(
+          "You are a fast verbal study quiz host. Keep responses natural for speech-to-text & TTS. Output strictly valid JSON.",
+          prompt,
+          700,
+          18000,
+          { jsonMode: true }
+        );
+        if (!llmRes) {
+          return NextResponse.json(
+            { error: lastModelError || "Failed to generate voice question." },
+            { status: 504 }
+          );
+        }
+        const parsed = extractJsonObject<{
+          subtopicId?: string;
+          subtopicTitle?: string;
+          question?: string;
+          hint?: string;
+        }>(llmRes.text);
+        return NextResponse.json({
+          subtopicId: String(parsed?.subtopicId || prioritySub?.id || ""),
+          subtopicTitle: String(
+            parsed?.subtopicTitle || prioritySub?.title || syl.title
+          ),
+          question: String(
+            parsed?.question ||
+              `Explain the core idea behind ${prioritySub?.title || syl.title} in your own words.`
+          ),
+          hint: String(parsed?.hint || ""),
+          modelUsed: llmRes.modelUsed,
+        });
+      }
+
+      const askedQuestion = String(body.question || "");
+      const spokenAnswer = String(body.spokenAnswer || "").trim();
+      const targetSubTitle = String(
+        body.subtopicTitle || prioritySub?.title || ""
+      );
+      const targetSubId = String(body.subtopicId || prioritySub?.id || "");
+      const prompt = `Grade this student's SPOKEN answer (be forgiving of speech-to-text transcription quirks) and immediately provide the next verbal question.
+Topic: ${targetSubTitle} (id=${targetSubId})
+Question asked: "${askedQuestion}"
+Student's spoken answer: "${spokenAnswer}"
+${buildCourseContext(syl)}
+
+Keep spokenFeedback to 2 short natural sentences (no LaTeX backslashes or markdown) so TTS speaks it cleanly!
+
+Return ONLY valid JSON:
+{
+  "passed": true/false,
+  "scorePct": 0-100,
+  "spokenFeedback": "Crisp spoken feedback",
+  "nextSubtopicId": "next subtopic id",
+  "nextSubtopicTitle": "next subtopic title",
+  "nextQuestion": "Next crisp spoken question"
+}`;
+      const llmRes = await runModelPrompt(
+        "You are a fast verbal study quiz host. Keep feedback & next question crisp for TTS. Output strictly valid JSON.",
+        prompt,
+        900,
+        18000,
+        { jsonMode: true }
+      );
+      if (!llmRes) {
+        return NextResponse.json(
+          { error: lastModelError || "Failed to grade spoken answer." },
+          { status: 504 }
+        );
+      }
+      const parsed = extractJsonObject<{
+        passed?: boolean;
+        scorePct?: number;
+        spokenFeedback?: string;
+        nextSubtopicId?: string;
+        nextSubtopicTitle?: string;
+        nextQuestion?: string;
+      }>(llmRes.text);
+      return NextResponse.json({
+        passed: Boolean(parsed?.passed),
+        scorePct:
+          typeof parsed?.scorePct === "number" ? parsed.scorePct : parsed?.passed ? 100 : 40,
+        spokenFeedback: String(
+          parsed?.spokenFeedback || "Got it — let's keep moving."
+        ),
+        nextSubtopicId: String(parsed?.nextSubtopicId || prioritySub?.id || ""),
+        nextSubtopicTitle: String(
+          parsed?.nextSubtopicTitle || prioritySub?.title || syl.title
+        ),
+        nextQuestion: String(
+          parsed?.nextQuestion ||
+            `What is the key rule or takeaway for ${prioritySub?.title || syl.title}?`
+        ),
+        modelUsed: llmRes.modelUsed,
       });
     }
 
@@ -1404,8 +2429,17 @@ MANDATORY LESSON STRUCTURE INSIDE <LESSON>:
    - Walk through at least 2 concrete worked examples with real numbers, functions, or scenarios solved step-by-step from start to finish so the student sees the exact mechanics before being quizzed!`;
     }
 
+    const courseRefContext = [workingSyllabus.referenceNotes, attachmentTextContext]
+      .filter(Boolean)
+      .join("\n\n")
+      .slice(0, 10000);
+
     const userPrompt = `LIVE SYLLABUS STATE:
-${serializedSyllabus}
+${serializedSyllabus}${
+      courseRefContext
+        ? `\n\nUSER COURSE NOTES / ATTACHED MATERIALS:\n${courseRefContext}`
+        : ""
+    }
 
 ${toneNote}
 
@@ -1431,6 +2465,14 @@ Output your response using these exact section tags (do NOT wrap the whole respo
 
 **Example 2:** ... (Show problem, step-by-step work, and final answer)
 </LESSON>
+
+<WORKED_STEPS>
+[
+  {"title": "Step 1: Identify what is given", "detail": "Concise walkthrough of step 1 (use $...$ for math)"},
+  {"title": "Step 2: Apply formula / rule", "detail": "Concise walkthrough of step 2"},
+  {"title": "Step 3: Solve & verify", "detail": "Final computation and answer"}
+]
+</WORKED_STEPS>
 
 <TAKEAWAYS>
 - Concrete takeaway 1 (with formula/rule)
@@ -1478,136 +2520,253 @@ flowchart LR
 }
 </CHECKPOINT>`;
 
-    const llmRes = await runModelPrompt(
-      TUTOR_SYSTEM_PROMPT,
-      userPrompt,
-      2600,
-      22000
-    );
+    const markSubtopicReviewState = (
+      syl: StudySyllabus,
+      subId: string,
+      needsReview: boolean
+    ): StudySyllabus => ({
+      ...syl,
+      modules: syl.modules.map((m) => ({
+        ...m,
+        subtopics: m.subtopics.map((s) =>
+          s.id === subId
+            ? {
+                ...s,
+                needsReview,
+                masteryScore: needsReview ? Math.min(s.masteryScore ?? 45, 55) : 100,
+              }
+            : s
+        ),
+      })),
+    });
 
-    if (llmRes) {
-      const parsed = parseStructuredTutorOutput(llmRes.text);
+    const finalizeTutorTurnPayload = (rawText: string, modelUsed: string) => {
+      const parsed = parseStructuredTutorOutput(rawText);
+      if (!parsed || !parsed.lessonMarkdown) return null;
 
-      if (parsed && parsed.lessonMarkdown) {
-        if (
-          Array.isArray(parsed.syllabusMutations) &&
-          parsed.syllabusMutations.length > 0
-        ) {
-          const mutRes = applyMutationsToSyllabus(
+      if (
+        Array.isArray(parsed.syllabusMutations) &&
+        parsed.syllabusMutations.length > 0
+      ) {
+        const mutRes = applyMutationsToSyllabus(
+          workingSyllabus,
+          parsed.syllabusMutations,
+          currentSubtopic.id
+        );
+        workingSyllabus = mutRes.updatedSyllabus;
+        allAppliedMutations.push(...mutRes.appliedSummaries);
+        progress = computeSyllabusProgress(workingSyllabus);
+      }
+
+      if (actionType === "remediate") {
+        workingSyllabus = markSubtopicReviewState(
+          workingSyllabus,
+          currentSubtopic.id,
+          true
+        );
+        progress = computeSyllabusProgress(workingSyllabus);
+      }
+
+      let evaluationResult: { passed: boolean; feedback: string } | null = null;
+      if (
+        actionType === "answer_checkpoint" &&
+        parsed.evaluation &&
+        typeof parsed.evaluation === "object" &&
+        typeof parsed.evaluation.passed === "boolean"
+      ) {
+        const passed = Boolean(parsed.evaluation.passed);
+        const feedback = String(
+          parsed.evaluation.feedback ||
+            (passed
+              ? "Spot on! You demonstrated clear mastery of this concept."
+              : "Let's review the key step and try one more check.")
+        );
+        evaluationResult = { passed, feedback };
+
+        if (passed) {
+          workingSyllabus = markSubtopicReviewState(
             workingSyllabus,
-            parsed.syllabusMutations,
+            currentSubtopic.id,
+            false
+          );
+          const masterRes = applyMutationsToSyllabus(
+            workingSyllabus,
+            [{ action: "mark_mastered", targetId: currentSubtopic.id }],
             currentSubtopic.id
           );
-          workingSyllabus = mutRes.updatedSyllabus;
-          allAppliedMutations.push(...mutRes.appliedSummaries);
+          workingSyllabus = masterRes.updatedSyllabus;
+          allAppliedMutations.push(...masterRes.appliedSummaries);
+          progress = computeSyllabusProgress(workingSyllabus);
+        } else {
+          workingSyllabus = markSubtopicReviewState(
+            workingSyllabus,
+            currentSubtopic.id,
+            true
+          );
           progress = computeSyllabusProgress(workingSyllabus);
         }
+      }
 
-        let evaluationResult: { passed: boolean; feedback: string } | null =
-          null;
-        if (
-          actionType === "answer_checkpoint" &&
-          parsed.evaluation &&
-          typeof parsed.evaluation === "object" &&
-          typeof parsed.evaluation.passed === "boolean"
-        ) {
-          const passed = Boolean(parsed.evaluation.passed);
-          const feedback = String(
-            parsed.evaluation.feedback ||
-              (passed
-                ? "Spot on! You demonstrated clear mastery of this concept."
-                : "Let's review the key step and try one more check.")
-          );
-          evaluationResult = { passed, feedback };
+      const effectiveSubtopic = progress.activeSubtopic || currentSubtopic;
+      const effectiveModule = progress.activeModule || currentModule;
 
-          if (passed) {
-            const masterRes = applyMutationsToSyllabus(
-              workingSyllabus,
-              [{ action: "mark_mastered", targetId: currentSubtopic.id }],
-              currentSubtopic.id
-            );
-            workingSyllabus = masterRes.updatedSyllabus;
-            allAppliedMutations.push(...masterRes.appliedSummaries);
-            progress = computeSyllabusProgress(workingSyllabus);
-          }
-        }
-
-        const effectiveSubtopic = progress.activeSubtopic || currentSubtopic;
-        const effectiveModule = progress.activeModule || currentModule;
-
-        if (progress.isComplete) {
-          return NextResponse.json({
-            syllabus: workingSyllabus,
-            syllabusMutationsApplied: allAppliedMutations,
-            turn: {
-              id: makeId("turn"),
-              role: "assistant",
-              timestamp: new Date().toLocaleTimeString([], {
-                hour: "numeric",
-                minute: "2-digit",
-              }),
-              subtopicId: currentSubtopic.id,
-              subtopicTitle: currentSubtopic.title,
-              moduleTitle: currentModule?.title || workingSyllabus.title,
-              content: `${
-                evaluationResult?.feedback
-                  ? `✅ **${evaluationResult.feedback}**\n\n---\n\n`
-                  : ""
-              }### 🎉 100% Active Curriculum Mastered!\n\nCongratulations! You have completed every active subtopic in **${
-                workingSyllabus.title
-              }** (${progress.masteredCount} mastered, ${
-                progress.skippedKnownCount
-              } marked as already known).\n\n${parsed.lessonMarkdown}`,
-              keyTakeaways:
-                parsed.keyTakeaways.length > 0
-                  ? parsed.keyTakeaways
-                  : [
-                      `Completed 100% (${progress.completedCount}/${progress.totalActive}) of the active syllabus!`,
-                    ],
-              visual: null,
-              checkpoint: null,
-              syllabusMutationsApplied: allAppliedMutations,
-              evaluationResult,
-              modelUsed: llmRes.modelUsed,
-            },
-          });
-        }
-
-        const visual = normalizeVisualPayload(
-          parsed.visual,
-          effectiveSubtopic.title,
-          effectiveModule?.title || workingSyllabus.title
-        );
-        const checkpoint = normalizeCheckpoint(
-          parsed.checkpoint,
-          effectiveSubtopic
-        );
-
-        return NextResponse.json({
+      if (progress.isComplete) {
+        return {
           syllabus: workingSyllabus,
           syllabusMutationsApplied: allAppliedMutations,
           turn: {
             id: makeId("turn"),
-            role: "assistant",
+            role: "assistant" as const,
             timestamp: new Date().toLocaleTimeString([], {
               hour: "numeric",
               minute: "2-digit",
             }),
-            subtopicId: effectiveSubtopic.id,
-            subtopicTitle: effectiveSubtopic.title,
-            moduleTitle: effectiveModule?.title || workingSyllabus.title,
-            content: parsed.lessonMarkdown,
-            keyTakeaways: parsed.keyTakeaways.slice(0, 5),
-            visual,
-            checkpoint,
+            subtopicId: currentSubtopic.id,
+            subtopicTitle: currentSubtopic.title,
+            moduleTitle: currentModule?.title || workingSyllabus.title,
+            content: `${
+              evaluationResult?.feedback
+                ? `✅ **${evaluationResult.feedback}**\n\n---\n\n`
+                : ""
+            }### 🎉 100% Active Curriculum Mastered!\n\nCongratulations! You have completed every active subtopic in **${
+              workingSyllabus.title
+            }** (${progress.masteredCount} mastered, ${
+              progress.skippedKnownCount
+            } marked as already known).\n\n${parsed.lessonMarkdown}`,
+            keyTakeaways:
+              parsed.keyTakeaways.length > 0
+                ? parsed.keyTakeaways
+                : [
+                    `Completed 100% (${progress.completedCount}/${progress.totalActive}) of the active syllabus!`,
+                  ],
+            workedSteps: parsed.workedSteps,
+            visual: null,
+            checkpoint: null,
             syllabusMutationsApplied: allAppliedMutations,
-            isRemediation: Boolean(
-              parsed.isRemediation || actionType === "remediate"
-            ),
             evaluationResult,
-            modelUsed: llmRes.modelUsed,
+            modelUsed,
           },
-        });
+        };
+      }
+
+      const visual = normalizeVisualPayload(
+        parsed.visual,
+        effectiveSubtopic.title,
+        effectiveModule?.title || workingSyllabus.title
+      );
+      const checkpoint = normalizeCheckpoint(
+        parsed.checkpoint,
+        effectiveSubtopic
+      );
+
+      return {
+        syllabus: workingSyllabus,
+        syllabusMutationsApplied: allAppliedMutations,
+        turn: {
+          id: makeId("turn"),
+          role: "assistant" as const,
+          timestamp: new Date().toLocaleTimeString([], {
+            hour: "numeric",
+            minute: "2-digit",
+          }),
+          subtopicId: effectiveSubtopic.id,
+          subtopicTitle: effectiveSubtopic.title,
+          moduleTitle: effectiveModule?.title || workingSyllabus.title,
+          content: parsed.lessonMarkdown,
+          keyTakeaways: parsed.keyTakeaways.slice(0, 5),
+          workedSteps: parsed.workedSteps,
+          visual,
+          checkpoint,
+          syllabusMutationsApplied: allAppliedMutations,
+          isRemediation: Boolean(
+            parsed.isRemediation || actionType === "remediate"
+          ),
+          evaluationResult,
+          modelUsed,
+        },
+      };
+    };
+
+    if (body.stream === true) {
+      const encoder = new TextEncoder();
+      const stream = new ReadableStream({
+        async start(controller) {
+          const emit = (obj: Record<string, unknown>) => {
+            controller.enqueue(encoder.encode(`${JSON.stringify(obj)}\n`));
+          };
+          try {
+            let emittedAnyDelta = false;
+            const streamRes = await streamModelPrompt(
+              TUTOR_SYSTEM_PROMPT,
+              userPrompt,
+              2800,
+              (chunk) => {
+                emittedAnyDelta = true;
+                emit({ type: "delta", text: chunk });
+              }
+            );
+
+            let finalRes = streamRes;
+            if (!finalRes && !emittedAnyDelta) {
+              finalRes = await runModelPrompt(
+                TUTOR_SYSTEM_PROMPT,
+                userPrompt,
+                2800,
+                25000,
+                { useAttachments: true }
+              );
+            }
+
+            if (finalRes) {
+              const payload = finalizeTutorTurnPayload(
+                finalRes.text,
+                finalRes.modelUsed
+              );
+              if (payload) {
+                emit({ type: "done", ...payload });
+                controller.close();
+                return;
+              }
+            }
+
+            emit({
+              type: "error",
+              message: lastModelError
+                ? `AI request failed (${lastModelError}). Try switching models in the top right.`
+                : "The selected AI model took too long or could not be reached. Please try switching to Gemini 2.5 Flash-Lite or another model.",
+            });
+          } catch (err) {
+            emit({
+              type: "error",
+              message:
+                err instanceof Error ? err.message : "Streaming study error",
+            });
+          } finally {
+            controller.close();
+          }
+        },
+      });
+
+      return new Response(stream, {
+        headers: {
+          "Content-Type": "application/x-ndjson; charset=utf-8",
+          "Cache-Control": "no-cache",
+        },
+      });
+    }
+
+    const llmRes = await runModelPrompt(
+      TUTOR_SYSTEM_PROMPT,
+      userPrompt,
+      2800,
+      25000,
+      { useAttachments: true }
+    );
+
+    if (llmRes) {
+      const payload = finalizeTutorTurnPayload(llmRes.text, llmRes.modelUsed);
+      if (payload) {
+        return NextResponse.json(payload);
       }
     }
 

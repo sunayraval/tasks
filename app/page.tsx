@@ -27,9 +27,12 @@ import { TopNavBar } from "@/components/dashboard/TopNavBar";
 import { LeftSidebarNav } from "@/components/dashboard/LeftSidebarNav";
 import { GeminiHeroChat } from "@/components/ai/GeminiHeroChat";
 import {
+  addMinutesToTime,
   EnrichedMyDayBlock,
   getLocalDateYMD,
+  getRoundedNowTime,
   isTaskDoneStatus,
+  makeBlockId,
   pruneAndSyncMyDaySchedule,
   syncTasksWithHeadersAndFilter,
 } from "@/utils/myDayUtils";
@@ -222,6 +225,7 @@ export default function KiteWorkspacePage() {
     nonce: number;
     text: string;
   } | null>(null);
+  const [queuedStudyTask, setQueuedStudyTask] = useState<TaskItem | null>(null);
   const [localApiKey, setLocalApiKey] = useState<string>("");
   const [aiTemporarilyDisabled, setAiTemporarilyDisabled] =
     useState<boolean>(false);
@@ -2112,6 +2116,54 @@ export default function KiteWorkspacePage() {
     setActiveTab("player");
   }, []);
 
+  const handleStudyTaskInFlo = useCallback((task: TaskItem) => {
+    setQueuedStudyTask(task);
+    setActiveTab("study");
+  }, []);
+
+  const handleScheduleStudyBlock = useCallback(
+    (title: string, durationMinutes = 45, linkedTaskId?: string) => {
+      const todayYMD = getLocalDateYMD();
+      const existing = workspaceConfig.myDaySchedule;
+      const baseBlocks =
+        existing && existing.date === todayYMD ? [...existing.blocks] : [];
+      const lastEnd =
+        baseBlocks.length > 0
+          ? baseBlocks[baseBlocks.length - 1].endTime
+          : getRoundedNowTime();
+      const startTime = lastEnd;
+      const endTime = addMinutesToTime(startTime, durationMinutes);
+
+      const newBlock = {
+        id: makeBlockId(),
+        taskId: linkedTaskId || null,
+        title,
+        startTime,
+        endTime,
+        durationMinutes,
+        category: "School",
+        priority: "High",
+        notes: "Scheduled from Flo Study Mode",
+        completed: false,
+        isBreak: false,
+      };
+
+      handleUpdateWorkspaceConfig({
+        myDaySchedule: {
+          date: todayYMD,
+          dayStartTime: existing?.dayStartTime || "09:00",
+          dayEndTime: existing?.dayEndTime || "21:00",
+          blocks: [...baseBlocks, newBlock],
+          autoCascadeTimes: existing?.autoCascadeTimes ?? true,
+          aiSummary: existing?.aiSummary ?? null,
+          updatedAt: new Date().toISOString(),
+        },
+      });
+      showToast(`Added ${durationMinutes}m study block to My Day!`);
+    },
+    [workspaceConfig.myDaySchedule, handleUpdateWorkspaceConfig, showToast]
+  );
+
   const effectiveTab: WorkspaceTab =
     aiTemporarilyDisabled && activeTab === "chat" ? "tasks" : activeTab;
 
@@ -2294,12 +2346,16 @@ export default function KiteWorkspacePage() {
                     onSelectTab={setActiveTab}
                   />
                 ) : effectiveTab === "study" ? (
-                  /* my flo: Editable Curriculum + Bite-Sized Teaching + Visuals + Checkpoints */
+                  /* my flo: Multimodal 6-Mode Study Workspace */
                   <StudyModeView
                     profile={profile}
                     workspaceConfig={workspaceConfig}
                     hasApiKey={hasGeminiApiKey}
                     effectiveApiKey={effectiveApiKey}
+                    tasks={visibleBoardTasks}
+                    queuedStudyTask={queuedStudyTask}
+                    onConsumeQueuedStudyTask={() => setQueuedStudyTask(null)}
+                    onScheduleStudyBlock={handleScheduleStudyBlock}
                     onUpdateWorkspaceConfig={handleUpdateWorkspaceConfig}
                     onOpenApiKeySetup={handleOpenApiKeySetup}
                     onShowToast={showToast}
@@ -2326,6 +2382,7 @@ export default function KiteWorkspacePage() {
                       onInlineCreateTask={handleInlineCreateTask}
                       onInlineCreateHeader={handleInlineCreateHeader}
                       onUpdateWorkspaceConfig={handleUpdateWorkspaceConfig}
+                      onStudyTask={handleStudyTaskInFlo}
                       onOpenSettingsTab={(tab) => {
                         setSettingsTab(tab);
                         setIsSettingsOpen(true);
