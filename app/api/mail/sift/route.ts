@@ -163,12 +163,8 @@ ${serializedEmails}
       rawText = res.text || "";
     } else {
       const google = createGoogleGenerativeAI({ apiKey: effectiveKey });
-      const geminiModels = [
-        "gemini-2.5-flash-lite",
-        "gemini-2.0-flash-lite",
-        "gemini-2.0-flash",
-      ];
-      let lastErr: unknown = null;
+      const geminiModels = ["gemini-2.5-flash-lite", "gemini-2.5-flash"];
+      let firstErr: unknown = null;
       for (const modelId of geminiModels) {
         try {
           const res = await generateText({
@@ -179,14 +175,14 @@ ${serializedEmails}
             maxTokens: 2200,
           });
           rawText = res.text || "";
-          lastErr = null;
+          firstErr = null;
           break;
         } catch (err) {
-          lastErr = err;
+          if (!firstErr) firstErr = err;
         }
       }
-      if (lastErr && !rawText) {
-        throw lastErr;
+      if (firstErr && !rawText) {
+        throw firstErr;
       }
     }
 
