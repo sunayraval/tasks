@@ -227,7 +227,7 @@ const InlineTextCell: React.FC<{
           e.currentTarget.blur();
         }
       }}
-      className={`w-full rounded-md bg-transparent px-1.5 py-1 text-xs sm:text-sm focus:bg-black/60 focus:outline-none focus:ring-1 focus:ring-primary/70 transition-all ${
+      className={`w-full h-7 rounded-md bg-transparent px-1.5 text-xs sm:text-sm leading-none truncate focus:bg-black/60 focus:outline-none focus:ring-1 focus:ring-primary/70 transition-all ${
         isDone ? "line-through text-white/40" : "text-white"
       } placeholder-white/30 ${className}`}
     />
@@ -291,7 +291,7 @@ const PillPopoverDropdown: React.FC<{
       <button
         type="button"
         onClick={() => setOpen((v) => !v)}
-        className={`inline-flex items-center gap-1.5 rounded-md border px-2.5 py-1 text-xs font-medium whitespace-nowrap transition-all hover:brightness-110 ${badgeClasses}`}
+        className={`inline-flex h-7 items-center gap-1.5 rounded-md border px-2.5 text-xs font-medium whitespace-nowrap transition-all hover:brightness-110 ${badgeClasses}`}
       >
         <span>{value || options[0]?.label || "Select"}</span>
         <ChevronDown className="w-3 h-3 opacity-70" />
@@ -417,7 +417,7 @@ const DurationPopoverCell: React.FC<{
       <button
         type="button"
         onClick={() => setOpen((v) => !v)}
-        className="inline-flex items-center gap-1 rounded-md border border-white/15 bg-black/40 px-2 py-1 text-xs font-mono text-white/90 hover:border-primary/60 transition-colors"
+        className="inline-flex h-7 items-center gap-1 rounded-md border border-white/15 bg-black/40 px-2 text-xs font-mono text-white/90 hover:border-primary/60 transition-colors whitespace-nowrap"
       >
         <span>{formatEstimatedTime(minutes || 30)}</span>
         <ChevronDown className="w-3 h-3 opacity-60" />
@@ -592,8 +592,8 @@ const SortableDocumentRow: React.FC<{
       style={style}
       className={
         isHeader
-          ? "group border-y theme-section-bg transition-colors"
-          : `group border-b border-white/10 transition-colors ${
+          ? "group h-11 border-y theme-section-bg transition-colors"
+          : `group h-12 border-b border-white/10 transition-colors ${
               isSelected
                 ? "bg-primary/15"
                 : item.status === "Done"
@@ -1815,7 +1815,7 @@ export const TaskTable: React.FC<TaskTableProps> = ({
                           {({ attributes, listeners }) => (
                             <>
                               {/* 0. Drag Handle */}
-                              <td className="w-10 pl-3 pr-1 py-2 align-middle">
+                              <td className="w-10 pl-3 pr-1 py-1.5 align-middle">
                                 <button
                                   type="button"
                                   {...attributes}
@@ -1828,8 +1828,8 @@ export const TaskTable: React.FC<TaskTableProps> = ({
                               </td>
 
                               {/* 1. Task Title + Subtasks Arrow + Complete Toggle + Doc Drawer Button */}
-                              <td className="px-3 py-2 align-middle">
-                                <div className="flex items-center gap-1.5 w-full min-w-0">
+                              <td className="px-3 py-1.5 align-middle">
+                                <div className="flex h-8 items-center gap-1.5 w-full min-w-0 flex-nowrap">
                                   {/* Dropdown Arrow for Subtasks */}
                                   <button
                                     type="button"
@@ -1976,7 +1976,7 @@ export const TaskTable: React.FC<TaskTableProps> = ({
                               </td>
 
                               {/* 2. Status Custom Dark Popover Dropdown */}
-                              <td className="px-3 py-2 align-middle">
+                              <td className="px-3 py-1.5 align-middle">
                                 <PillPopoverDropdown
                                   value={t.status}
                                   options={workspaceConfig.statuses}
@@ -2007,7 +2007,7 @@ export const TaskTable: React.FC<TaskTableProps> = ({
                               </td>
 
                               {/* 3. Category / Type Custom Dark Popover Dropdown */}
-                              <td className="px-3 py-2 align-middle">
+                              <td className="px-3 py-1.5 align-middle">
                                 <PillPopoverDropdown
                                   value={t.type}
                                   options={workspaceConfig.types}
@@ -2030,7 +2030,7 @@ export const TaskTable: React.FC<TaskTableProps> = ({
                               </td>
 
                               {/* 4. Priority Custom Dark Popover Dropdown */}
-                              <td className="px-3 py-2 align-middle">
+                              <td className="px-3 py-1.5 align-middle">
                                 <PillPopoverDropdown
                                   value={t.priority}
                                   options={workspaceConfig.priorities}
@@ -2055,8 +2055,8 @@ export const TaskTable: React.FC<TaskTableProps> = ({
                               </td>
 
                               {/* 5. Due Date Inline Picker */}
-                              <td className="px-3 py-2 align-middle">
-                                <div className="inline-flex items-center gap-1.5">
+                              <td className="px-3 py-1.5 align-middle">
+                                <div className="flex h-7 items-center gap-1.5 flex-nowrap min-w-0">
                                   <input
                                     type="date"
                                     value={dateVal}
@@ -2070,16 +2070,16 @@ export const TaskTable: React.FC<TaskTableProps> = ({
                                           : null,
                                       });
                                     }}
-                                    className="cursor-pointer rounded-md border border-white/15 bg-black/45 px-2 py-1 text-xs text-white/90 hover:border-primary/50 focus:border-primary focus:outline-none"
+                                    className="h-7 min-w-0 max-w-full cursor-pointer rounded-md border border-white/15 bg-black/45 px-2 text-xs text-white/90 hover:border-primary/50 focus:border-primary focus:outline-none"
                                     title={dueLabel}
                                   />
                                   {isOverdue && (
-                                    <span title={dueLabel}>
+                                    <span title={dueLabel} className="shrink-0">
                                       <AlertCircle className="w-3.5 h-3.5 text-red-400 shrink-0" />
                                     </span>
                                   )}
                                   {isToday && !isOverdue && (
-                                    <span className="rounded bg-primary/20 border border-primary/40 px-1.5 py-0.5 text-[10px] font-semibold text-highlight">
+                                    <span className="shrink-0 whitespace-nowrap rounded bg-primary/20 border border-primary/40 px-1.5 py-0.5 text-[10px] font-semibold text-highlight">
                                       Today
                                     </span>
                                   )}
@@ -2087,7 +2087,7 @@ export const TaskTable: React.FC<TaskTableProps> = ({
                               </td>
 
                               {/* 6. Est. Time Custom Dark Popover */}
-                              <td className="px-3 py-2 align-middle">
+                              <td className="px-3 py-1.5 align-middle">
                                 <DurationPopoverCell
                                   minutes={t.estimated_minutes || 30}
                                   onChange={(mins) =>
@@ -2098,8 +2098,8 @@ export const TaskTable: React.FC<TaskTableProps> = ({
                                 />
                               </td>
 
-                              {/* 7. Tags Custom Dark Multi-Select Popover */}
-                              <td className="px-3 py-2 align-middle">
+                              {/* 7. Tags Custom Dark Multi-Select Popover (single-line for uniform row height) */}
+                              <td className="px-3 py-1.5 align-middle">
                                 <div className="relative w-full min-w-0">
                                   <div
                                     onClick={() =>
@@ -2107,16 +2107,20 @@ export const TaskTable: React.FC<TaskTableProps> = ({
                                         isTagMenuOpen ? null : t.id
                                       )
                                     }
-                                    className="cursor-pointer flex flex-wrap items-center gap-1 rounded-md border border-transparent hover:border-white/20 hover:bg-black/35 px-1.5 py-1 min-h-[28px] transition-colors"
-                                    title="Click to select or add tags"
+                                    className="cursor-pointer flex flex-nowrap items-center gap-1 overflow-hidden h-7 rounded-md border border-transparent hover:border-white/20 hover:bg-black/35 px-1.5 transition-colors"
+                                    title={
+                                      t.tags.length > 0
+                                        ? `${t.tags.join(", ")} — click to edit tags`
+                                        : "Click to select or add tags"
+                                    }
                                   >
                                     {t.is_canvas_assignment &&
                                       t.canvas_course_code && (
-                                        <span className="rounded border border-orange-500/40 bg-orange-500/15 px-1.5 py-0.5 text-[10px] font-semibold text-orange-300">
+                                        <span className="shrink-0 whitespace-nowrap rounded border border-orange-500/40 bg-orange-500/15 px-1.5 py-0.5 text-[10px] font-semibold text-orange-300">
                                           {t.canvas_course_code}
                                         </span>
                                       )}
-                                    {t.tags.map((tag) => {
+                                    {t.tags.slice(0, 2).map((tag) => {
                                       const tagColor = getOptionColor(
                                         workspaceConfig.tags,
                                         tag,
@@ -2125,7 +2129,7 @@ export const TaskTable: React.FC<TaskTableProps> = ({
                                       return (
                                         <span
                                           key={tag}
-                                          className={`rounded border px-1.5 py-0.5 text-[10px] font-medium ${getBadgeClasses(
+                                          className={`shrink-0 whitespace-nowrap rounded border px-1.5 py-0.5 text-[10px] font-medium ${getBadgeClasses(
                                             tagColor
                                           )}`}
                                         >
@@ -2133,7 +2137,12 @@ export const TaskTable: React.FC<TaskTableProps> = ({
                                         </span>
                                       );
                                     })}
-                                    <span className="inline-flex items-center gap-0.5 rounded border border-dashed border-white/20 px-1.5 py-0.5 text-[10px] text-white/50 hover:text-white hover:border-primary/60">
+                                    {t.tags.length > 2 && (
+                                      <span className="shrink-0 whitespace-nowrap rounded border border-white/15 bg-white/10 px-1.5 py-0.5 text-[10px] font-mono text-white/75">
+                                        +{t.tags.length - 2}
+                                      </span>
+                                    )}
+                                    <span className="shrink-0 whitespace-nowrap inline-flex items-center gap-0.5 rounded border border-dashed border-white/20 px-1.5 py-0.5 text-[10px] text-white/50 hover:text-white hover:border-primary/60">
                                       <Plus className="w-2.5 h-2.5" />
                                       {t.tags.length === 0 ? "Tags" : ""}
                                     </span>
@@ -2258,7 +2267,7 @@ export const TaskTable: React.FC<TaskTableProps> = ({
                               </td>
 
                               {/* 8. Notes Inline Text Cell */}
-                              <td className="px-3 py-2 align-middle">
+                              <td className="px-3 py-1.5 align-middle">
                                 <div className="w-full min-w-0">
                                   <InlineTextCell
                                     value={t.notes || ""}
@@ -2272,7 +2281,7 @@ export const TaskTable: React.FC<TaskTableProps> = ({
                               </td>
 
                               {/* 9. Row Actions: Move Up / Move Down / Insert Below / Delete */}
-                              <td className="px-3 py-2 align-middle text-right whitespace-nowrap">
+                              <td className="px-3 py-1.5 align-middle text-right whitespace-nowrap">
                                 <div className="inline-flex items-center gap-0.5">
                                   <button
                                     type="button"
