@@ -24,6 +24,7 @@ import {
   Palette,
   RefreshCw,
   Settings,
+  Snowflake,
   Sparkles,
   Table2,
 } from "lucide-react";
@@ -42,6 +43,7 @@ interface TopNavBarProps {
   activeTaskCount: number;
   isSyncingCanvas: boolean;
   onSelectTab: (tab: WorkspaceTab) => void;
+  onOpenMyView?: () => void;
   onResetChatToHero?: () => void;
   onUpdateProfile: (updates: Partial<UserProfile>) => void;
   onUpdateWorkspaceConfig: (updates: Partial<WorkspaceConfig>) => void;
@@ -62,6 +64,7 @@ export const TopNavBar: React.FC<TopNavBarProps> = React.memo(({
   activeTaskCount,
   isSyncingCanvas,
   onSelectTab,
+  onOpenMyView,
   onResetChatToHero,
   onUpdateProfile,
   onUpdateWorkspaceConfig,
@@ -350,6 +353,18 @@ export const TopNavBar: React.FC<TopNavBarProps> = React.memo(({
 
         {/* Right: Controls */}
         <div className="flex items-center gap-1 sm:gap-2 shrink-0">
+          {canAccessWorkspace && onOpenMyView && (
+            <button
+              type="button"
+              onClick={onOpenMyView}
+              className="inline-flex items-center gap-1.5 rounded-lg border border-sky-400/35 bg-sky-500/15 hover:bg-sky-500/25 px-2.5 py-1.5 text-xs font-semibold text-sky-200 transition-colors"
+              title="Open my view ambient screensaver (Shift+V)"
+            >
+              <Snowflake className="w-3.5 h-3.5 text-sky-300" />
+              <span className="hidden md:inline">my view</span>
+            </button>
+          )}
+
           {/* Theme Switcher */}
           <div className="relative">
             <button

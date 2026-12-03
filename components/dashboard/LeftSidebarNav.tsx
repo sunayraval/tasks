@@ -28,6 +28,7 @@ import {
   Plus,
   RefreshCw,
   Settings,
+  Snowflake,
   Sparkles,
   Table2,
   X,
@@ -47,6 +48,7 @@ interface LeftSidebarNavProps {
   activeTaskCount: number;
   isSyncingCanvas: boolean;
   onSelectTab: (tab: WorkspaceTab) => void;
+  onOpenMyView?: () => void;
   onResetChatToHero?: () => void;
   onUpdateProfile: (updates: Partial<UserProfile>) => void;
   onUpdateWorkspaceConfig: (updates: Partial<WorkspaceConfig>) => void;
@@ -79,6 +81,7 @@ export const LeftSidebarNav: React.FC<LeftSidebarNavProps> = React.memo(
     activeTaskCount,
     isSyncingCanvas,
     onSelectTab,
+    onOpenMyView,
     onResetChatToHero,
     onUpdateProfile,
     onOpenSettings,
@@ -511,6 +514,34 @@ export const LeftSidebarNav: React.FC<LeftSidebarNavProps> = React.memo(
                       </span>
                     )}
                   </button>
+
+                  {onOpenMyView && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        onOpenMyView();
+                        setMobileOpen(false);
+                      }}
+                      title={isCompact ? "my view (Shift+V)" : undefined}
+                      className={`w-full flex items-center ${
+                        isCompact
+                          ? "justify-center px-0 py-2.5"
+                          : "justify-between px-2.5 py-2"
+                      } rounded-xl text-[13px] font-medium text-sky-200/85 hover:text-white hover:bg-sky-500/15 border border-transparent hover:border-sky-400/25 transition-colors`}
+                    >
+                      <span className="flex items-center gap-2.5 min-w-0">
+                        <Snowflake className="w-4 h-4 shrink-0 text-sky-300" />
+                        {!isCompact && (
+                          <span className="truncate">my view</span>
+                        )}
+                      </span>
+                      {!isCompact && (
+                        <span className="rounded-md bg-white/[0.06] px-1.5 py-0.5 text-[10px] font-mono text-white/45">
+                          ⇧V
+                        </span>
+                      )}
+                    </button>
+                  )}
                 </div>
               </nav>
             )}

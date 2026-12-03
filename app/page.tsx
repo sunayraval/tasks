@@ -93,6 +93,12 @@ const StudyModeView = dynamic(
   { ssr: false, loading: TabLoader }
 );
 
+const MyViewOverlay = dynamic(
+  () =>
+    import("@/components/myview/MyViewOverlay").then((m) => m.MyViewOverlay),
+  { ssr: false }
+);
+
 const KiteMarketingPage = dynamic(
   () =>
     import("@/components/marketing/KiteMarketingPage").then(
@@ -220,6 +226,7 @@ export default function KiteWorkspacePage() {
   const [tasks, setTasks] = useState<TaskItem[]>(INITIAL_SEED_TASKS);
   const [selectedTaskId, setSelectedTaskId] = useState<string | null>(null);
   const [activeTab, setActiveTab] = useState<WorkspaceTab>("chat");
+  const [myViewOpen, setMyViewOpen] = useState<boolean>(false);
   const [heroResetNonce, setHeroResetNonce] = useState<number>(0);
   const [queuedChatPrompt, setQueuedChatPrompt] = useState<{
     nonce: number;
@@ -2167,6 +2174,35 @@ export default function KiteWorkspacePage() {
   const effectiveTab: WorkspaceTab =
     aiTemporarilyDisabled && activeTab === "chat" ? "tasks" : activeTab;
 
+  // Toggle "my view" screensaver dashboard with Shift+V
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (!canAccessWorkspace) return;
+      const target = e.target as HTMLElement | null;
+      const tag = target?.tagName?.toLowerCase();
+      if (
+        tag === "input" ||
+        tag === "textarea" ||
+        tag === "select" ||
+        target?.isContentEditable
+      ) {
+        return;
+      }
+      if (
+        e.shiftKey &&
+        !e.metaKey &&
+        !e.ctrlKey &&
+        !e.altKey &&
+        (e.key === "V" || e.key === "v")
+      ) {
+        e.preventDefault();
+        setMyViewOpen((v) => !v);
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [canAccessWorkspace]);
+
   return (
     <div className="relative min-h-screen flex flex-col text-zinc-100">
       {/* Ambient Theme & Video Background */}
@@ -2218,6 +2254,7 @@ export default function KiteWorkspacePage() {
                   activeTaskCount={activeTaskCount}
                   isSyncingCanvas={isSyncingCanvas}
                   onSelectTab={setActiveTab}
+                  onOpenMyView={() => setMyViewOpen(true)}
                   onResetChatToHero={handleResetChatToHero}
                   onUpdateProfile={handleUpdateProfile}
                   onUpdateWorkspaceConfig={handleUpdateWorkspaceConfig}
@@ -2238,6 +2275,7 @@ export default function KiteWorkspacePage() {
                   activeTaskCount={activeTaskCount}
                   isSyncingCanvas={isSyncingCanvas}
                   onSelectTab={setActiveTab}
+                  onOpenMyView={() => setMyViewOpen(true)}
                   onResetChatToHero={handleResetChatToHero}
                   onUpdateProfile={handleUpdateProfile}
                   onUpdateWorkspaceConfig={handleUpdateWorkspaceConfig}
@@ -2394,8 +2432,22 @@ export default function KiteWorkspacePage() {
             </div>
             <MiniPlayerBar
               activeTab={effectiveTab}
+              isMyViewOpen={myViewOpen}
               onOpenPlayer={handleOpenPlayerTab}
+              onOpenMyView={() => setMyViewOpen(true)}
             />
+            {myViewOpen && (
+              <MyViewOverlay
+                isOpen={myViewOpen}
+                onClose={() => setMyViewOpen(false)}
+                tasks={visibleBoardTasks}
+                workspaceConfig={workspaceConfig}
+                onUpdateTask={handleUpdateTask}
+                onToggleMyDayBlockComplete={handleToggleMyDayBlockComplete}
+                onSelectTab={setActiveTab}
+                onShowToast={showToast}
+              />
+            )}
           </SpotifyProvider>
         )}
       </div>

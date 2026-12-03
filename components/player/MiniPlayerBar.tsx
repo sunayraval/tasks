@@ -5,6 +5,7 @@ import { useSpotify } from "@/components/player/SpotifyProvider";
 import { WorkspaceTab } from "@/types/taskit";
 import {
   Disc3,
+  Maximize2,
   Mic,
   MicOff,
   Pause,
@@ -17,11 +18,13 @@ import {
 
 interface MiniPlayerBarProps {
   activeTab: WorkspaceTab;
+  isMyViewOpen?: boolean;
   onOpenPlayer: () => void;
+  onOpenMyView?: () => void;
 }
 
 export const MiniPlayerBar: React.FC<MiniPlayerBarProps> = React.memo(
-  ({ activeTab, onOpenPlayer }) => {
+  ({ activeTab, isMyViewOpen = false, onOpenPlayer, onOpenMyView }) => {
     const {
       isConnected,
       playback,
@@ -40,8 +43,8 @@ export const MiniPlayerBar: React.FC<MiniPlayerBarProps> = React.memo(
 
     const isLiked = Boolean(playback.track?.id && likedTrackIds[playback.track.id]);
 
-    // Hide on the full my player tab or when disconnected with nothing active
-    if (!isConnected || activeTab === "player") return null;
+    // Hide when my view overlay is open, on the full my player tab, or disconnected with nothing active
+    if (!isConnected || activeTab === "player" || isMyViewOpen) return null;
     if (!playback.track && !handsFreeEnabled) return null;
 
     return (
@@ -163,6 +166,18 @@ export const MiniPlayerBar: React.FC<MiniPlayerBarProps> = React.memo(
               ) : (
                 <MicOff className="w-3.5 h-3.5" />
               )}
+            </button>
+          )}
+
+          {onOpenMyView && (
+            <button
+              type="button"
+              onClick={onOpenMyView}
+              className="rounded-xl p-1.5 border border-sky-400/25 bg-sky-500/10 hover:bg-sky-500/20 text-sky-200 transition-colors"
+              title="Open my view screensaver (Shift+V)"
+              aria-label="Open my view screensaver"
+            >
+              <Maximize2 className="w-3.5 h-3.5" />
             </button>
           )}
         </div>
