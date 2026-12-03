@@ -163,14 +163,31 @@ ${serializedEmails}
       rawText = res.text || "";
     } else {
       const google = createGoogleGenerativeAI({ apiKey: effectiveKey });
-      const res = await generateText({
-        model: google("gemini-2.0-flash"),
-        system: systemPrompt,
-        prompt: userPrompt,
-        temperature: 0.2,
-        maxTokens: 2200,
-      });
-      rawText = res.text || "";
+      const geminiModels = [
+        "gemini-2.5-flash-lite",
+        "gemini-2.0-flash-lite",
+        "gemini-2.0-flash",
+      ];
+      let lastErr: unknown = null;
+      for (const modelId of geminiModels) {
+        try {
+          const res = await generateText({
+            model: google(modelId),
+            system: systemPrompt,
+            prompt: userPrompt,
+            temperature: 0.2,
+            maxTokens: 2200,
+          });
+          rawText = res.text || "";
+          lastErr = null;
+          break;
+        } catch (err) {
+          lastErr = err;
+        }
+      }
+      if (lastErr && !rawText) {
+        throw lastErr;
+      }
     }
 
     const parsed = extractJsonObject(rawText);
