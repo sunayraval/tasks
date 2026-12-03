@@ -21,6 +21,8 @@ export type StudyWorkspaceMode =
   | "cram"
   | "flashcards"
   | "drill"
+  | "mock_exam"
+  | "mistakes"
   | "feynman"
   | "voice_quiz";
 
@@ -99,6 +101,33 @@ export interface StudyDiagnosticQuestion {
   options: StudyMCQOption[];
 }
 
+export interface StudyMistakeEntry {
+  id: string;
+  subtopicId?: string;
+  subtopicTitle?: string;
+  source: "checkpoint" | "drill" | "mock_exam" | "solver";
+  question: string;
+  yourAnswer: string;
+  correctAnswer: string;
+  whyMissed: string;
+  createdAt: string;
+  resolved?: boolean;
+}
+
+export interface StudyAudioBrief {
+  generatedAt: string;
+  title: string;
+  segments: Array<{ speaker: "Host" | "Tutor"; text: string }>;
+}
+
+export interface StudySolverTurn {
+  id: string;
+  role: "user" | "assistant";
+  content: string;
+  stepCheck?: "correct" | "nudge" | "solved" | null;
+  suggestedFlashcard?: { front: string; back: string } | null;
+}
+
 export interface StudySubtopic {
   id: string;
   title: string;
@@ -127,10 +156,13 @@ export interface StudySyllabus {
   sourceTaskId?: string;
   courseCode?: string | null;
   dueDate?: string | null;
+  examDate?: string | null;
   attachmentsMeta?: StudyAttachmentMeta[];
   cramSheet?: StudyCramSheet | null;
   flashcards?: StudyFlashcard[];
   lastDrillQuestions?: StudyDrillQuestion[];
+  mistakes?: StudyMistakeEntry[];
+  audioBrief?: StudyAudioBrief | null;
   diagnosticCompleted?: boolean;
   modules: StudyModule[];
   createdAt: string;
@@ -141,7 +173,8 @@ export type StudyVisualType =
   | "mermaid"
   | "svg"
   | "comparison_table"
-  | "visual_cards";
+  | "visual_cards"
+  | "interactive_html";
 
 export interface StudyVisualCardItem {
   title: string;
@@ -156,6 +189,7 @@ export interface StudyVisualPayload {
   caption?: string;
   mermaidCode?: string;
   svgCode?: string;
+  htmlCode?: string;
   tableHeaders?: string[];
   tableRows?: string[][];
   cards?: StudyVisualCardItem[];

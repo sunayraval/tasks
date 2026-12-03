@@ -10,6 +10,7 @@ import {
   Layers,
   Maximize2,
   Minimize2,
+  RotateCcw,
   Sparkles,
   Table2,
 } from "lucide-react";
@@ -247,12 +248,14 @@ export const StudyVisualRenderer: React.FC<{
   visual: StudyVisualPayload;
 }> = ({ visual }) => {
   const [expanded, setExpanded] = useState(false);
+  const [labNonce, setLabNonce] = useState(0);
 
   const badgeMeta = {
     mermaid: { label: "Flowchart / Diagram", icon: GitBranch },
     svg: { label: "Interactive Figure", icon: Sparkles },
     comparison_table: { label: "Comparison Matrix", icon: Table2 },
     visual_cards: { label: "Concept Cards", icon: Layers },
+    interactive_html: { label: "Interactive Lab", icon: Sparkles },
   }[visual.type] || { label: "Visual Aid", icon: Layers };
 
   const IconComp = badgeMeta.icon;
@@ -275,22 +278,47 @@ export const StudyVisualRenderer: React.FC<{
               {visual.title}
             </h5>
           </div>
-          <button
-            type="button"
-            onClick={() => setExpanded((v) => !v)}
-            className="rounded-lg p-1 text-white/50 hover:bg-white/10 hover:text-white transition-colors shrink-0"
-            title={expanded ? "Compact view" : "Expand visual"}
-          >
-            {expanded ? (
-              <Minimize2 className="h-3.5 w-3.5" />
-            ) : (
-              <Maximize2 className="h-3.5 w-3.5" />
+          <div className="flex items-center gap-1 shrink-0">
+            {visual.type === "interactive_html" && (
+              <button
+                type="button"
+                onClick={() => setLabNonce((n) => n + 1)}
+                className="inline-flex items-center gap-1 rounded-lg border border-white/10 bg-white/5 px-2 py-1 text-[11px] text-white/70 hover:text-white hover:border-primary/40 transition-colors"
+                title="Reset interactive lab"
+              >
+                <RotateCcw className="h-3 w-3 text-primary" />
+                <span>Reset</span>
+              </button>
             )}
-          </button>
+            <button
+              type="button"
+              onClick={() => setExpanded((v) => !v)}
+              className="rounded-lg p-1 text-white/50 hover:bg-white/10 hover:text-white transition-colors shrink-0"
+              title={expanded ? "Compact view" : "Expand visual"}
+            >
+              {expanded ? (
+                <Minimize2 className="h-3.5 w-3.5" />
+              ) : (
+                <Maximize2 className="h-3.5 w-3.5" />
+              )}
+            </button>
+          </div>
         </div>
 
         {/* Visual Body */}
         <div className={`p-3.5 sm:p-4 ${expanded ? "sm:p-6" : ""}`}>
+          {visual.type === "interactive_html" && visual.htmlCode && (
+            <iframe
+              key={`lab-${labNonce}`}
+              title={visual.title}
+              sandbox="allow-scripts"
+              srcDoc={visual.htmlCode}
+              className={`w-full rounded-xl border border-white/10 bg-[#0b0e14] transition-all ${
+                expanded ? "h-[520px]" : "h-[360px]"
+              }`}
+            />
+          )}
+
           {visual.type === "mermaid" && visual.mermaidCode && (
             <MermaidDiagramBlock
               code={visual.mermaidCode}

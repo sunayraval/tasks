@@ -5,6 +5,7 @@ import {
   DEFAULT_NVIDIA_MODEL,
   StudyAttachment,
   StudyAttachmentMeta,
+  StudyAudioBrief,
   StudyCheckpoint,
   StudyCramSheet,
   StudyDiagnosticQuestion,
@@ -738,6 +739,19 @@ function normalizeVisualPayload(
         })),
       };
     }
+
+    if (
+      type === "interactive_html" &&
+      typeof v.htmlCode === "string" &&
+      v.htmlCode.trim().length > 40
+    ) {
+      return {
+        type: "interactive_html",
+        title,
+        caption,
+        htmlCode: v.htmlCode.trim(),
+      };
+    }
   }
 
   const safeMod = moduleTitle.replace(/["[\]()]/g, "");
@@ -870,7 +884,11 @@ export async function POST(request: Request) {
       | "generate_drill"
       | "grade_drill_short_answer"
       | "feynman_evaluate"
-      | "voice_quiz_turn" = body.mode || "tutor_turn";
+      | "voice_quiz_turn"
+      | "generate_interactive_lab"
+      | "highlight_action"
+      | "solver_turn"
+      | "generate_audio_brief" = body.mode || "tutor_turn";
 
     const rawAttachments: StudyAttachment[] = Array.isArray(body.attachments)
       ? (body.attachments as StudyAttachment[]).slice(0, 4)
@@ -2238,6 +2256,326 @@ Return ONLY valid JSON:
         ),
         modelUsed: llmRes.modelUsed,
       });
+    }
+
+    // =========================================================================
+    // MODE: Interactive Visual Lab Sandbox (Brilliant.org-style HTML/SVG/Canvas)
+    // =========================================================================
+    if (mode === "generate_interactive_lab") {
+      const syl = body.syllabus as StudySyllabus | undefined;
+      const subtopicTitle = String(
+        body.subtopicTitle || syl?.title || "Core Concept"
+      );
+      const prompt = `Create a self-contained, single-file interactive HTML5 visual mini-lab teaching "${subtopicTitle}" (course: "${
+        syl?.title || ""
+      }").
+REQUIREMENTS:
+1. Must be a complete <!DOCTYPE html> document with <style> and <script> inline (ZERO external scripts, ZERO external CSS, ZERO CDN links).
+2. Dark theme: background #0b0e14, crisp sans-serif UI, vibrant colors (#38bdf8, #34d399, #facc15, #f43f5e, #e2e8f0).
+3. Include real interactive controls (<input type="range"> sliders, step buttons, or toggle switches) that dynamically update an inline <svg> or <canvas> visualization and live numeric readouts!
+4. Keep layout compact and responsive so it fits inside a 340px-tall iframe without horizontal overflow.
+
+Return ONLY valid JSON:
+{
+  "title": "Short lab title",
+  "caption": "1-sentence instruction on what to drag/test",
+  "htmlCode": "<!DOCTYPE html>..."
+}`;
+      const llmRes = await runModelPrompt(
+        "You build crisp, bug-free, self-contained educational interactive HTML/SVG/Canvas simulations. Output strictly valid JSON.",
+        prompt,
+        3600,
+        28000,
+        { jsonMode: true }
+      );
+      if (!llmRes) {
+        return NextResponse.json(
+          { error: lastModelError || "Could not build interactive lab." },
+          { status: 504 }
+        );
+      }
+      const parsed = extractJsonObject<{
+        title?: string;
+        caption?: string;
+        htmlCode?: string;
+      }>(llmRes.text);
+      const htmlCode = String(parsed?.htmlCode || "").trim();
+      if (!htmlCode || htmlCode.length < 40) {
+        return NextResponse.json(
+          { error: "Interactive lab output was incomplete. Please retry." },
+          { status: 500 }
+        );
+      }
+      return NextResponse.json({
+        visual: {
+          type: "interactive_html",
+          title: String(parsed?.title || `Interactive Lab: ${subtopicTitle}`),
+          caption: parsed?.caption ? String(parsed.caption) : undefined,
+          htmlCode,
+        },
+        modelUsed: llmRes.modelUsed,
+      });
+    }
+
+    // =========================================================================
+    // MODE: Highlight-to-Ask ("Explain simpler" | "Give analogy" | "Make flashcard")
+    // =========================================================================
+    if (mode === "highlight_action") {
+      const selectedText = String(body.selectedText || "").trim().slice(0, 600);
+      const action: "simpler" | "analogy" | "flashcard" =
+        body.action === "analogy" || body.action === "flashcard"
+          ? body.action
+          : "simpler";
+      const syllabusTitle = String(body.syllabusTitle || "");
+      const subtopicTitle = String(body.subtopicTitle || "");
+
+      if (!selectedText) {
+        return NextResponse.json(
+          { error: "No highlighted text provided." },
+          { status: 400 }
+        );
+      }
+
+      if (action === "flashcard") {
+        const prompt = `Turn this highlighted study snippet from "${syllabusTitle}" (${subtopicTitle}) into 1 crisp active-recall flashcard (use $...$ for math).
+SNIPPET: "${selectedText}"
+
+Return ONLY valid JSON:
+{
+  "flashcard": {
+    "front": "Sharp recall question",
+    "back": "Concise, accurate answer",
+    "hint": "Optional 1-line nudge"
+  }
+}`;
+        const llmRes = await runModelPrompt(
+          "You create crisp active recall flashcards. Output strictly valid JSON.",
+          prompt,
+          600,
+          16000,
+          { jsonMode: true }
+        );
+        if (!llmRes) {
+          return NextResponse.json(
+            { error: lastModelError || "Could not create flashcard." },
+            { status: 504 }
+          );
+        }
+        const parsed = extractJsonObject<{
+          flashcard?: { front?: string; back?: string; hint?: string };
+        }>(llmRes.text);
+        return NextResponse.json({
+          flashcard: {
+            front: String(
+              parsed?.flashcard?.front || `Explain: ${selectedText.slice(0, 80)}`
+            ),
+            back: String(parsed?.flashcard?.back || selectedText),
+            hint: parsed?.flashcard?.hint
+              ? String(parsed.flashcard.hint)
+              : undefined,
+          },
+        });
+      }
+
+      const directive =
+        action === "analogy"
+          ? "Give a vivid, concrete real-world analogy (2-4 sentences) that makes this exact idea click immediately."
+          : "Explain this exact snippet much more simply in plain English (2-4 crisp sentences, zero fluff, use $...$ for math).";
+      const prompt = `Course: ${syllabusTitle} | Topic: ${subtopicTitle}
+Highlighted text: "${selectedText}"
+${directive}
+
+Return ONLY valid JSON:
+{ "explanation": "..." }`;
+      const llmRes = await runModelPrompt(
+        "You explain hard concepts simply and intuitively. Output strictly valid JSON.",
+        prompt,
+        600,
+        16000,
+        { jsonMode: true }
+      );
+      if (!llmRes) {
+        return NextResponse.json(
+          { error: lastModelError || "Could not explain highlight." },
+          { status: 504 }
+        );
+      }
+      const parsed = extractJsonObject<{ explanation?: string }>(llmRes.text);
+      return NextResponse.json({
+        explanation: String(parsed?.explanation || llmRes.text),
+      });
+    }
+
+    // =========================================================================
+    // MODE: "Stuck on a Problem" Socratic Homework Solver
+    // =========================================================================
+    if (mode === "solver_turn") {
+      const problemText = String(body.problemText || "").trim();
+      const studentAttempt = String(body.studentAttempt || "").trim();
+      const history = Array.isArray(body.history)
+        ? (body.history as Array<{ role?: string; content?: string }>).slice(-8)
+        : [];
+
+      if (!problemText && binaryAttachments.length === 0 && !studentAttempt) {
+        return NextResponse.json(
+          { error: "Paste a problem or attach a screenshot first." },
+          { status: 400 }
+        );
+      }
+
+      const historyStr = history
+        .map((h) => `${h.role === "user" ? "Student" : "Tutor"}: ${h.content}`)
+        .join("\n");
+
+      const prompt = `You are Flo's Socratic Homework & Exam Problem Solver.
+PROBLEM:
+"""
+${problemText || "(See attached screenshot/PDF of the problem.)"}
+"""
+${historyStr ? `\nCONVERSATION SO FAR:\n${historyStr}\n` : ""}
+LATEST STUDENT INPUT:
+"${studentAttempt || "I'm stuck starting this problem. Guide me step-by-step."}"
+
+CRITICAL RULES:
+1. NEVER dump the complete final solution on the first turn unless the student explicitly writes "show final answer" or "reveal full solution".
+2. Guide ONE step at a time: ask what formula/first step applies, or check their algebra/reasoning line-by-line.
+3. If the student shows work or an attempt and makes an error, pinpoint the exact line where it went off, explain why gently, and give them a chance to fix it (stepCheck: "nudge") + optionally include a "mistakeSummary" and "suggestedFlashcard" so they remember that rule!
+4. If their step is right, praise briefly and prompt the next step (stepCheck: "correct"). If the problem is now completely solved, congratulate them and set stepCheck: "solved". Use $...$ for math.
+
+Return ONLY valid JSON:
+{
+  "reply": "Clear step-by-step Socratic response",
+  "stepCheck": "correct" | "nudge" | "solved",
+  "suggestedFlashcard": { "front": "...", "back": "..." } | null,
+  "mistakeSummary": { "question": "...", "yourAnswer": "...", "correctAnswer": "...", "whyMissed": "..." } | null
+}`;
+
+      const llmRes = await runModelPrompt(
+        "You are an elite Socratic problem-solving tutor. Check student steps carefully and output strictly valid JSON.",
+        prompt,
+        1500,
+        24000,
+        { jsonMode: true, useAttachments: true }
+      );
+      if (!llmRes) {
+        return NextResponse.json(
+          { error: lastModelError || "Solver request failed." },
+          { status: 504 }
+        );
+      }
+      const parsed = extractJsonObject<{
+        reply?: string;
+        stepCheck?: string;
+        suggestedFlashcard?: { front?: string; back?: string } | null;
+        mistakeSummary?: {
+          question?: string;
+          yourAnswer?: string;
+          correctAnswer?: string;
+          whyMissed?: string;
+        } | null;
+      }>(llmRes.text);
+
+      const stepCheck =
+        parsed?.stepCheck === "correct" ||
+        parsed?.stepCheck === "nudge" ||
+        parsed?.stepCheck === "solved"
+          ? parsed.stepCheck
+          : null;
+
+      return NextResponse.json({
+        reply: String(parsed?.reply || "Let's break down the first step together."),
+        stepCheck,
+        suggestedFlashcard:
+          parsed?.suggestedFlashcard?.front && parsed?.suggestedFlashcard?.back
+            ? {
+                front: String(parsed.suggestedFlashcard.front),
+                back: String(parsed.suggestedFlashcard.back),
+              }
+            : null,
+        mistakeSummary:
+          parsed?.mistakeSummary?.whyMissed
+            ? {
+                question: String(
+                  parsed.mistakeSummary.question || problemText.slice(0, 140)
+                ),
+                yourAnswer: String(
+                  parsed.mistakeSummary.yourAnswer || studentAttempt
+                ),
+                correctAnswer: String(
+                  parsed.mistakeSummary.correctAnswer || ""
+                ),
+                whyMissed: String(parsed.mistakeSummary.whyMissed),
+              }
+            : null,
+        modelUsed: llmRes.modelUsed,
+      });
+    }
+
+    // =========================================================================
+    // MODE: 2-Minute Audio Cram Brief (NotebookLM-Style Dialogue)
+    // =========================================================================
+    if (mode === "generate_audio_brief") {
+      const syl = body.syllabus as StudySyllabus | undefined;
+      if (!syl?.modules) {
+        return NextResponse.json({ error: "Missing syllabus" }, { status: 400 });
+      }
+      const cramSummary = syl.cramSheet
+        ? `\nCRAM SHEET SUMMARY: ${syl.cramSheet.oneMinuteSummary}\nTRAPS: ${syl.cramSheet.examTraps
+            .map((t) => t.trap)
+            .join("; ")}`
+        : "";
+      const prompt = `Write a tight 2-minute spoken Audio Cram Brief (7-8 alternating segments between "Host" and "Tutor") reviewing the highest-yield ideas and exam traps for "${
+        syl.title
+      }".
+${buildCourseContext(syl)}${cramSummary}
+
+CRITICAL TTS RULES:
+- Write 100% natural spoken English — NO markdown (*, **, #), NO LaTeX backslashes ($\\frac$, etc. — say "x squared over 2" instead!).
+- Keep each segment to 1-2 punchy sentences (under 300 characters each) so it sounds crisp and engaging when spoken aloud.
+
+Return ONLY valid JSON:
+{
+  "title": "2-Min Cram Brief: ${syl.title}",
+  "segments": [
+    { "speaker": "Host", "text": "..." },
+    { "speaker": "Tutor", "text": "..." }
+  ]
+}`;
+      const llmRes = await runModelPrompt(
+        "You script crisp, energetic 2-minute spoken audio study briefs. Output strictly valid JSON.",
+        prompt,
+        1600,
+        24000,
+        { jsonMode: true, useAttachments: true }
+      );
+      if (!llmRes) {
+        return NextResponse.json(
+          { error: lastModelError || "Could not generate audio brief." },
+          { status: 504 }
+        );
+      }
+      const parsed = extractJsonObject<{
+        title?: string;
+        segments?: Array<{ speaker?: string; text?: string }>;
+      }>(llmRes.text);
+      const segments: StudyAudioBrief["segments"] = (parsed?.segments || [])
+        .filter((s) => s && typeof s.text === "string" && s.text.trim())
+        .slice(0, 10)
+        .map((s, idx) => ({
+          speaker:
+            s.speaker === "Host" || s.speaker === "Tutor"
+              ? s.speaker
+              : idx % 2 === 0
+              ? "Host"
+              : "Tutor",
+          text: String(s.text).trim(),
+        }));
+      const audioBrief: StudyAudioBrief = {
+        generatedAt: new Date().toISOString(),
+        title: String(parsed?.title || `2-Min Cram Brief: ${syl.title}`),
+        segments,
+      };
+      return NextResponse.json({ audioBrief, modelUsed: llmRes.modelUsed });
     }
 
     // =========================================================================

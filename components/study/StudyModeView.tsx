@@ -8,12 +8,14 @@ import {
   SavedStudyCourse,
   StudyAcademicLevel,
   StudyAttachment,
+  StudyAudioBrief,
   StudyCheckpoint,
   StudyCramSheet,
   StudyDrillQuestion,
   StudyFlashcard,
   StudyLessonTurn,
   StudyMCQOption,
+  StudyMistakeEntry,
   StudySessionState,
   StudySyllabus,
   StudyWorkspaceMode,
@@ -34,27 +36,36 @@ import { StudyPracticeDrillView } from "@/components/study/StudyPracticeDrillVie
 import { StudyFeynmanView } from "@/components/study/StudyFeynmanView";
 import { StudyVoiceQuizView } from "@/components/study/StudyVoiceQuizView";
 import { StudyDiagnosticCard } from "@/components/study/StudyDiagnosticCard";
+import { StudyHighlightPopover } from "@/components/study/StudyHighlightPopover";
+import { StudyProblemSolverView } from "@/components/study/StudyProblemSolverView";
+import { StudyMockExamView } from "@/components/study/StudyMockExamView";
+import { StudyMistakeNotebookView } from "@/components/study/StudyMistakeNotebookView";
 import {
+  AlertTriangle,
   ArrowLeft,
   ArrowRight,
   BookOpen,
   Brain,
+  Calendar,
   CalendarPlus,
   Check,
   CheckCircle2,
   ChevronDown,
+  ClipboardCheck,
   Cpu,
   Eye,
   FastForward,
   FileText,
   FileUp,
   GraduationCap,
+  HelpCircle,
   KeyRound,
   Layers,
   Loader2,
   Menu,
   Mic,
   RotateCcw,
+  RotateCw,
   Send,
   Sparkles,
   Target,
@@ -150,6 +161,9 @@ export const StudyModeView: React.FC<StudyModeViewProps> = ({
   onShowToast,
 }) => {
   const [floSubView, setFloSubView] = useState<"home" | "lesson">("home");
+  const [homeSection, setHomeSection] = useState<"courses" | "solver">(
+    "courses"
+  );
   const [workspaceMode, setWorkspaceMode] =
     useState<StudyWorkspaceMode>("learn");
   const [topicInput, setTopicInput] = useState<string>("");
@@ -160,6 +174,10 @@ export const StudyModeView: React.FC<StudyModeViewProps> = ({
   const [streamingLessonText, setStreamingLessonText] = useState<string>("");
   const [revealedWorkedSteps, setRevealedWorkedSteps] = useState<number>(0);
   const [showDiagnostic, setShowDiagnostic] = useState<boolean>(false);
+  const [isLaunchingLab, setIsLaunchingLab] = useState<boolean>(false);
+  const [editingExamDate, setEditingExamDate] = useState<boolean>(false);
+  const [quickReviewOpen, setQuickReviewOpen] = useState<boolean>(false);
+  const [quickReviewFlipped, setQuickReviewFlipped] = useState<boolean>(false);
 
   const [syllabus, setSyllabus] = useState<StudySyllabus | null>(null);
   const [turns, setTurns] = useState<StudyLessonTurn[]>([]);
@@ -996,9 +1014,28 @@ export const StudyModeView: React.FC<StudyModeViewProps> = ({
         });
       }
     } else {
-      persistSession(syllabus, nextTurns, true);
+      const rightOpt = checkpoint.options?.find((o) => o.isCorrect);
+      const mkEntry: StudyMistakeEntry = {
+        id: makeLocalId("mk"),
+        subtopicId: checkpoint.subtopicId,
+        subtopicTitle:
+          syllabus.modules
+            .flatMap((m) => m.subtopics)
+            .find((s) => s.id === checkpoint.subtopicId)?.title || undefined,
+        source: "checkpoint",
+        question: checkpoint.question,
+        yourAnswer: `${option.label}. ${option.text}`,
+        correctAnswer: rightOpt
+          ? `${rightOpt.label}. ${rightOpt.text}`
+          : "See lesson explanation",
+        whyMissed: option.explanation || "Incorrect checkpoint selection.",
+        createdAt: new Date().toISOString(),
+      };
+      const updatedSyl = appendMistakesToSyllabus(syllabus, [mkEntry]);
+      setSyllabus(updatedSyl);
+      persistSession(updatedSyl, nextTurns, true);
       requestTutorTurn({
-        currentSyllabus: syllabus,
+        currentSyllabus: updatedSyl,
         actionType: "remediate",
         checkpointSubmission: {
           checkpointId: checkpoint.id,
@@ -1135,11 +1172,54 @@ export const StudyModeView: React.FC<StudyModeViewProps> = ({
     </div>
   );
 
+  const appendMistakesToSyllabus = (
+    syl: StudySyllabus,
+    entries: StudyMistakeEntry[]
+  ): StudySyllabus => {
+    if (entries.length === 0) return syl;
+    const existing = syl.mistakes || [];
+    const seen = new Set(
+      existing.map((e) => e.question.trim().toLowerCase())
+    );
+    const fresh = entries.filter(
+      (e) => !seen.has(e.question.trim().toLowerCase())
+    );
+    const merged = [...fresh, ...existing].slice(0, 40);
+    return {
+      ...syl,
+      mistakes: merged,
+      updatedAt: new Date().toISOString(),
+    };
+  };
+
   const handleSaveCramSheet = (sheet: StudyCramSheet) => {
     if (!syllabus) return;
     const nextSyl: StudySyllabus = {
       ...syllabus,
       cramSheet: sheet,
+      updatedAt: new Date().toISOString(),
+    };
+    setSyllabus(nextSyl);
+    persistSession(nextSyl, turns, sessionStarted);
+  };
+
+  const handleSaveAudioBrief = (brief: StudyAudioBrief) => {
+    if (!syllabus) return;
+    const nextSyl: StudySyllabus = {
+      ...syllabus,
+      audioBrief: brief,
+      updatedAt: new Date().toISOString(),
+    };
+    setSyllabus(nextSyl);
+    persistSession(nextSyl, turns, sessionStarted);
+  };
+
+  const handleAddFlashcardsBatch = (newCards: StudyFlashcard[]) => {
+    if (!syllabus || newCards.length === 0) return;
+    const existing = syllabus.flashcards || [];
+    const nextSyl: StudySyllabus = {
+      ...syllabus,
+      flashcards: [...newCards, ...existing],
       updatedAt: new Date().toISOString(),
     };
     setSyllabus(nextSyl);
@@ -1187,6 +1267,38 @@ export const StudyModeView: React.FC<StudyModeViewProps> = ({
       lastDrillQuestions: questions,
       updatedAt: new Date().toISOString(),
     };
+    if (impact && !impact.isCorrect) {
+      const missedQ = questions.find(
+        (q) => q.subtopicId === impact.subtopicId && q.isCorrect === false
+      );
+      if (missedQ) {
+        const pickedOpt = missedQ.options?.find(
+          (o) => o.id === missedQ.userSelectedOptionId
+        );
+        const rightOpt = missedQ.options?.find((o) => o.isCorrect);
+        nextSyl = appendMistakesToSyllabus(nextSyl, [
+          {
+            id: makeLocalId("mk"),
+            subtopicId: missedQ.subtopicId,
+            subtopicTitle: missedQ.subtopicTitle,
+            source: "drill",
+            question: missedQ.question,
+            yourAnswer: pickedOpt
+              ? `${pickedOpt.label}. ${pickedOpt.text}`
+              : missedQ.userShortAnswer || "(No answer)",
+            correctAnswer: rightOpt
+              ? `${rightOpt.label}. ${rightOpt.text}`
+              : missedQ.finalAnswer,
+            whyMissed:
+              rightOpt?.explanation ||
+              missedQ.aiFeedback ||
+              missedQ.stepByStepSolution?.[0] ||
+              "Missed in Practice Drill.",
+            createdAt: new Date().toISOString(),
+          },
+        ]);
+      }
+    }
     if (impact?.subtopicId) {
       nextSyl = normalizeSyllabusStates({
         ...nextSyl,
@@ -1208,6 +1320,214 @@ export const StudyModeView: React.FC<StudyModeViewProps> = ({
     }
     setSyllabus(nextSyl);
     persistSession(nextSyl, turns, sessionStarted);
+  };
+
+  const handleRecordMockExamMistakes = (
+    entries: StudyMistakeEntry[],
+    subtopicResults: Array<{ subtopicId: string; isCorrect: boolean }>
+  ) => {
+    if (!syllabus) return;
+    let nextSyl = appendMistakesToSyllabus(syllabus, entries);
+    const resultMap = new Map<string, boolean>();
+    for (const r of subtopicResults) {
+      const prev = resultMap.get(r.subtopicId);
+      resultMap.set(r.subtopicId, prev === false ? false : r.isCorrect);
+    }
+    nextSyl = normalizeSyllabusStates({
+      ...nextSyl,
+      modules: nextSyl.modules.map((m) => ({
+        ...m,
+        subtopics: m.subtopics.map((s) => {
+          const res = resultMap.get(s.id);
+          if (res === undefined) return s;
+          return {
+            ...s,
+            needsReview: !res,
+            ...(res && s.state !== "skipped_known"
+              ? { state: "mastered" as const }
+              : {}),
+          };
+        }),
+      })),
+    });
+    setSyllabus(nextSyl);
+    persistSession(nextSyl, turns, sessionStarted);
+  };
+
+  const handleToggleMistakeResolved = (mistakeId: string) => {
+    if (!syllabus) return;
+    const nextSyl: StudySyllabus = {
+      ...syllabus,
+      mistakes: (syllabus.mistakes || []).map((m) =>
+        m.id === mistakeId ? { ...m, resolved: !m.resolved } : m
+      ),
+      updatedAt: new Date().toISOString(),
+    };
+    setSyllabus(nextSyl);
+    persistSession(nextSyl, turns, sessionStarted);
+  };
+
+  const handleDeleteMistake = (mistakeId: string) => {
+    if (!syllabus) return;
+    const nextSyl: StudySyllabus = {
+      ...syllabus,
+      mistakes: (syllabus.mistakes || []).filter((m) => m.id !== mistakeId),
+      updatedAt: new Date().toISOString(),
+    };
+    setSyllabus(nextSyl);
+    persistSession(nextSyl, turns, sessionStarted);
+  };
+
+  const handleSetExamDate = (dateYmd: string | null) => {
+    if (!syllabus) return;
+    const nextSyl: StudySyllabus = {
+      ...syllabus,
+      examDate: dateYmd,
+      updatedAt: new Date().toISOString(),
+    };
+    setSyllabus(nextSyl);
+    persistSession(nextSyl, turns, sessionStarted);
+    setEditingExamDate(false);
+  };
+
+  const examCountdownDays = React.useMemo(() => {
+    const raw = syllabus?.examDate || syllabus?.dueDate;
+    if (!raw) return null;
+    const datePart = raw.slice(0, 10);
+    const target = new Date(`${datePart}T23:59:00`);
+    if (isNaN(target.getTime())) return null;
+    const now = new Date();
+    const startToday = new Date(
+      now.getFullYear(),
+      now.getMonth(),
+      now.getDate()
+    );
+    const startTarget = new Date(
+      target.getFullYear(),
+      target.getMonth(),
+      target.getDate()
+    );
+    return Math.round(
+      (startTarget.getTime() - startToday.getTime()) / (1000 * 60 * 60 * 24)
+    );
+  }, [syllabus?.examDate, syllabus?.dueDate]);
+
+  const handleAutoPlanToMyDay = () => {
+    if (!syllabus || !onScheduleStudyBlock) return;
+    let phaseLabel = "Learn + Flashcards";
+    if (examCountdownDays !== null) {
+      if (examCountdownDays <= 1) phaseLabel = "Cram Sheet + Mistake Review";
+      else if (examCountdownDays <= 3)
+        phaseLabel = "Timed Mock Exam + Weak Spots";
+    }
+    onScheduleStudyBlock(
+      `${syllabus.title} (${phaseLabel})`,
+      45,
+      syllabus.sourceTaskId
+    );
+  };
+
+  const handleLaunchInteractiveLab = async () => {
+    if (!syllabus || !activeLessonTurn || isLaunchingLab) return;
+    const subTitle =
+      activeLessonTurn.subtopicTitle ||
+      progress.activeSubtopic?.title ||
+      syllabus.title;
+    setIsLaunchingLab(true);
+    try {
+      const res = await fetch("/api/study", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          mode: "generate_interactive_lab",
+          syllabus,
+          subtopicTitle: subTitle,
+          aiProvider: activeProvider,
+          nvidiaModel: activeNvidiaModel,
+          geminiModel: geminiTier,
+          workspaceConfig,
+          customApiKey: effectiveApiKey,
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok || !data.visual) {
+        onShowToast(data.error || "Could not launch interactive lab.");
+        return;
+      }
+      const nextTurns = turns.map((t) =>
+        t.id === activeLessonTurn.id ? { ...t, visual: data.visual } : t
+      );
+      setTurns(nextTurns);
+      persistSession(syllabus, nextTurns, sessionStarted);
+      onShowToast("Interactive Lab launched!");
+    } catch {
+      onShowToast("Network error creating interactive lab.");
+    } finally {
+      setIsLaunchingLab(false);
+    }
+  };
+
+  // Global cross-course "Due Today" queue for Flo Home
+  const globalDueQueue = React.useMemo(() => {
+    const dueCards: Array<{ courseId: string; courseTitle: string; card: StudyFlashcard }> =
+      [];
+    let totalWeakSpots = 0;
+    for (const c of savedCourses) {
+      const cards = c.syllabus.flashcards || [];
+      for (const card of cards) {
+        if ((card.box || 1) <= 2) {
+          dueCards.push({
+            courseId: c.id,
+            courseTitle: c.syllabus.title,
+            card,
+          });
+        }
+      }
+      for (const m of c.syllabus.modules) {
+        for (const s of m.subtopics) {
+          if (s.needsReview && s.state !== "mastered") totalWeakSpots++;
+        }
+      }
+    }
+    return { dueCards, totalWeakSpots };
+  }, [savedCourses]);
+
+  const handleRateGlobalDueCard = (
+    courseId: string,
+    cardId: string,
+    rating: "again" | "good" | "easy"
+  ) => {
+    const targetCourse = savedCourses.find((c) => c.id === courseId);
+    if (!targetCourse) return;
+    const nextBox = rating === "again" ? 1 : rating === "good" ? 3 : 4;
+    const updatedCards = (targetCourse.syllabus.flashcards || []).map((c) =>
+      c.id === cardId
+        ? {
+            ...c,
+            box: nextBox,
+            lastRated: rating,
+            reviewCount: (c.reviewCount || 0) + 1,
+          }
+        : c
+    );
+    const updatedSyl: StudySyllabus = {
+      ...targetCourse.syllabus,
+      flashcards: updatedCards,
+      updatedAt: new Date().toISOString(),
+    };
+    const nextCourses = savedCourses.map((c) =>
+      c.id === courseId
+        ? { ...c, syllabus: updatedSyl, updatedAt: updatedSyl.updatedAt }
+        : c
+    );
+    setSavedCourses(nextCourses);
+    if (syllabus?.id === courseId) {
+      setSyllabus(updatedSyl);
+      persistSession(updatedSyl, turns, sessionStarted, nextCourses);
+    } else {
+      persistSession(syllabus, turns, sessionStarted, nextCourses);
+    }
+    setQuickReviewFlipped(false);
   };
 
   const handleSubtopicResult = (subtopicId: string, passed: boolean) => {
@@ -1282,7 +1602,169 @@ export const StudyModeView: React.FC<StudyModeViewProps> = ({
           VIEW 1: CLEAN "What do you want to learn?" HOME VIEW
          ===================================================================== */}
       {floSubView === "home" || !syllabus ? (
-        <div className="space-y-8">
+        <div className="space-y-6">
+          {/* Home Mode Toggle: Courses | Stuck on a Problem Solver */}
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div className="inline-flex items-center gap-1 rounded-2xl border theme-panel p-1">
+              <button
+                type="button"
+                onClick={() => setHomeSection("courses")}
+                className={`inline-flex items-center gap-1.5 rounded-xl px-3.5 py-1.5 text-xs font-semibold transition-all ${
+                  homeSection === "courses"
+                    ? "bg-primary text-black font-bold shadow-sm"
+                    : "text-white/70 hover:text-white hover:bg-white/5"
+                }`}
+              >
+                <Sparkles className="h-3.5 w-3.5" />
+                <span>Courses &amp; Materials</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setHomeSection("solver")}
+                className={`inline-flex items-center gap-1.5 rounded-xl px-3.5 py-1.5 text-xs font-semibold transition-all ${
+                  homeSection === "solver"
+                    ? "bg-primary text-black font-bold shadow-sm"
+                    : "text-white/70 hover:text-white hover:bg-white/5"
+                }`}
+              >
+                <HelpCircle className="h-3.5 w-3.5" />
+                <span>Stuck on a Problem</span>
+              </button>
+            </div>
+
+            {homeSection === "solver" && ModelSelectorDropdown}
+          </div>
+
+          {/* Global Cross-Course "Due Today" Queue */}
+          {homeSection === "courses" &&
+            (globalDueQueue.dueCards.length > 0 ||
+              globalDueQueue.totalWeakSpots > 0) && (
+              <div className="rounded-2xl border border-primary/35 theme-panel p-4 space-y-3">
+                <div className="flex flex-wrap items-center justify-between gap-3">
+                  <div className="flex items-center gap-2.5">
+                    <div className="flex h-8 w-8 items-center justify-center rounded-xl bg-primary/15 border border-primary/40">
+                      <Layers className="h-4 w-4 text-primary" />
+                    </div>
+                    <div>
+                      <div className="text-xs sm:text-sm font-bold text-white">
+                        Daily Review Queue:{" "}
+                        <span className="text-highlight">
+                          {globalDueQueue.dueCards.length} cards due
+                        </span>
+                        {globalDueQueue.totalWeakSpots > 0 && (
+                          <span className="text-rose-300">
+                            {" "}
+                            · {globalDueQueue.totalWeakSpots} weak spot
+                            {globalDueQueue.totalWeakSpots === 1 ? "" : "s"}
+                          </span>
+                        )}
+                      </div>
+                      <p className="text-[11px] text-white/55">
+                        Cross-course spaced repetition queue across your saved study topics
+                      </p>
+                    </div>
+                  </div>
+
+                  {globalDueQueue.dueCards.length > 0 && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setQuickReviewOpen((v) => !v);
+                        setQuickReviewFlipped(false);
+                      }}
+                      className="inline-flex items-center gap-1.5 rounded-xl bg-primary px-3.5 py-1.5 text-xs font-bold text-black hover:brightness-110"
+                    >
+                      <RotateCw className="h-3.5 w-3.5" />
+                      <span>
+                        {quickReviewOpen ? "Close Review" : "Quick 3-Min Review"}
+                      </span>
+                    </button>
+                  )}
+                </div>
+
+                {quickReviewOpen && globalDueQueue.dueCards[0] && (
+                  <div className="rounded-xl border border-white/15 bg-black/50 p-4 space-y-3">
+                    <div className="flex items-center justify-between text-[11px] text-white/55">
+                      <span>
+                        Course: {globalDueQueue.dueCards[0].courseTitle}
+                      </span>
+                      <span className="font-mono">
+                        {globalDueQueue.dueCards.length} remaining
+                      </span>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => setQuickReviewFlipped((v) => !v)}
+                      className="w-full rounded-xl border border-white/12 bg-white/[0.03] p-4 text-center text-sm font-semibold text-white hover:border-primary/45"
+                    >
+                      <div className="text-[10px] font-mono uppercase text-primary mb-1">
+                        {quickReviewFlipped ? "Answer" : "Tap to flip"}
+                      </div>
+                      {renderStudyInline(
+                        quickReviewFlipped
+                          ? globalDueQueue.dueCards[0].card.back
+                          : globalDueQueue.dueCards[0].card.front
+                      )}
+                    </button>
+                    {quickReviewFlipped && (
+                      <div className="flex justify-center gap-2">
+                        <button
+                          type="button"
+                          onClick={() =>
+                            handleRateGlobalDueCard(
+                              globalDueQueue.dueCards[0].courseId,
+                              globalDueQueue.dueCards[0].card.id,
+                              "again"
+                            )
+                          }
+                          className="rounded-lg border border-rose-400/45 bg-rose-500/20 px-3 py-1.5 text-xs font-bold text-rose-200"
+                        >
+                          Again
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            handleRateGlobalDueCard(
+                              globalDueQueue.dueCards[0].courseId,
+                              globalDueQueue.dueCards[0].card.id,
+                              "good"
+                            )
+                          }
+                          className="rounded-lg border border-sky-400/45 bg-sky-500/20 px-3 py-1.5 text-xs font-bold text-sky-200"
+                        >
+                          Good
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            handleRateGlobalDueCard(
+                              globalDueQueue.dueCards[0].courseId,
+                              globalDueQueue.dueCards[0].card.id,
+                              "easy"
+                            )
+                          }
+                          className="rounded-lg border border-emerald-400/45 bg-emerald-500/20 px-3 py-1.5 text-xs font-bold text-emerald-200"
+                        >
+                          Easy
+                        </button>
+                      </div>
+                    )}
+                  </div>
+                )}
+              </div>
+            )}
+
+          {homeSection === "solver" ? (
+            <StudyProblemSolverView
+              aiProvider={activeProvider}
+              nvidiaModel={activeNvidiaModel}
+              geminiTier={geminiTier}
+              workspaceConfig={workspaceConfig}
+              effectiveApiKey={effectiveApiKey}
+              onShowToast={onShowToast}
+            />
+          ) : (
+            <>
           {/* Clean Focused Prompt Card */}
           <div className="rounded-3xl border theme-panel p-6 sm:p-8 shadow-2xl space-y-5">
             {/* Header Row */}
@@ -1590,6 +2072,8 @@ export const StudyModeView: React.FC<StudyModeViewProps> = ({
               </div>
             </div>
           )}
+            </>
+          )}
         </div>
       ) : (
         /* ===================================================================
@@ -1680,21 +2164,49 @@ export const StudyModeView: React.FC<StudyModeViewProps> = ({
             </div>
 
             <div className="flex flex-wrap items-center gap-2">
+              {/* Exam Countdown + Auto-Planner */}
+              {editingExamDate ? (
+                <input
+                  type="date"
+                  autoFocus
+                  value={(syllabus.examDate || syllabus.dueDate || "").slice(0, 10)}
+                  onBlur={() => setEditingExamDate(false)}
+                  onChange={(e) => handleSetExamDate(e.target.value || null)}
+                  className="rounded-xl border border-primary/50 bg-black/70 px-2.5 py-1 text-[11px] font-mono text-white focus:outline-none"
+                />
+              ) : (
+                <button
+                  type="button"
+                  onClick={() => setEditingExamDate(true)}
+                  className={`inline-flex items-center gap-1 rounded-xl border px-2.5 py-1.5 text-[11px] font-mono font-semibold transition-colors ${
+                    examCountdownDays !== null && examCountdownDays <= 2
+                      ? "border-rose-400/50 bg-rose-500/15 text-rose-200"
+                      : "border-white/15 bg-white/5 text-white/75 hover:border-primary/45 hover:text-white"
+                  }`}
+                  title="Set exam date for countdown & smart My Day auto-plan"
+                >
+                  <Calendar className="h-3.5 w-3.5 text-primary" />
+                  <span>
+                    {examCountdownDays === null
+                      ? "Exam Date"
+                      : examCountdownDays <= 0
+                      ? "Exam Today"
+                      : `Exam in ${examCountdownDays}d`}
+                  </span>
+                </button>
+              )}
+
               {onScheduleStudyBlock && (
                 <button
                   type="button"
-                  onClick={() =>
-                    onScheduleStudyBlock(
-                      `Study: ${syllabus.title}`,
-                      45,
-                      syllabus.sourceTaskId
-                    )
-                  }
+                  onClick={handleAutoPlanToMyDay}
                   className="inline-flex items-center gap-1 rounded-xl border border-white/15 bg-white/5 px-2.5 py-1.5 text-[11px] font-semibold text-white/80 hover:border-primary/45 hover:text-white transition-colors"
-                  title="Add a 45-minute study block to My Day"
+                  title="Auto-plan a smart 45m study block into My Day"
                 >
                   <CalendarPlus className="h-3.5 w-3.5 text-primary" />
-                  <span className="hidden sm:inline">+ 45m My Day</span>
+                  <span className="hidden sm:inline">
+                    {examCountdownDays !== null ? "Auto-Plan" : "+ 45m My Day"}
+                  </span>
                 </button>
               )}
 
@@ -1738,7 +2250,7 @@ export const StudyModeView: React.FC<StudyModeViewProps> = ({
             </div>
           </div>
 
-          {/* 6-Mode Study Workspace Switcher */}
+          {/* 8-Mode Study Workspace Switcher */}
           <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar rounded-2xl border theme-panel p-1.5">
             {(
               [
@@ -1752,6 +2264,17 @@ export const StudyModeView: React.FC<StudyModeViewProps> = ({
                   icon: Layers,
                 },
                 { id: "drill", label: "Practice Drill", icon: Target },
+                { id: "mock_exam", label: "Mock Exam", icon: ClipboardCheck },
+                {
+                  id: "mistakes",
+                  label: (() => {
+                    const activeMk = (syllabus.mistakes || []).filter(
+                      (m) => !m.resolved
+                    ).length;
+                    return activeMk > 0 ? `Mistakes (${activeMk})` : "Mistakes";
+                  })(),
+                  icon: AlertTriangle,
+                },
                 { id: "feynman", label: "Feynman", icon: Brain },
                 { id: "voice_quiz", label: "Voice Quiz", icon: Mic },
               ] as const
@@ -2039,16 +2562,28 @@ export const StudyModeView: React.FC<StudyModeViewProps> = ({
             {/* Right 8 Cols: Active Study Mode Workspace */}
             <div className="lg:col-span-8 space-y-4">
               {workspaceMode === "cram" ? (
-                <StudyCramView
-                  syllabus={syllabus}
-                  attachments={attachments}
+                <StudyHighlightPopover
+                  syllabusTitle={syllabus.title}
+                  subtopicTitle="Cram Cheat Sheet"
                   aiProvider={activeProvider}
                   nvidiaModel={activeNvidiaModel}
                   geminiTier={geminiTier}
                   workspaceConfig={workspaceConfig}
                   effectiveApiKey={effectiveApiKey}
-                  onSaveCramSheet={handleSaveCramSheet}
-                />
+                  onAddFlashcard={(card) => handleAddFlashcardsBatch([card])}
+                >
+                  <StudyCramView
+                    syllabus={syllabus}
+                    attachments={attachments}
+                    aiProvider={activeProvider}
+                    nvidiaModel={activeNvidiaModel}
+                    geminiTier={geminiTier}
+                    workspaceConfig={workspaceConfig}
+                    effectiveApiKey={effectiveApiKey}
+                    onSaveCramSheet={handleSaveCramSheet}
+                    onSaveAudioBrief={handleSaveAudioBrief}
+                  />
+                </StudyHighlightPopover>
               ) : workspaceMode === "flashcards" ? (
                 <StudyFlashcardsView
                   syllabus={syllabus}
@@ -2070,6 +2605,28 @@ export const StudyModeView: React.FC<StudyModeViewProps> = ({
                   workspaceConfig={workspaceConfig}
                   effectiveApiKey={effectiveApiKey}
                   onSaveDrillQuestions={handleSaveDrillQuestions}
+                />
+              ) : workspaceMode === "mock_exam" ? (
+                <StudyMockExamView
+                  syllabus={syllabus}
+                  attachments={attachments}
+                  aiProvider={activeProvider}
+                  nvidiaModel={activeNvidiaModel}
+                  geminiTier={geminiTier}
+                  workspaceConfig={workspaceConfig}
+                  effectiveApiKey={effectiveApiKey}
+                  onShowToast={onShowToast}
+                  onRecordMistakes={handleRecordMockExamMistakes}
+                  onAddFlashcards={handleAddFlashcardsBatch}
+                />
+              ) : workspaceMode === "mistakes" ? (
+                <StudyMistakeNotebookView
+                  syllabus={syllabus}
+                  onToggleResolved={handleToggleMistakeResolved}
+                  onDeleteMistake={handleDeleteMistake}
+                  onAddFlashcard={(card) => handleAddFlashcardsBatch([card])}
+                  onDrillWeakSpots={() => setWorkspaceMode("drill")}
+                  onShowToast={onShowToast}
                 />
               ) : workspaceMode === "feynman" ? (
                 <StudyFeynmanView
@@ -2184,18 +2741,37 @@ export const StudyModeView: React.FC<StudyModeViewProps> = ({
                       </h3>
                     </div>
 
-                    {progress.activeSubtopic && (
+                    <div className="flex flex-wrap items-center gap-2">
                       <button
                         type="button"
-                        onClick={() =>
-                          handleToggleSkipKnown(progress.activeSubtopic!.id)
-                        }
-                        className="inline-flex items-center gap-1.5 rounded-xl border border-amber-400/35 bg-amber-500/15 px-3 py-1.5 text-xs font-semibold text-amber-200 hover:bg-amber-500/25 transition-colors"
+                        disabled={isLaunchingLab}
+                        onClick={handleLaunchInteractiveLab}
+                        className="inline-flex items-center gap-1.5 rounded-xl border border-primary/40 bg-primary/15 px-3 py-1.5 text-xs font-semibold text-highlight hover:bg-primary/25 transition-colors disabled:opacity-50"
+                        title="Generate a live interactive sandbox widget for this concept"
                       >
-                        <FastForward className="h-3.5 w-3.5" />
-                        <span>I already know this</span>
+                        {isLaunchingLab ? (
+                          <Loader2 className="h-3.5 w-3.5 animate-spin text-primary" />
+                        ) : (
+                          <Sparkles className="h-3.5 w-3.5 text-primary" />
+                        )}
+                        <span>
+                          {isLaunchingLab ? "Building Lab..." : "Interactive Lab"}
+                        </span>
                       </button>
-                    )}
+
+                      {progress.activeSubtopic && (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            handleToggleSkipKnown(progress.activeSubtopic!.id)
+                          }
+                          className="inline-flex items-center gap-1.5 rounded-xl border border-amber-400/35 bg-amber-500/15 px-3 py-1.5 text-xs font-semibold text-amber-200 hover:bg-amber-500/25 transition-colors"
+                        >
+                          <FastForward className="h-3.5 w-3.5" />
+                          <span>I already know this</span>
+                        </button>
+                      )}
+                    </div>
                   </div>
 
                   {/* Short-Answer Evaluation Feedback (if any) */}
@@ -2211,8 +2787,26 @@ export const StudyModeView: React.FC<StudyModeViewProps> = ({
                     </div>
                   )}
 
-                  {/* Lesson Content (Formulas, Step-by-Step, Worked Examples) */}
-                  <StudyMarkdown content={activeLessonTurn.content} />
+                  {/* Lesson Content wrapped with Highlight-to-Ask Popover */}
+                  <StudyHighlightPopover
+                    syllabusTitle={syllabus.title}
+                    subtopicTitle={
+                      activeLessonTurn.subtopicTitle ||
+                      progress.activeSubtopic?.title
+                    }
+                    subtopicId={
+                      activeLessonTurn.subtopicId ||
+                      progress.activeSubtopic?.id
+                    }
+                    aiProvider={activeProvider}
+                    nvidiaModel={activeNvidiaModel}
+                    geminiTier={geminiTier}
+                    workspaceConfig={workspaceConfig}
+                    effectiveApiKey={effectiveApiKey}
+                    onAddFlashcard={(card) => handleAddFlashcardsBatch([card])}
+                  >
+                    <StudyMarkdown content={activeLessonTurn.content} />
+                  </StudyHighlightPopover>
 
                   {/* Interactive Step-Through Worked Example Stepper */}
                   {activeLessonTurn.workedSteps &&
