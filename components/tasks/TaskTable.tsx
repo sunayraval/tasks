@@ -54,8 +54,15 @@ import {
   RotateCcw,
   CornerDownRight,
   CheckSquare,
+  ListChecks,
+  Table2,
 } from "lucide-react";
 import { TaskDocumentEditor } from "@/components/editor/TaskDocumentEditor";
+import { TaskChecklistView } from "@/components/tasks/TaskChecklistView";
+import {
+  computeSubtaskAutoStatusUpdate,
+  formatDueDateInputValue,
+} from "@/utils/myDayUtils";
 
 interface TaskTableProps {
   tasks: TaskItem[];
@@ -861,8 +868,14 @@ export const TaskTable: React.FC<TaskTableProps> = ({
     };
 
     const nextSubtasks = [...existingSubtasks, newSubtask];
+    const autoStatus = computeSubtaskAutoStatusUpdate(
+      target,
+      nextSubtasks,
+      workspaceConfig.statuses
+    );
 
     onUpdateTask(taskId, {
+      ...autoStatus,
       subtasks: nextSubtasks,
       custom_properties: {
         ...(target.custom_properties || {}),
@@ -888,8 +901,14 @@ export const TaskTable: React.FC<TaskTableProps> = ({
     const nextSubtasks = existingSubtasks.map((st) =>
       st.id === subtaskId ? { ...st, completed: !st.completed } : st
     );
+    const autoStatus = computeSubtaskAutoStatusUpdate(
+      target,
+      nextSubtasks,
+      workspaceConfig.statuses
+    );
 
     onUpdateTask(taskId, {
+      ...autoStatus,
       subtasks: nextSubtasks,
       custom_properties: {
         ...(target.custom_properties || {}),
@@ -941,8 +960,14 @@ export const TaskTable: React.FC<TaskTableProps> = ({
             : [])) || [];
 
     const nextSubtasks = existingSubtasks.filter((st) => st.id !== subtaskId);
+    const autoStatus = computeSubtaskAutoStatusUpdate(
+      target,
+      nextSubtasks,
+      workspaceConfig.statuses
+    );
 
     onUpdateTask(taskId, {
+      ...autoStatus,
       subtasks: nextSubtasks,
       custom_properties: {
         ...(target.custom_properties || {}),
@@ -989,29 +1014,9 @@ export const TaskTable: React.FC<TaskTableProps> = ({
   }, [tasks]);
 
   // Filter rows: Header rows stay visible unless searching/filtering hides them
+  // Note: Uncompleted past-due tasks are intentionally preserved so tasks never silently vanish overnight at midnight.
   const visibleRows = useMemo(() => {
     let list = [...tasks];
-
-    // Automatically filter out stale/past assignments (e.g. 10/31/2026 and earlier)
-    const now = new Date();
-    const startOfTodayTime = new Date(
-      now.getFullYear(),
-      now.getMonth(),
-      now.getDate()
-    ).getTime();
-
-    list = list.filter((t) => {
-      if (isTaskHeaderRow(t)) return true;
-      // Never drop completed tasks here so user can view them in the Completed list
-      if (isTaskCompleted(t)) return true;
-      if (t.due_date) {
-        const dueTime = new Date(t.due_date).getTime();
-        if (!isNaN(dueTime) && dueTime < startOfTodayTime) {
-          return false;
-        }
-      }
-      return true;
-    });
 
     list = list.filter((t) => {
       if (isTaskHeaderRow(t)) return true;
@@ -1194,12 +1199,55 @@ export const TaskTable: React.FC<TaskTableProps> = ({
     return 44 + 96 + sumCols;
   }, [colWidths, columnDefs]);
 
+  const tasksLayout: "table" | "checklist" =
+    workspaceConfig.tasksViewMode === "checklist" ? "checklist" : "table";
+
   return (
     <div className="space-y-4">
       {/* Top Filter & Quick Actions Bar */}
       <div className="flex flex-col gap-3 rounded-xl border theme-panel p-3.5">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div className="flex flex-wrap items-center gap-2.5 flex-1">
+            {/* View Mode Toggle: Table | Checklist */}
+            <div
+              role="group"
+              aria-label="Tasks view format"
+              className="flex items-center gap-0.5 p-0.5 rounded-lg border border-white/15 bg-black/45 shrink-0"
+            >
+              <button
+                type="button"
+                aria-pressed={tasksLayout === "table"}
+                onClick={() =>
+                  onUpdateWorkspaceConfig({ tasksViewMode: "table" })
+                }
+                className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md text-xs transition-all ${
+                  tasksLayout === "table"
+                    ? "bg-primary text-black font-bold shadow-sm"
+                    : "text-white/65 hover:text-white hover:bg-white/5"
+                }`}
+                title="Table view"
+              >
+                <Table2 className="w-3.5 h-3.5" />
+                <span>Table</span>
+              </button>
+              <button
+                type="button"
+                aria-pressed={tasksLayout === "checklist"}
+                onClick={() =>
+                  onUpdateWorkspaceConfig({ tasksViewMode: "checklist" })
+                }
+                className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md text-xs transition-all ${
+                  tasksLayout === "checklist"
+                    ? "bg-primary text-black font-bold shadow-sm"
+                    : "text-white/65 hover:text-white hover:bg-white/5"
+                }`}
+                title="Checklist view (My Journey style)"
+              >
+                <ListChecks className="w-3.5 h-3.5" />
+                <span>Checklist</span>
+              </button>
+            </div>
+
             {/* Search Input */}
             <div className="relative flex-1 min-w-[140px] sm:min-w-[180px] max-w-xs">
               <Search className="w-4 h-4 text-white/45 absolute left-3 top-1/2 -translate-y-1/2" />
@@ -1360,7 +1408,7 @@ export const TaskTable: React.FC<TaskTableProps> = ({
               <span>Customize</span>
             </button>
 
-            {isAnyColumnResized && (
+            {tasksLayout === "table" && isAnyColumnResized && (
               <button
                 type="button"
                 onClick={resetAllColumnWidths}
@@ -1397,7 +1445,25 @@ export const TaskTable: React.FC<TaskTableProps> = ({
       </div>
     </div>
 
-      {/* Main Document-Style Table Container with smooth horizontal scrolling */}
+      {/* Main Tasks View: Journey-Style Checklist OR Document-Style Resizable Table */}
+      {tasksLayout === "checklist" ? (
+        <TaskChecklistView
+          visibleRows={visibleRows}
+          allTasks={tasks}
+          selectedTaskId={selectedTaskId}
+          newlyCreatedRowId={newlyCreatedRowId}
+          workspaceConfig={workspaceConfig}
+          onClearNewlyCreatedRowId={() => setNewlyCreatedRowId(null)}
+          onSelectTask={onSelectTask}
+          onUpdateTask={onUpdateTask}
+          onDeleteTask={onDeleteTask}
+          onMoveRowStep={moveRowStep}
+          onCreateTask={handleCreateTaskClick}
+          onToggleSubtask={handleToggleSubtask}
+          onAddSubtask={handleAddSubtask}
+          onDeleteSubtask={handleDeleteSubtask}
+        />
+      ) : (
       <div className="rounded-xl border theme-panel overflow-hidden shadow-2xl">
         <div
           tabIndex={0}
@@ -1701,9 +1767,7 @@ export const TaskTable: React.FC<TaskTableProps> = ({
                       isOverdue,
                       isToday,
                     } = formatRelativeDueDate(t.due_date, t.status);
-                    const dateVal = t.due_date
-                      ? new Date(t.due_date).toISOString().split("T")[0]
-                      : "";
+                    const dateVal = formatDueDateInputValue(t.due_date);
 
                     const toggleTagOnTask = (tagLabel: string) => {
                       const exists = t.tags.includes(tagLabel);
@@ -2494,18 +2558,24 @@ export const TaskTable: React.FC<TaskTableProps> = ({
           </DndContext>
         </div>
       </div>
+      )}
 
       {/* Slide Drawer or Center Modal */}
-      {viewMode !== "inline" && selectedTaskObj && (
-        <TaskDocumentEditor
-          task={selectedTaskObj}
-          viewMode={viewMode}
-          workspaceConfig={workspaceConfig}
-          onClose={() => onSelectTask(null)}
-          onUpdateTask={onUpdateTask}
-          onDeleteTask={onDeleteTask}
-        />
-      )}
+      {(viewMode !== "inline" || tasksLayout === "checklist") &&
+        selectedTaskObj && (
+          <TaskDocumentEditor
+            task={selectedTaskObj}
+            viewMode={
+              tasksLayout === "checklist" && viewMode === "inline"
+                ? "slide_drawer"
+                : viewMode
+            }
+            workspaceConfig={workspaceConfig}
+            onClose={() => onSelectTask(null)}
+            onUpdateTask={onUpdateTask}
+            onDeleteTask={onDeleteTask}
+          />
+        )}
     </div>
   );
 };

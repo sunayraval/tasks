@@ -20,6 +20,10 @@ import {
   SubTask,
 } from "@/types/taskit";
 import {
+  computeSubtaskAutoStatusUpdate,
+  formatDueDateInputValue,
+} from "@/utils/myDayUtils";
+import {
   Bold,
   Italic,
   List,
@@ -173,7 +177,13 @@ export const TaskDocumentEditor: React.FC<TaskDocumentEditorProps> = ({
     const nextList = list.map((st) =>
       st.id === subtaskId ? { ...st, completed: !st.completed } : st
     );
+    const autoStatus = computeSubtaskAutoStatusUpdate(
+      task,
+      nextList,
+      workspaceConfig.statuses
+    );
     onUpdateTask(task.id, {
+      ...autoStatus,
       subtasks: nextList,
       custom_properties: {
         ...(task.custom_properties || {}),
@@ -197,7 +207,13 @@ export const TaskDocumentEditor: React.FC<TaskDocumentEditorProps> = ({
       created_at: new Date().toISOString(),
     };
     const nextList = [...list, newSt];
+    const autoStatus = computeSubtaskAutoStatusUpdate(
+      task,
+      nextList,
+      workspaceConfig.statuses
+    );
     onUpdateTask(task.id, {
+      ...autoStatus,
       subtasks: nextList,
       custom_properties: {
         ...(task.custom_properties || {}),
@@ -210,7 +226,13 @@ export const TaskDocumentEditor: React.FC<TaskDocumentEditorProps> = ({
   const handleDeleteSubtask = (subtaskId: string) => {
     const list = getSubtasks();
     const nextList = list.filter((st) => st.id !== subtaskId);
+    const autoStatus = computeSubtaskAutoStatusUpdate(
+      task,
+      nextList,
+      workspaceConfig.statuses
+    );
     onUpdateTask(task.id, {
+      ...autoStatus,
       subtasks: nextList,
       custom_properties: {
         ...(task.custom_properties || {}),
@@ -372,11 +394,7 @@ export const TaskDocumentEditor: React.FC<TaskDocumentEditorProps> = ({
             </span>
             <input
               type="date"
-              value={
-                task.due_date
-                  ? new Date(task.due_date).toISOString().split("T")[0]
-                  : ""
-              }
+              value={formatDueDateInputValue(task.due_date)}
               onChange={(e) => {
                 const val = e.target.value;
                 onUpdateTask(task.id, {

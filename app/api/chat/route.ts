@@ -53,6 +53,7 @@ import {
   computeMyDayLiveTelemetry,
   formatDurationCompact,
   formatTime12h,
+  isTaskDoneStatus,
   makeBlockId,
   minutesToTimeString,
   normalizeTimeString,
@@ -2039,6 +2040,20 @@ ${serializedBoard || "(No tasks currently on the board)"}${qaSubmissionDirective
                 ...(next.custom_properties || {}),
                 subtasks: nextSubs,
               };
+
+              // Auto-sync parent task completion when subtasks change (unless caller explicitly set status)
+              if (u.status === undefined && nextSubs.length > 0) {
+                const completedCount = nextSubs.filter((s) => s.completed).length;
+                const allDone = completedCount === nextSubs.length;
+                const wasDone = isTaskDoneStatus(next);
+                if (allDone && !wasDone) {
+                  next.status = "Done";
+                  next.completed_at = nowISO;
+                } else if (!allDone && wasDone) {
+                  next.status = completedCount > 0 ? "In Progress" : "To Do";
+                  next.completed_at = null;
+                }
+              }
             }
 
             workingTasks[idx] = next;

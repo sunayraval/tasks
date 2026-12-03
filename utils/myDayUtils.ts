@@ -1,4 +1,10 @@
-import { MyDayBlock, MyDaySchedule, TaskItem } from "@/types/taskit";
+import {
+  CustomOptionItem,
+  MyDayBlock,
+  MyDaySchedule,
+  SubTask,
+  TaskItem,
+} from "@/types/taskit";
 
 export interface EnrichedMyDayBlock extends MyDayBlock {
   index: number;
@@ -192,6 +198,73 @@ export function getLocalDateYMD(date = new Date()): string {
   const m = String(date.getMonth() + 1).padStart(2, "0");
   const d = String(date.getDate()).padStart(2, "0");
   return `${y}-${m}-${d}`;
+}
+
+/**
+ * Formats an ISO due_date string into a local YYYY-MM-DD string for <input type="date">
+ * without UTC timezone shift (so 23:59 local time never jumps to the next day).
+ */
+export function formatDueDateInputValue(dueDateISO: string | null | undefined): string {
+  if (!dueDateISO) return "";
+  const parsed = new Date(dueDateISO);
+  if (isNaN(parsed.getTime())) return "";
+  return getLocalDateYMD(parsed);
+}
+
+/**
+ * Computes automatic parent task status & completed_at updates when subtasks change:
+ * - If all subtasks are checked (and >= 1 subtask exists), marks the parent task Done.
+ * - If a task was Done and at least one subtask becomes unchecked, reopens the parent task.
+ */
+export function computeSubtaskAutoStatusUpdate(
+  task: TaskItem,
+  nextSubtasks: SubTask[],
+  statusOptions?: CustomOptionItem[]
+): Partial<Pick<TaskItem, "status" | "completed_at">> {
+  if (nextSubtasks.length === 0) return {};
+
+  const completedCount = nextSubtasks.filter((st) => st.completed).length;
+  const allDone = completedCount === nextSubtasks.length;
+  const wasDone = isTaskDoneStatus(task);
+
+  const doneLabel =
+    statusOptions?.find((s) => {
+      const l = s.label.toLowerCase().trim();
+      return l === "done" || l === "completed";
+    })?.label || "Done";
+
+  const inProgressLabel =
+    statusOptions?.find((s) => {
+      const l = s.label.toLowerCase().trim();
+      return (
+        l === "in progress" ||
+        l === "in_progress" ||
+        l === "doing" ||
+        l === "working"
+      );
+    })?.label || "In Progress";
+
+  const todoLabel =
+    statusOptions?.find((s) => {
+      const l = s.label.toLowerCase().trim();
+      return l !== "done" && l !== "completed";
+    })?.label || "To Do";
+
+  if (allDone && !wasDone) {
+    return {
+      status: doneLabel,
+      completed_at: new Date().toISOString(),
+    };
+  }
+
+  if (!allDone && wasDone) {
+    return {
+      status: completedCount > 0 ? inProgressLabel : todoLabel,
+      completed_at: null,
+    };
+  }
+
+  return {};
 }
 
 export function isTaskDoneStatus(task: TaskItem | null | undefined): boolean {

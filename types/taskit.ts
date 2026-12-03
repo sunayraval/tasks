@@ -247,6 +247,7 @@ export interface WorkspaceConfig {
   brandName: string;
   brandBadge: string;
   showCompletedTasks?: boolean;
+  tasksViewMode?: "table" | "checklist";
   aiProvider?: AIProvider;
   nvidiaApiKey?: string | null;
   geminiApiKey?: string | null;
@@ -776,6 +777,7 @@ export const DEFAULT_WORKSPACE_CONFIG: WorkspaceConfig = {
     { id: "#Lab", label: "#Lab", color: "emerald" },
   ],
   showCompletedTasks: false,
+  tasksViewMode: "table",
   aiProvider: "nvidia",
   nvidiaApiKey: null,
   geminiApiKey: null,
@@ -846,6 +848,7 @@ export function getWorkspaceConfig(profile: UserProfile): WorkspaceConfig {
       typeof raw.showCompletedTasks === "boolean"
         ? raw.showCompletedTasks
         : false,
+    tasksViewMode: raw.tasksViewMode === "checklist" ? "checklist" : "table",
     aiProvider: resolvedProvider,
     nvidiaApiKey,
     geminiApiKey,

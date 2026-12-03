@@ -46,6 +46,47 @@ function makeLocalId(prefix = "id"): string {
     .slice(2, 6)}`;
 }
 
+function syncMilestoneStatusFromCheckpoints(
+  milestone: JourneyMilestone,
+  nextCheckpoints: JourneyCheckpoint[],
+  nowISO: string
+): JourneyMilestone {
+  if (nextCheckpoints.length === 0) {
+    return { ...milestone, checkpoints: nextCheckpoints };
+  }
+  const completedCount = nextCheckpoints.filter((cp) => cp.completed).length;
+  const allCompleted = completedCount === nextCheckpoints.length;
+
+  if (allCompleted) {
+    return {
+      ...milestone,
+      checkpoints: nextCheckpoints,
+      status: "completed",
+      completedAt: milestone.completedAt || nowISO,
+    };
+  }
+
+  if (milestone.status === "completed") {
+    return {
+      ...milestone,
+      checkpoints: nextCheckpoints,
+      status: completedCount > 0 ? "in_progress" : "upcoming",
+      completedAt: null,
+    };
+  }
+
+  if (completedCount > 0 && milestone.status === "upcoming") {
+    return {
+      ...milestone,
+      checkpoints: nextCheckpoints,
+      status: "in_progress",
+      completedAt: null,
+    };
+  }
+
+  return { ...milestone, checkpoints: nextCheckpoints };
+}
+
 function findMilestoneIndex(
   milestones: JourneyMilestone[],
   targetIdOrTitle: string
@@ -188,10 +229,23 @@ function applyOperationToRoadmap(
     }
     if (u.toggleCheckpointTitle) {
       const qLower = u.toggleCheckpointTitle.trim().toLowerCase();
-      target.checkpoints = target.checkpoints.map((cp) =>
+      const toggledCps = target.checkpoints.map((cp) =>
         cp.title.toLowerCase().includes(qLower)
           ? { ...cp, completed: !cp.completed }
           : cp
+      );
+      if (!u.status) {
+        Object.assign(
+          target,
+          syncMilestoneStatusFromCheckpoints(target, toggledCps, nowISO)
+        );
+      } else {
+        target.checkpoints = toggledCps;
+      }
+    } else if (u.replaceCheckpoints && u.replaceCheckpoints.length > 0 && !u.status) {
+      Object.assign(
+        target,
+        syncMilestoneStatusFromCheckpoints(target, target.checkpoints, nowISO)
       );
     }
 
@@ -623,6 +677,10 @@ export const MyJourneyView: React.FC<MyJourneyViewProps> = ({
           ...m,
           status: nextStatus,
           completedAt: nextStatus === "completed" ? nowISO : null,
+          checkpoints:
+            nextStatus === "completed"
+              ? m.checkpoints.map((cp) => ({ ...cp, completed: true }))
+              : m.checkpoints,
         };
       }),
       updatedAt: nowISO,
@@ -639,6 +697,10 @@ export const MyJourneyView: React.FC<MyJourneyViewProps> = ({
               ...m,
               status,
               completedAt: status === "completed" ? nowISO : null,
+              checkpoints:
+                status === "completed"
+                  ? m.checkpoints.map((cp) => ({ ...cp, completed: true }))
+                  : m.checkpoints,
             }
           : m
       ),
@@ -676,6 +738,7 @@ export const MyJourneyView: React.FC<MyJourneyViewProps> = ({
   };
 
   const handleToggleCheckpoint = (milestoneId: string, checkpointId: string) => {
+    const nowISO = new Date().toISOString();
     updateActiveJourney((curr) => ({
       ...curr,
       milestones: curr.milestones.map((m) => {
@@ -683,42 +746,38 @@ export const MyJourneyView: React.FC<MyJourneyViewProps> = ({
         const nextCps = m.checkpoints.map((cp) =>
           cp.id === checkpointId ? { ...cp, completed: !cp.completed } : cp
         );
-        return { ...m, checkpoints: nextCps };
+        return syncMilestoneStatusFromCheckpoints(m, nextCps, nowISO);
       }),
-      updatedAt: new Date().toISOString(),
+      updatedAt: nowISO,
     }));
   };
 
   const handleAddCheckpoint = (milestoneId: string, title: string) => {
+    const nowISO = new Date().toISOString();
     updateActiveJourney((curr) => ({
       ...curr,
-      milestones: curr.milestones.map((m) =>
-        m.id === milestoneId
-          ? {
-              ...m,
-              checkpoints: [
-                ...m.checkpoints,
-                { id: makeLocalId("cp"), title, completed: false },
-              ],
-            }
-          : m
-      ),
-      updatedAt: new Date().toISOString(),
+      milestones: curr.milestones.map((m) => {
+        if (m.id !== milestoneId) return m;
+        const nextCps = [
+          ...m.checkpoints,
+          { id: makeLocalId("cp"), title, completed: false },
+        ];
+        return syncMilestoneStatusFromCheckpoints(m, nextCps, nowISO);
+      }),
+      updatedAt: nowISO,
     }));
   };
 
   const handleDeleteCheckpoint = (milestoneId: string, checkpointId: string) => {
+    const nowISO = new Date().toISOString();
     updateActiveJourney((curr) => ({
       ...curr,
-      milestones: curr.milestones.map((m) =>
-        m.id === milestoneId
-          ? {
-              ...m,
-              checkpoints: m.checkpoints.filter((cp) => cp.id !== checkpointId),
-            }
-          : m
-      ),
-      updatedAt: new Date().toISOString(),
+      milestones: curr.milestones.map((m) => {
+        if (m.id !== milestoneId) return m;
+        const nextCps = m.checkpoints.filter((cp) => cp.id !== checkpointId);
+        return syncMilestoneStatusFromCheckpoints(m, nextCps, nowISO);
+      }),
+      updatedAt: nowISO,
     }));
   };
 
