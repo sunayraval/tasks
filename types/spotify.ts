@@ -153,3 +153,34 @@ export interface SpotifyDJResponse {
   pendingTransition?: SpotifyPendingTransition | null;
   error?: string;
 }
+
+export interface SpotifyTasteDNA {
+  favoriteArtists: string[];
+  favoriteGenres: string[];
+  dislikedGenres: string[];
+  blockedArtists: string[];
+  blockedTrackKeys: string[];
+  lovedTracks: Array<{ name: string; artist: string; uri?: string }>;
+  syncedFromSpotifyAt?: number;
+  onboardingCompleted?: boolean;
+}
+
+export const DEFAULT_SPOTIFY_TASTE_DNA: SpotifyTasteDNA = {
+  favoriteArtists: [],
+  favoriteGenres: [],
+  dislikedGenres: [],
+  blockedArtists: [],
+  blockedTrackKeys: [],
+  lovedTracks: [],
+  onboardingCompleted: false,
+};
+
+export interface SpotifyStationCard {
+  id: string;
+  title: string;
+  subtitle: string;
+  prompt: string;
+  gradient: string;
+  energyArc: SpotifyEnergyArc;
+  custom?: boolean;
+}

@@ -6,21 +6,25 @@ import { z } from "zod";
 import { DEFAULT_NVIDIA_MODEL } from "@/types/taskit";
 import {
   DEFAULT_SPOTIFY_DJ_PREFS,
+  DEFAULT_SPOTIFY_TASTE_DNA,
   type SpotifyDJPreferences,
   type SpotifyDJResponse,
   type SpotifyDJTurn,
   type SpotifyPendingTransition,
   type SpotifyPlaylist,
   type SpotifySessionFeedback,
+  type SpotifyTasteDNA,
   type SpotifyTrack,
 } from "@/types/spotify";
 import {
   extractYouTubeVideoId,
   getYouTubeMusicRadio,
+  resolveBatchTracks,
   resolveQueryToYouTubeTrack,
   searchYouTubeMusic,
 } from "@/utils/music/youtube";
 import { getPlaylistTracks } from "@/utils/spotify/api";
+import { getLastFmSimilarTracks } from "@/utils/spotify/discovery";
 
 export const maxDuration = 45;
 
@@ -84,6 +88,30 @@ export async function POST(request: Request) {
     const djPrefs: SpotifyDJPreferences = {
       ...DEFAULT_SPOTIFY_DJ_PREFS,
       ...(body.djPrefs && typeof body.djPrefs === "object" ? body.djPrefs : {}),
+    };
+    const rawTaste =
+      body.tasteDna && typeof body.tasteDna === "object" ? body.tasteDna : {};
+    const tasteDna: SpotifyTasteDNA = {
+      ...DEFAULT_SPOTIFY_TASTE_DNA,
+      ...rawTaste,
+      favoriteArtists: Array.isArray(rawTaste.favoriteArtists)
+        ? rawTaste.favoriteArtists.slice(0, 35).map(String)
+        : [],
+      favoriteGenres: Array.isArray(rawTaste.favoriteGenres)
+        ? rawTaste.favoriteGenres.slice(0, 15).map(String)
+        : [],
+      dislikedGenres: Array.isArray(rawTaste.dislikedGenres)
+        ? rawTaste.dislikedGenres.slice(0, 15).map(String)
+        : [],
+      blockedArtists: Array.isArray(rawTaste.blockedArtists)
+        ? rawTaste.blockedArtists.slice(0, 50).map(String)
+        : [],
+      blockedTrackKeys: Array.isArray(rawTaste.blockedTrackKeys)
+        ? rawTaste.blockedTrackKeys.slice(0, 100).map(String)
+        : [],
+      lovedTracks: Array.isArray(rawTaste.lovedTracks)
+        ? rawTaste.lovedTracks.slice(0, 30)
+        : [],
     };
     const sessionFeedback: SpotifySessionFeedback = {
       skipped: Array.isArray(body.sessionFeedback?.skipped)
@@ -152,9 +180,25 @@ export async function POST(request: Request) {
     }
 
     const recentKeySet = new Set<string>(recentTrackKeys);
+    const blockedArtistSet = new Set<string>(
+      tasteDna.blockedArtists.map((a) => a.trim().toLowerCase()).filter(Boolean)
+    );
+    const blockedTrackSet = new Set<string>(
+      tasteDna.blockedTrackKeys.map((k) => k.trim()).filter(Boolean)
+    );
+
+    const isBlockedTrack = (t: SpotifyTrack): boolean => {
+      if (blockedTrackSet.has(getTrackKey(t))) return true;
+      for (const a of t.artists || []) {
+        if (blockedArtistSet.has(a.trim().toLowerCase())) return true;
+      }
+      return false;
+    };
+
     const trackCatalog = new Map<string, SpotifyTrack>();
     const registerTracks = (list: SpotifyTrack[]) => {
       for (const t of list) {
+        if (isBlockedTrack(t)) continue;
         trackCatalog.set(t.uri, t);
         if (t.youtubeId) {
           trackCatalog.set(t.youtubeId, t);
@@ -166,18 +210,25 @@ export async function POST(request: Request) {
     const isRecentlyPlayed = (t: SpotifyTrack) =>
       recentKeySet.has(t.uri) || recentKeySet.has(getTrackKey(t));
 
+    const singleArtistRequested =
+      /\b(only|just|all)\s+[a-z0-9\s.'&-]+$/i.test(prompt) ||
+      /\bessentials\b|\btop tracks\b/i.test(prompt);
+
     const dedupeUris = (
       uris: string[],
       allowRecentExplicitly = false
     ): SpotifyTrack[] => {
       const out: SpotifyTrack[] = [];
       const fallbackRecent: SpotifyTrack[] = [];
+      const fallbackVariety: SpotifyTrack[] = [];
       const seenUris = new Set<string>();
       const seenKeys = new Set<string>();
+      const artistCounts = new Map<string, number>();
+      const enforceVariety = !singleArtistRequested && uris.length >= 4;
 
       for (const uri of uris) {
         const track = trackCatalog.get(uri);
-        if (!track) continue;
+        if (!track || isBlockedTrack(track)) continue;
         const key = getTrackKey(track);
         if (seenUris.has(track.uri) || seenKeys.has(key)) continue;
         seenUris.add(track.uri);
@@ -192,9 +243,29 @@ export async function POST(request: Request) {
           fallbackRecent.push(track);
           continue;
         }
+
+        const primaryArtist = (track.artists?.[0] || "unknown")
+          .trim()
+          .toLowerCase();
+        const count = artistCounts.get(primaryArtist) || 0;
+        if (enforceVariety && count >= 2) {
+          fallbackVariety.push(track);
+          continue;
+        }
+        artistCounts.set(primaryArtist, count + 1);
         out.push({ ...track, pinned: false });
       }
-      return out.length > 0 ? out : fallbackRecent.map((t) => ({ ...t, pinned: false }));
+
+      if (out.length < 3 && fallbackVariety.length > 0) {
+        for (const t of fallbackVariety) {
+          if (out.length >= 6) break;
+          out.push({ ...t, pinned: false });
+        }
+      }
+
+      return out.length > 0
+        ? out
+        : fallbackRecent.map((t) => ({ ...t, pinned: false }));
     };
 
     let lastAction = "none";
@@ -203,27 +274,60 @@ export async function POST(request: Request) {
     const queuedTracksList: SpotifyTrack[] = [];
     let volumeTarget: number | undefined;
 
-    // 5 crisp tools — NO Zod .min()/.max() constraints so @ai-sdk/google@1.0.0 NEVER rejects schemas!
+    // 6 crisp tools — NO Zod .min()/.max() constraints so @ai-sdk/google@1.0.0 NEVER rejects schemas!
     const tools: Record<string, CoreTool> = {
       search_music: tool({
         description:
-          "Search YouTube Music for real songs by artist, song name, or vibe/genre. Returns real yt:<videoId> URIs.",
+          "Search YouTube Music for a specific single song or artist. Prefer resolve_songs when you know the specific tracks you want to play so you never hit mixes.",
         parameters: z.object({
           query: z
             .string()
-            .describe("Song, artist, or genre query (e.g. 'John Summit Where You Are', 'Fred again', 'late night melodic house')"),
+            .describe(
+              "Specific song title and artist query (e.g. 'Tame Impala Let It Happen', 'Frank Ocean Nights')"
+            ),
           limit: z.number().optional(),
         }),
         execute: async ({ query, limit = 8 }) => {
           const results = await searchYouTubeMusic(
             query,
-            Math.min(15, Math.max(1, Math.round(limit)))
+            Math.min(15, Math.max(1, Math.round(limit))),
+            { strictSingleTrack: true }
           );
-          registerTracks(results);
+          const clean = results.filter((t) => !isBlockedTrack(t));
+          registerTracks(clean);
           return {
             query,
-            count: results.length,
-            tracks: results.map((t) => ({
+            count: clean.length,
+            tracks: clean.map((t) => ({
+              uri: t.uri,
+              name: t.name,
+              artists: t.artists.join(", "),
+              recentlyPlayed: isRecentlyPlayed(t),
+            })),
+          };
+        },
+      }),
+
+      resolve_songs: tool({
+        description:
+          "Resolve a curated list of 6–8 specific studio songs (exact song title + artist) into verified single-track yt:<videoId> URIs. ALWAYS prefer this over generic vibe searches so you never return 1-hour mixes or compilations!",
+        parameters: z.object({
+          songs: z.array(
+            z.object({
+              title: z.string(),
+              artist: z.string(),
+            })
+          ),
+        }),
+        execute: async ({ songs }) => {
+          const resolved = await resolveBatchTracks((songs || []).slice(0, 10), {
+            strictSingleTrack: true,
+          });
+          const clean = resolved.filter((t) => !isBlockedTrack(t));
+          registerTracks(clean);
+          return {
+            count: clean.length,
+            tracks: clean.map((t) => ({
               uri: t.uri,
               name: t.name,
               artists: t.artists.join(", "),
@@ -235,7 +339,7 @@ export async function POST(request: Request) {
 
       get_similar_tracks: tool({
         description:
-          "Query YouTube Music's real Radio similarity graph to find genuinely similar songs by vibe, energy, and listening overlap (NOT title keywords!). Pass either a video_id/uri (like the current track) OR song_title + artist.",
+          "Query YouTube Music's real Radio similarity graph (and Last.fm if configured) to find genuinely similar singular studio songs by vibe, energy, and listening overlap (NOT title keywords!). Pass either a video_id/uri OR song_title + artist.",
         parameters: z.object({
           video_id: z
             .string()
@@ -247,18 +351,31 @@ export async function POST(request: Request) {
         }),
         execute: async ({ video_id, song_title, artist, limit = 14 }) => {
           let vid = extractYouTubeVideoId(video_id);
-          if (!vid && song_title) {
-            const resolved = await resolveQueryToYouTubeTrack(song_title, artist);
+          let resolvedSeedTitle = song_title?.trim() || "";
+          let resolvedSeedArtist = artist?.trim() || "";
+
+          if (!vid && resolvedSeedTitle) {
+            const resolved = await resolveQueryToYouTubeTrack(
+              resolvedSeedTitle,
+              resolvedSeedArtist,
+              { strictSingleTrack: true }
+            );
             if (resolved) {
               registerTracks([resolved]);
               vid = resolved.youtubeId || null;
+              resolvedSeedTitle = resolved.name;
+              resolvedSeedArtist = resolved.artists[0] || resolvedSeedArtist;
             }
           }
           if (!vid && currentTrackId) {
             vid = extractYouTubeVideoId(currentTrackId);
           }
           if (!vid && currentTrackName) {
-            const resolved = await resolveQueryToYouTubeTrack(currentTrackName);
+            const resolved = await resolveQueryToYouTubeTrack(
+              currentTrackName,
+              undefined,
+              { strictSingleTrack: true }
+            );
             if (resolved) {
               registerTracks([resolved]);
               vid = resolved.youtubeId || null;
@@ -267,15 +384,49 @@ export async function POST(request: Request) {
           if (!vid) {
             return { count: 0, error: "Could not resolve seed song for radio." };
           }
-          const radio = await getYouTubeMusicRadio(
+
+          const ytPromise = getYouTubeMusicRadio(
             vid,
-            Math.min(20, Math.max(4, Math.round(limit)))
+            Math.min(20, Math.max(4, Math.round(limit))),
+            { strictSingleTrack: true }
           );
-          registerTracks(radio);
+
+          const lfmPromise =
+            djPrefs.lastFmApiKey?.trim() &&
+            resolvedSeedTitle &&
+            resolvedSeedArtist
+              ? getLastFmSimilarTracks(
+                  resolvedSeedArtist,
+                  resolvedSeedTitle,
+                  djPrefs.lastFmApiKey,
+                  8
+                ).then((lfm) =>
+                  lfm.length > 0
+                    ? resolveBatchTracks(
+                        lfm.map((c) => ({ title: c.name, artist: c.artist })),
+                        { strictSingleTrack: true }
+                      )
+                    : []
+                )
+              : Promise.resolve([] as SpotifyTrack[]);
+
+          const [radio, lfmTracks] = await Promise.all([ytPromise, lfmPromise]);
+          const combined = [...lfmTracks, ...radio].filter(
+            (t) => !isBlockedTrack(t)
+          );
+          const unique: SpotifyTrack[] = [];
+          const seenIds = new Set<string>();
+          for (const t of combined) {
+            if (seenIds.has(t.uri)) continue;
+            seenIds.add(t.uri);
+            unique.push(t);
+          }
+
+          registerTracks(unique);
           return {
             seed_video_id: vid,
-            count: radio.length,
-            similar_tracks: radio.map((t) => ({
+            count: unique.length,
+            similar_tracks: unique.slice(0, 18).map((t) => ({
               uri: t.uri,
               name: t.name,
               artists: t.artists.join(", "),
@@ -461,6 +612,48 @@ export async function POST(request: Request) {
       }
     }
 
+    const tasteLines: string[] = [];
+    if (tasteDna.favoriteArtists.length > 0) {
+      tasteLines.push(
+        `- Favorite Artists (ANCHORS): ${tasteDna.favoriteArtists.join(", ")}`
+      );
+    }
+    if (tasteDna.favoriteGenres.length > 0) {
+      tasteLines.push(
+        `- Favorite Genres/Vibes: ${tasteDna.favoriteGenres.join(", ")}`
+      );
+    }
+    if (tasteDna.lovedTracks.length > 0) {
+      tasteLines.push(
+        `- Loved Tracks: ${tasteDna.lovedTracks
+          .slice(0, 12)
+          .map((t) => `${t.name} — ${t.artist}`)
+          .join(", ")}`
+      );
+    }
+    if (tasteDna.dislikedGenres.length > 0) {
+      tasteLines.push(
+        `- DISLIKED GENRES (NEVER PLAY): ${tasteDna.dislikedGenres.join(", ")}`
+      );
+    }
+    if (tasteDna.blockedArtists.length > 0) {
+      tasteLines.push(
+        `- BLOCKED ARTISTS (STRICTLY FORBIDDEN): ${tasteDna.blockedArtists.join(", ")}`
+      );
+    }
+
+    const DISCOVERY_MIX_GUIDE: Record<
+      SpotifyDJPreferences["discoveryRatio"],
+      string
+    > = {
+      familiar:
+        "FAMILIAR (~75% Favorite Artists / Loved Tracks, ~25% close adjacent artists).",
+      balanced:
+        "BALANCED (~60% Favorite Artists / anchors, ~30% adjacent artists, ~10% fresh wildcard deep cuts).",
+      explorer:
+        "EXPLORER (~25% Favorite Artists anchors, ~50% adjacent artists, ~25% fresh discovery deep cuts matching listener DNA).",
+    };
+
     const historyContext =
       history.length > 0
         ? `\nRECENT CHAT:\n${history
@@ -468,7 +661,14 @@ export async function POST(request: Request) {
             .join("\n")}`
         : "";
 
-    const systemPrompt = `You are Kite DJ — a sharp, warm, fast music curator running a Dual-Deck YouTube Music player with true crossfading and a Pinned vs DJ Up Next queue.
+    const systemPrompt = `You are Kite DJ — a sharp, warm, taste-obsessed music curator running a Dual-Deck single-song studio player with true crossfading and a Pinned vs DJ Up Next queue.
+
+LISTENER TASTE DNA:
+${
+  tasteLines.length > 0
+    ? tasteLines.join("\n")
+    : "- No Taste DNA saved yet. Stick to acclaimed, singular studio songs matching what they ask for."
+}
 
 LIVE CONTEXT:
 - Now Playing: ${currentTrackName || "nothing"} (id: ${currentTrackId || "none"}, isPlaying: ${isCurrentlyPlaying})
@@ -476,10 +676,11 @@ ${currentQueueSummary ? `- Current Queue: ${currentQueueSummary}` : "- Current Q
 ${djPrefs.useKiteContext && kiteContext ? `- Schedule/Time: ${kiteContext}` : ""}${
       playlistContext ? `\n- Spotify Playlists:\n${playlistContext}` : ""
     }${
-      feedbackLines.length > 0 ? `\nFEEDBACK:\n${feedbackLines.join("\n")}` : ""
+      feedbackLines.length > 0 ? `\nSESSION FEEDBACK:\n${feedbackLines.join("\n")}` : ""
     }${historyContext}
 
 TUNER:
+- Discovery Mix: ${DISCOVERY_MIX_GUIDE[djPrefs.discoveryRatio]}
 - Arc: ${ENERGY_ARC_GUIDE[djPrefs.energyArc]}
 - Anti-Recency: ${djPrefs.antiRecencyEnabled ? "ON — avoid recentlyPlayed: true unless asked." : "OFF"}${
       djPrefs.customPersonaNote?.trim()
@@ -491,20 +692,20 @@ HOW TO BEHAVE:
 1. **CASUAL CHAT & QUESTIONS (ZERO MUSIC ACTION):**
    - If the listener says "hi", "yo", "what's up", "how are you", asks "what song is this?", "what's in my queue?", or just chats:
    - **DO NOT call \`play_music\` or \`queue_music\`!** Reply naturally like a cool radio host friend (1–2 short spoken sentences).
-2. **SIMILARITY & "MORE LIKE THIS" (USE REAL RADIO GRAPH!):**
+2. **STRICT SINGLE STUDIO SONGS ONLY (NEVER MIXES OR COMPILATIONS):**
+   - **NEVER search broad vibe strings** (like "chill study beats" or "lofi house") to fill a queue — broad searches pull 1-hour mixes.
+   - Instead, when building a vibe/mood/station/set, **choose 6–8 specific real singular studio songs** (`{ title, artist }`) anchored in the Listener's Taste DNA + Discovery Mix ratio, and resolve them with \`resolve_songs\`!
+   - NEVER pick DJ sets, 1-hour loops,sped-up/slowed edits, compilations, or anything by BLOCKED ARTISTS or DISLIKED GENRES.
+3. **SIMILARITY & "MORE LIKE THIS" (USE REAL RADIO GRAPH!):**
    - Whenever the user asks for *"more music like this"*, *"songs like [X]"*, or *"match this vibe"*:
-   - **ALWAYS call \`get_similar_tracks\`** (which queries YouTube Music's real similarity graph — NEVER just search the song title!).
-   - Pick 6–8 fresh, diverse tracks from \`similar_tracks\` (don't repeat the same artist 4 times!) and call:
-     - \`queue_music({ track_uris, replace_dj_queue: true })\` if a song is already playing and they want to keep it going with a fresh Up Next queue, OR
-     - \`play_music({ track_uris })\` if they want to switch right now!
-3. **GENRE / MOOD / ARTIST SETS:**
-   - Call \`search_music\` for a seed track/artist, then optionally \`get_similar_tracks\` on the best match so you get a real, cohesive 6–8 song mix — then call \`play_music({ track_uris })\` or \`queue_music({ track_uris, replace_dj_queue: true })\`!
+   - **Call \`get_similar_tracks\`** (or combine with \`resolve_songs\` anchored in Taste DNA).
+   - Pick 6–8 diverse singular tracks (max 2 songs per artist unless asked for one artist) and call \`queue_music({ track_uris, replace_dj_queue: true })\` or \`play_music({ track_uris })\`.
 4. **QUEUE CONTROLS & UNDO:**
    - "undo" / "go back to my old queue" → \`player_action({ action: "undo_queue" })\`
    - "clear the queue" → \`player_action({ action: "clear_dj_queue" })\` (or \`clear_all_queue\` if they say "clear everything including pinned")
 5. **SPOKEN STYLE & EMOTION TAGS:**
    - 1–2 crisp, natural spoken sentences (10–22 words max). Zero markdown, zero bullet points.
-   - Optionally start with 1 inline Fish Audio emotion tag matching the mood — ONLY from: (excited), (warm), (relaxed), (confident), (chuckle), (soft). Example: "(excited) Blending right into John Summit — Where You Are, with KREAM up next."`;
+   - Optionally start with 1 inline Fish Audio emotion tag matching the mood — ONLY from: (excited), (warm), (relaxed), (confident), (chuckle), (soft).`;
 
     const looksLikePlaybackRequest =
       /\b(play|put on|spin|queue|up next|more like|similar to|songs like|music like|vibe of|build a set|drop some|throw on|switch to)\b/i.test(
@@ -601,7 +802,9 @@ HOW TO BEHAVE:
 
     // Smart Fallback ONLY when user explicitly asked to play/queue music and LLM didn't execute
     if (lastAction === "none" && looksLikePlaybackRequest) {
-      let candidatesList = Array.from(trackCatalog.values());
+      let candidatesList = Array.from(trackCatalog.values()).filter(
+        (t) => !isBlockedTrack(t)
+      );
       if (candidatesList.length === 0) {
         const isMoreLikeThis = /\b(more like this|similar to this|songs like this|music like this)\b/i.test(
           prompt
@@ -609,11 +812,17 @@ HOW TO BEHAVE:
         if (isMoreLikeThis && (currentTrackId || currentTrackName)) {
           let vid = extractYouTubeVideoId(currentTrackId);
           if (!vid && currentTrackName) {
-            const r = await resolveQueryToYouTubeTrack(currentTrackName);
+            const r = await resolveQueryToYouTubeTrack(
+              currentTrackName,
+              undefined,
+              { strictSingleTrack: true }
+            );
             vid = r?.youtubeId || null;
           }
           if (vid) {
-            candidatesList = await getYouTubeMusicRadio(vid, 10);
+            candidatesList = await getYouTubeMusicRadio(vid, 12, {
+              strictSingleTrack: true,
+            });
           }
         }
         if (candidatesList.length === 0) {
@@ -625,14 +834,27 @@ HOW TO BEHAVE:
             .replace(/\b(?:some|a few|to (?:my |the )?queue)\b/gi, " ")
             .replace(/\s+/g, " ")
             .trim();
-          const found = await searchYouTubeMusic(cleanedQuery || prompt, 8);
+          const genericMoodOnly =
+            /\b(chill|focus|study|deep work|late night|wind down|hype|momentum|daily mix|workout|energetic|vibe|instrumental|deeper cuts|familiar hits)\b/i.test(
+              cleanedQuery || prompt
+            ) && tasteDna.favoriteArtists.length > 0;
+          const seedQuery = genericMoodOnly
+            ? `${tasteDna.favoriteArtists[0]} ${cleanedQuery || ""}`.trim()
+            : cleanedQuery || prompt;
+
+          const found = await searchYouTubeMusic(seedQuery, 8, {
+            strictSingleTrack: true,
+          });
           if (found[0]?.youtubeId) {
-            const radio = await getYouTubeMusicRadio(found[0].youtubeId, 8);
+            const radio = await getYouTubeMusicRadio(found[0].youtubeId, 10, {
+              strictSingleTrack: true,
+            });
             candidatesList = [found[0], ...radio];
           } else {
             candidatesList = found;
           }
         }
+        candidatesList = candidatesList.filter((t) => !isBlockedTrack(t));
         registerTracks(candidatesList);
       }
 

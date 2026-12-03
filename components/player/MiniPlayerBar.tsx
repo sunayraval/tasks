@@ -11,6 +11,8 @@ import {
   Play,
   SkipBack,
   SkipForward,
+  ThumbsDown,
+  ThumbsUp,
 } from "lucide-react";
 
 interface MiniPlayerBarProps {
@@ -23,6 +25,7 @@ export const MiniPlayerBar: React.FC<MiniPlayerBarProps> = React.memo(
     const {
       isConnected,
       playback,
+      likedTrackIds,
       handsFreeEnabled,
       setHandsFreeEnabled,
       voiceSupported,
@@ -31,7 +34,11 @@ export const MiniPlayerBar: React.FC<MiniPlayerBarProps> = React.memo(
       togglePlayPause,
       skipNext,
       skipPrev,
+      loveTrack,
+      dislikeAndBlockTrack,
     } = useSpotify();
+
+    const isLiked = Boolean(playback.track?.id && likedTrackIds[playback.track.id]);
 
     // Hide on the full my player tab or when disconnected with nothing active
     if (!isConnected || activeTab === "player") return null;
@@ -77,6 +84,34 @@ export const MiniPlayerBar: React.FC<MiniPlayerBarProps> = React.memo(
 
         {/* Transport Controls */}
         <div className="flex items-center gap-1 shrink-0">
+          {playback.track && (
+            <>
+              <button
+                type="button"
+                onClick={() => playback.track && loveTrack(playback.track)}
+                className={`rounded-lg p-1.5 transition-colors ${
+                  isLiked
+                    ? "text-emerald-300 bg-emerald-500/15"
+                    : "text-white/55 hover:text-emerald-300 hover:bg-white/10"
+                }`}
+                title="Love track & train Taste DNA"
+                aria-label="Love track"
+              >
+                <ThumbsUp className="w-3.5 h-3.5" />
+              </button>
+              <button
+                type="button"
+                onClick={() =>
+                  playback.track && void dislikeAndBlockTrack(playback.track, false)
+                }
+                className="rounded-lg p-1.5 text-white/55 hover:text-rose-300 hover:bg-rose-500/15 transition-colors"
+                title="Skip & don't replay"
+                aria-label="Dislike and skip track"
+              >
+                <ThumbsDown className="w-3.5 h-3.5" />
+              </button>
+            </>
+          )}
           <button
             type="button"
             onClick={skipPrev}

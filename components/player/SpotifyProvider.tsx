@@ -11,6 +11,7 @@ import React, {
 import {
   DEFAULT_NVIDIA_MODEL,
   DEFAULT_SPOTIFY_DJ_PREFS,
+  DEFAULT_SPOTIFY_TASTE_DNA,
   SpotifyAuthState,
   SpotifyDevice,
   SpotifyDJPreferences,
@@ -20,6 +21,8 @@ import {
   SpotifyPlaybackSnapshot,
   SpotifyPlaylist,
   SpotifySessionFeedback,
+  SpotifyStationCard,
+  SpotifyTasteDNA,
   SpotifyTrack,
   WorkspaceConfig,
 } from "@/types/taskit";
@@ -31,8 +34,12 @@ import {
   startSpotifyPKCELogin,
 } from "@/utils/spotify/auth";
 import {
+  getLikedTracks,
   getPlaylistTracks,
+  getRecentlyPlayedTracks,
   getUserPlaylists,
+  getUserTopArtists,
+  getUserTopTracks,
   removeSpotifyTrack,
   saveSpotifyTrack,
 } from "@/utils/spotify/api";
@@ -118,10 +125,29 @@ interface SpotifyContextValue {
   cycleRepeat: () => Promise<void>;
   selectDevice: (deviceId: string) => Promise<void>;
   executeDJCommand: (prompt: string) => Promise<SpotifyDJResponse>;
+  // Taste DNA & Custom Stations
+  tasteDna: SpotifyTasteDNA;
+  syncingTaste: boolean;
+  customStations: SpotifyStationCard[];
+  updateTasteDna: (
+    updater:
+      | Partial<SpotifyTasteDNA>
+      | ((prev: SpotifyTasteDNA) => SpotifyTasteDNA)
+  ) => void;
+  syncTasteFromSpotify: () => Promise<void>;
+  loveTrack: (track: SpotifyTrack) => void;
+  dislikeAndBlockTrack: (track: SpotifyTrack, blockArtist?: boolean) => Promise<void>;
+  unblockArtist: (artist: string) => void;
+  addCustomStation: (
+    station: Omit<SpotifyStationCard, "id" | "custom">
+  ) => void;
+  deleteCustomStation: (id: string) => void;
 }
 
 const QUEUE_STORAGE_KEY = "kite_dual_deck_queue_v1";
 const LIKED_STORAGE_KEY = "kite_dual_deck_liked_v1";
+const TASTE_DNA_STORAGE_KEY = "kite_taste_dna_v1";
+const CUSTOM_STATIONS_STORAGE_KEY = "kite_custom_stations_v1";
 
 const DEFAULT_PLAYBACK: SpotifyPlaybackSnapshot = {
   isPlaying: false,
@@ -239,6 +265,88 @@ export const SpotifyProvider: React.FC<SpotifyProviderProps> = ({
   const [sessionFeedback, setSessionFeedback] = useState<SpotifySessionFeedback>(
     { skipped: [], liked: [], completed: [] }
   );
+  const [tasteDna, setTasteDna] = useState<SpotifyTasteDNA>(
+    DEFAULT_SPOTIFY_TASTE_DNA
+  );
+  const [syncingTaste, setSyncingTaste] = useState(false);
+  const [customStations, setCustomStations] = useState<SpotifyStationCard[]>(
+    []
+  );
+
+  const tasteDnaRef = useRef(tasteDna);
+  tasteDnaRef.current = tasteDna;
+
+  useEffect(() => {
+    try {
+      const savedDna = localStorage.getItem(TASTE_DNA_STORAGE_KEY);
+      if (savedDna) {
+        const parsed = JSON.parse(savedDna);
+        if (parsed && typeof parsed === "object") {
+          setTasteDna({ ...DEFAULT_SPOTIFY_TASTE_DNA, ...parsed });
+        }
+      }
+      const savedStations = localStorage.getItem(CUSTOM_STATIONS_STORAGE_KEY);
+      if (savedStations) {
+        const parsed = JSON.parse(savedStations);
+        if (Array.isArray(parsed)) {
+          setCustomStations(parsed);
+        }
+      }
+    } catch {
+      // ignore invalid storage
+    }
+  }, []);
+
+  const updateTasteDna = useCallback(
+    (
+      updater:
+        | Partial<SpotifyTasteDNA>
+        | ((prev: SpotifyTasteDNA) => SpotifyTasteDNA)
+    ) => {
+      setTasteDna((prev) => {
+        const next =
+          typeof updater === "function"
+            ? updater(prev)
+            : { ...prev, ...updater };
+        try {
+          localStorage.setItem(TASTE_DNA_STORAGE_KEY, JSON.stringify(next));
+        } catch {}
+        return next;
+      });
+    },
+    []
+  );
+
+  const addCustomStation = useCallback(
+    (station: Omit<SpotifyStationCard, "id" | "custom">) => {
+      const created: SpotifyStationCard = {
+        ...station,
+        id: `station_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+        custom: true,
+      };
+      setCustomStations((prev) => {
+        const next = [created, ...prev].slice(0, 12);
+        try {
+          localStorage.setItem(
+            CUSTOM_STATIONS_STORAGE_KEY,
+            JSON.stringify(next)
+          );
+        } catch {}
+        return next;
+      });
+    },
+    []
+  );
+
+  const deleteCustomStation = useCallback((id: string) => {
+    setCustomStations((prev) => {
+      const next = prev.filter((s) => s.id !== id);
+      try {
+        localStorage.setItem(CUSTOM_STATIONS_STORAGE_KEY, JSON.stringify(next));
+      } catch {}
+      return next;
+    });
+  }, []);
 
   const djPrefs: SpotifyDJPreferences = {
     ...DEFAULT_SPOTIFY_DJ_PREFS,
@@ -572,9 +680,20 @@ export const SpotifyProvider: React.FC<SpotifyProviderProps> = ({
           getTrackKey(seed),
           ...queueRef.current.map(getTrackKey),
           ...recentPlayedKeysRef.current.slice(-20),
+          ...tasteDnaRef.current.blockedTrackKeys,
         ]);
+        const blockedArtists = new Set(
+          tasteDnaRef.current.blockedArtists
+            .map((a) => a.trim().toLowerCase())
+            .filter(Boolean)
+        );
         const fresh = radioTracks
-          .filter((t) => !existingKeys.has(getTrackKey(t)))
+          .filter((t) => {
+            if (existingKeys.has(getTrackKey(t))) return false;
+            return !t.artists.some((a) =>
+              blockedArtists.has(a.trim().toLowerCase())
+            );
+          })
           .slice(0, 6)
           .map((t) => ({ ...t, pinned: false }));
         if (fresh.length > 0) {
@@ -1297,6 +1416,223 @@ export const SpotifyProvider: React.FC<SpotifyProviderProps> = ({
     await advanceToNextQueueTrack(true);
   }, [advanceToNextQueueTrack]);
 
+  const loveTrack = useCallback(
+    (track: SpotifyTrack) => {
+      if (!track) return;
+      if (!likedTrackIds[track.id]) {
+        void toggleLikeTrack(track.id, track.name);
+      }
+      const primaryArtist = (track.artists?.[0] || "").trim();
+      const key = getTrackKey(track);
+      updateTasteDna((prev) => {
+        const nextArtists = primaryArtist
+          ? [
+              primaryArtist,
+              ...prev.favoriteArtists.filter(
+                (a) => a.toLowerCase() !== primaryArtist.toLowerCase()
+              ),
+            ].slice(0, 35)
+          : prev.favoriteArtists;
+        const nextLoved = [
+          { name: track.name, artist: primaryArtist, uri: track.uri },
+          ...prev.lovedTracks.filter(
+            (t) =>
+              !(
+                t.name.toLowerCase() === track.name.toLowerCase() &&
+                t.artist.toLowerCase() === primaryArtist.toLowerCase()
+              )
+          ),
+        ].slice(0, 40);
+        return {
+          ...prev,
+          favoriteArtists: nextArtists,
+          lovedTracks: nextLoved,
+          blockedTrackKeys: prev.blockedTrackKeys.filter((k) => k !== key),
+          blockedArtists: primaryArtist
+            ? prev.blockedArtists.filter(
+                (a) => a.toLowerCase() !== primaryArtist.toLowerCase()
+              )
+            : prev.blockedArtists,
+          onboardingCompleted: true,
+        };
+      });
+      setSessionFeedback((prev) => ({
+        ...prev,
+        liked: [
+          ...prev.liked.slice(-7),
+          { name: track.name, artists: track.artists.join(", ") },
+        ],
+      }));
+      onShowToast(`Loved "${track.name}" — Taste DNA updated`);
+    },
+    [likedTrackIds, toggleLikeTrack, updateTasteDna, onShowToast]
+  );
+
+  const dislikeAndBlockTrack = useCallback(
+    async (track: SpotifyTrack, blockArtist = false) => {
+      if (!track) return;
+      const key = getTrackKey(track);
+      const primaryArtist = (track.artists?.[0] || "").trim();
+      updateTasteDna((prev) => ({
+        ...prev,
+        blockedTrackKeys: [
+          key,
+          ...prev.blockedTrackKeys.filter((k) => k !== key),
+        ].slice(0, 120),
+        blockedArtists:
+          blockArtist && primaryArtist
+            ? [
+                primaryArtist,
+                ...prev.blockedArtists.filter(
+                  (a) => a.toLowerCase() !== primaryArtist.toLowerCase()
+                ),
+              ].slice(0, 50)
+            : prev.blockedArtists,
+        favoriteArtists:
+          blockArtist && primaryArtist
+            ? prev.favoriteArtists.filter(
+                (a) => a.toLowerCase() !== primaryArtist.toLowerCase()
+              )
+            : prev.favoriteArtists,
+      }));
+      setSessionFeedback((prev) => ({
+        ...prev,
+        skipped: [
+          ...prev.skipped.slice(-7),
+          { name: track.name, artists: track.artists.join(", ") },
+        ],
+      }));
+      // Remove matching tracks or blocked artist from upcoming queue immediately
+      const blockedArtistLower = blockArtist ? primaryArtist.toLowerCase() : "";
+      setQueue((prev) =>
+        prev.filter((q) => {
+          if (getTrackKey(q) === key) return false;
+          if (
+            blockedArtistLower &&
+            q.artists.some((a) => a.toLowerCase() === blockedArtistLower)
+          ) {
+            return false;
+          }
+          return true;
+        })
+      );
+      if (
+        playbackRef.current.track &&
+        getTrackKey(playbackRef.current.track) === key
+      ) {
+        await skipNext();
+      }
+      onShowToast(
+        blockArtist && primaryArtist
+          ? `Blocked artist "${primaryArtist}" & skipped`
+          : `Skipped & won't replay "${track.name}"`
+      );
+    },
+    [updateTasteDna, skipNext, onShowToast]
+  );
+
+  const unblockArtist = useCallback(
+    (artist: string) => {
+      const target = artist.trim().toLowerCase();
+      updateTasteDna((prev) => ({
+        ...prev,
+        blockedArtists: prev.blockedArtists.filter(
+          (a) => a.toLowerCase() !== target
+        ),
+      }));
+      onShowToast(`Unblocked ${artist}`);
+    },
+    [updateTasteDna, onShowToast]
+  );
+
+  const syncTasteFromSpotify = useCallback(async () => {
+    const token = await getValidAccessToken();
+    if (!token) {
+      onShowToast("Connect Spotify in Settings first, or pick artists manually.");
+      return;
+    }
+    setSyncingTaste(true);
+    try {
+      const [artistsRes, tracksRes, likedRes, recentRes] =
+        await Promise.allSettled([
+          getUserTopArtists(token, 20),
+          getUserTopTracks(token, 15),
+          getLikedTracks(token, 15),
+          getRecentlyPlayedTracks(token, 15),
+        ]);
+
+      const artistNames: string[] = [];
+      const seenArtist = new Set<string>();
+      const pushArtist = (name: string) => {
+        const clean = name.trim();
+        const lower = clean.toLowerCase();
+        if (!clean || seenArtist.has(lower)) return;
+        seenArtist.add(lower);
+        artistNames.push(clean);
+      };
+
+      const genreCounts = new Map<string, number>();
+      if (artistsRes.status === "fulfilled") {
+        for (const a of artistsRes.value) {
+          pushArtist(a.name);
+          for (const g of a.genres || []) {
+            genreCounts.set(g, (genreCounts.get(g) || 0) + 1);
+          }
+        }
+      }
+
+      const trackPool: SpotifyTrack[] = [
+        ...(tracksRes.status === "fulfilled" ? tracksRes.value : []),
+        ...(likedRes.status === "fulfilled" ? likedRes.value : []),
+        ...(recentRes.status === "fulfilled" ? recentRes.value : []),
+      ];
+
+      const lovedPairs: Array<{ name: string; artist: string; uri?: string }> =
+        [];
+      const seenTracks = new Set<string>();
+      for (const t of trackPool) {
+        const primary = (t.artists?.[0] || "").trim();
+        if (primary) pushArtist(primary);
+        const tk = `${t.name.toLowerCase()}::${primary.toLowerCase()}`;
+        if (!seenTracks.has(tk)) {
+          seenTracks.add(tk);
+          lovedPairs.push({ name: t.name, artist: primary, uri: t.uri });
+        }
+      }
+
+      const topGenres = Array.from(genreCounts.entries())
+        .sort((a, b) => b[1] - a[1])
+        .slice(0, 10)
+        .map(([g]) => g);
+
+      updateTasteDna((prev) => {
+        const mergedArtists = [...artistNames];
+        for (const existing of prev.favoriteArtists) {
+          if (!seenArtist.has(existing.toLowerCase())) {
+            mergedArtists.push(existing);
+            seenArtist.add(existing.toLowerCase());
+          }
+        }
+        return {
+          ...prev,
+          favoriteArtists: mergedArtists.slice(0, 30),
+          favoriteGenres:
+            topGenres.length > 0 ? topGenres : prev.favoriteGenres,
+          lovedTracks: lovedPairs.slice(0, 30),
+          syncedFromSpotifyAt: Date.now(),
+          onboardingCompleted: true,
+        };
+      });
+      onShowToast(
+        `Synced Taste DNA: ${Math.min(artistNames.length, 30)} artists & ${Math.min(lovedPairs.length, 30)} tracks`
+      );
+    } catch {
+      onShowToast("Failed to sync taste from Spotify.");
+    } finally {
+      setSyncingTaste(false);
+    }
+  }, [getValidAccessToken, updateTasteDna, onShowToast]);
+
   const skipPrev = useCallback(async () => {
     if (playbackRef.current.positionMs > 4000) {
       engineRef.current?.seekTo(0);
@@ -1439,6 +1775,7 @@ export const SpotifyProvider: React.FC<SpotifyProviderProps> = ({
             recentTrackKeys: recentPlayedKeysRef.current.slice(-25),
             kiteContext: buildKiteContextString(),
             djPrefs: djPrefsRef.current,
+            tasteDna: tasteDnaRef.current,
             sessionFeedback: sessionFeedbackRef.current,
             history: djHistoryRef.current.slice(-6),
             playlists: playlistsRef.current,
@@ -1777,6 +2114,16 @@ export const SpotifyProvider: React.FC<SpotifyProviderProps> = ({
         cycleRepeat,
         selectDevice,
         executeDJCommand,
+        tasteDna,
+        syncingTaste,
+        customStations,
+        updateTasteDna,
+        syncTasteFromSpotify,
+        loveTrack,
+        dislikeAndBlockTrack,
+        unblockArtist,
+        addCustomStation,
+        deleteCustomStation,
       }}
     >
       {children}
