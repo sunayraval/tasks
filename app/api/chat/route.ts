@@ -538,9 +538,8 @@ export async function POST(request: Request) {
 
       const google = createGoogleGenerativeAI({ apiKey: effectiveApiKey });
       const verifyCandidates = [
-        "gemini-2.0-flash",
-        "gemini-1.5-flash",
-        "gemini-1.5-pro",
+        "gemini-2.5-flash-lite",
+        "gemini-2.5-flash",
       ];
       let lastErr: unknown = null;
 
@@ -619,9 +618,8 @@ export async function POST(request: Request) {
         apiKey: geminiKey || customApiKey,
       });
       const arrangeCandidates = [
-        "gemini-2.0-flash",
-        "gemini-1.5-flash",
-        "gemini-1.5-pro",
+        "gemini-2.5-flash-lite",
+        "gemini-2.5-flash",
       ];
 
       const taskLines = selectedTasks
@@ -4291,10 +4289,10 @@ ${serializedBoard || "(No tasks currently on the board)"}${qaSubmissionDirective
       const google = createGoogleGenerativeAI({ apiKey: apiKeyToUse });
       const modelChain =
         modelChoice === "pro"
-          ? ["gemini-1.5-pro", "gemini-2.0-flash"]
+          ? ["gemini-2.5-pro", "gemini-2.5-flash"]
           : modelChoice === "lite"
-          ? ["gemini-2.5-flash-lite", "gemini-2.0-flash-lite", "gemini-2.0-flash"]
-          : ["gemini-2.0-flash", "gemini-1.5-flash"];
+          ? ["gemini-2.5-flash-lite", "gemini-2.5-flash"]
+          : ["gemini-2.5-flash", "gemini-2.5-flash-lite"];
 
       usedModel = modelChain[0];
       const candidateTimeoutMs = qaSubmission ? 65000 : 55000;

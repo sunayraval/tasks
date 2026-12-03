@@ -37,7 +37,7 @@ export async function POST(request: Request) {
 
     const google = createGoogleGenerativeAI({ apiKey: geminiKey });
     const res = await generateText({
-      model: google("gemini-2.0-flash"),
+      model: google("gemini-2.5-flash-lite"),
       messages: [
         {
           role: "user",

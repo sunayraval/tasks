@@ -711,10 +711,10 @@ EXACT JSON OUTPUT SCHEMA:
       const google = createGoogleGenerativeAI({ apiKey: key });
       const candidates =
         modelChoice === "pro"
-          ? ["gemini-1.5-pro", "gemini-2.0-flash"]
+          ? ["gemini-2.5-pro", "gemini-2.5-flash"]
           : modelChoice === "lite"
-          ? ["gemini-2.5-flash-lite", "gemini-2.0-flash-lite", "gemini-2.0-flash"]
-          : ["gemini-2.0-flash", "gemini-1.5-flash"];
+          ? ["gemini-2.5-flash-lite", "gemini-2.5-flash"]
+          : ["gemini-2.5-flash", "gemini-2.5-flash-lite"];
 
       for (let i = 0; i < candidates.length; i++) {
         const candidate = candidates[i];

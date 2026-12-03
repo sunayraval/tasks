@@ -1,7 +1,6 @@
 import { NextResponse } from "next/server";
 import { generateText } from "ai";
 import { createOpenAI } from "@ai-sdk/openai";
-import { createGoogleGenerativeAI } from "@ai-sdk/google";
 import crypto from "crypto";
 import { DEFAULT_NVIDIA_MODEL } from "@/types/taskit";
 import type {
@@ -134,23 +133,83 @@ ${serializedEmails}
 </UNTRUSTED_EMAIL_DATA>`;
 
     const envNvidiaKey = process.env.NVIDIA_API_KEY || "";
-    const envGeminiKey = process.env.GEMINI_API_KEY || "";
-    const effectiveKey =
-      customApiKey ||
-      (aiProvider === "nvidia" ? envNvidiaKey : envGeminiKey);
+    const envGeminiKey =
+      process.env.GOOGLE_GENERATIVE_AI_API_KEY ||
+      process.env.GEMINI_API_KEY ||
+      "";
+    const bodyGeminiKey = String(body.geminiApiKey || "").trim();
+    const bodyNvidiaKey = String(body.nvidiaApiKey || "").trim();
 
-    if (!effectiveKey || effectiveKey.length < 15) {
+    const geminiKey =
+      (customApiKey.startsWith("AIza") ? customApiKey : "") ||
+      (bodyGeminiKey.startsWith("AIza") ? bodyGeminiKey : "") ||
+      (envGeminiKey.startsWith("AIza") ? envGeminiKey : "");
+
+    const nvidiaKey =
+      (customApiKey.startsWith("nvapi-") ? customApiKey : "") ||
+      (bodyNvidiaKey.startsWith("nvapi-") ? bodyNvidiaKey : "") ||
+      (envNvidiaKey.startsWith("nvapi-") ? envNvidiaKey : "");
+
+    if (geminiKey.length < 15 && nvidiaKey.length < 15) {
       return NextResponse.json(
         { error: "Missing AI API key. Add your NVIDIA or Gemini key in Settings." },
         { status: 400 }
       );
     }
 
-    let rawText = "";
-    if (aiProvider === "nvidia") {
+    const callGeminiDirect = async (key: string): Promise<string> => {
+      const geminiModels = ["gemini-2.5-flash-lite", "gemini-2.5-flash"];
+      let firstErr: Error | null = null;
+      for (const modelId of geminiModels) {
+        const controller = new AbortController();
+        const timer = setTimeout(() => controller.abort(), 25000);
+        try {
+          const url = `https://generativelanguage.googleapis.com/v1beta/models/${modelId}:generateContent?key=${encodeURIComponent(
+            key
+          )}`;
+          const res = await fetch(url, {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            signal: controller.signal,
+            body: JSON.stringify({
+              systemInstruction: { parts: [{ text: systemPrompt }] },
+              contents: [{ role: "user", parts: [{ text: userPrompt }] }],
+              generationConfig: {
+                temperature: 0.2,
+                maxOutputTokens: 2200,
+                responseMimeType: "application/json",
+              },
+            }),
+          });
+          clearTimeout(timer);
+          if (!res.ok) {
+            const errJson = await res.json().catch(() => null);
+            const msg = errJson?.error?.message || `HTTP ${res.status}`;
+            if (!firstErr) firstErr = new Error(`Gemini ${modelId}: ${msg}`);
+            continue;
+          }
+          const data = await res.json();
+          const text = (
+            data?.candidates?.[0]?.content?.parts
+              ?.map((p: { text?: string }) => p.text || "")
+              .join("") || ""
+          ).trim();
+          if (text) return text;
+        } catch (err) {
+          clearTimeout(timer);
+          if (!firstErr) {
+            firstErr =
+              err instanceof Error ? err : new Error(`Gemini ${modelId} failed`);
+          }
+        }
+      }
+      throw firstErr || new Error("Gemini Flash-Lite failed to respond.");
+    };
+
+    const callNvidia = async (key: string): Promise<string> => {
       const nvidia = createOpenAI({
         baseURL: "https://integrate.api.nvidia.com/v1",
-        apiKey: effectiveKey,
+        apiKey: key,
         compatibility: "compatible",
       });
       const res = await generateText({
@@ -159,31 +218,25 @@ ${serializedEmails}
         prompt: userPrompt,
         temperature: 0.2,
         maxTokens: 2200,
+        abortSignal: AbortSignal.timeout(25000),
       });
-      rawText = res.text || "";
-    } else {
-      const google = createGoogleGenerativeAI({ apiKey: effectiveKey });
-      const geminiModels = ["gemini-2.5-flash-lite", "gemini-2.5-flash"];
-      let firstErr: unknown = null;
-      for (const modelId of geminiModels) {
-        try {
-          const res = await generateText({
-            model: google(modelId),
-            system: systemPrompt,
-            prompt: userPrompt,
-            temperature: 0.2,
-            maxTokens: 2200,
-          });
-          rawText = res.text || "";
-          firstErr = null;
-          break;
-        } catch (err) {
-          if (!firstErr) firstErr = err;
+      return res.text || "";
+    };
+
+    let rawText = "";
+    // Prefer Gemini Flash-Lite whenever a Gemini key is available or selected, with NVIDIA failover
+    if (aiProvider === "gemini" || geminiKey.length >= 15) {
+      try {
+        rawText = await callGeminiDirect(geminiKey);
+      } catch (gemErr) {
+        if (nvidiaKey.length >= 15) {
+          rawText = await callNvidia(nvidiaKey);
+        } else {
+          throw gemErr;
         }
       }
-      if (firstErr && !rawText) {
-        throw firstErr;
-      }
+    } else {
+      rawText = await callNvidia(nvidiaKey);
     }
 
     const parsed = extractJsonObject(rawText);

@@ -801,10 +801,10 @@ export async function POST(request: Request) {
     );
     const requestedGeminiModel: string =
       body.geminiModel === "pro"
-        ? "gemini-1.5-pro"
+        ? "gemini-2.5-pro"
         : body.geminiModel === "lite"
         ? "gemini-2.5-flash-lite"
-        : "gemini-2.0-flash";
+        : "gemini-2.5-flash";
     const tone: AITone = body.tone || "locked_in";
 
     const isNvKey = (k?: string | null): boolean =>
@@ -847,6 +847,8 @@ export async function POST(request: Request) {
         ? "gemini"
         : "nvidia";
 
+    let lastModelError = "";
+
     /**
      * Direct, low-overhead LLM execution with fast timeouts and automatic failover to fast non-blocking models.
      */
@@ -854,7 +856,7 @@ export async function POST(request: Request) {
       systemPrompt: string,
       userPrompt: string,
       maxTokens = 2400,
-      timeoutPerModelMs = 20000
+      timeoutPerModelMs = 25000
     ): Promise<{ text: string; modelUsed: string } | null> => {
       const tryNvidiaDirect = async (
         key: string
@@ -908,9 +910,9 @@ export async function POST(request: Request) {
             clearTimeout(timer);
 
             if (!res.ok) {
-              console.warn(
-                `[flo study NVIDIA] ${candidate} returned HTTP ${res.status}`
-              );
+              const errBody = await res.text().catch(() => "");
+              lastModelError = `NVIDIA ${candidate}: HTTP ${res.status}${errBody ? ` — ${errBody.slice(0, 160)}` : ""}`;
+              console.warn(`[flo study NVIDIA] ${lastModelError}`);
               continue;
             }
 
@@ -939,9 +941,8 @@ export async function POST(request: Request) {
         const candidates = Array.from(
           new Set([
             requestedGeminiModel,
-            "gemini-2.0-flash",
-            "gemini-1.5-flash",
-            "gemini-1.5-pro",
+            "gemini-2.5-flash-lite",
+            "gemini-2.5-flash",
           ])
         );
 
@@ -969,7 +970,14 @@ export async function POST(request: Request) {
             });
             clearTimeout(timer);
 
-            if (!res.ok) continue;
+            if (!res.ok) {
+              const errJson = await res.json().catch(() => null);
+              const errMsg =
+                errJson?.error?.message || `HTTP ${res.status}`;
+              lastModelError = `Gemini ${candidate}: ${errMsg}`;
+              console.warn(`[flo study Gemini] ${lastModelError}`);
+              continue;
+            }
             const data = await res.json();
             const text = (
               data?.candidates?.[0]?.content?.parts
@@ -981,6 +989,9 @@ export async function POST(request: Request) {
             }
           } catch (err) {
             clearTimeout(timer);
+            lastModelError = `Gemini ${candidate}: ${
+              err instanceof Error ? err.message : "Request timed out"
+            }`;
             console.warn(`[flo study Gemini] ${candidate} failed/timed out:`, err);
           }
         }
@@ -1609,8 +1620,9 @@ flowchart LR
     return NextResponse.json(
       {
         error: "AI_MODEL_TIMEOUT",
-        message:
-          "The selected AI model took too long or could not be reached. Please try switching to 'Gemma 4 31B', 'Gemma 3 12B', or 'Nemotron Lightning' in the Study Mode model selector.",
+        message: lastModelError
+          ? `AI request failed (${lastModelError}). Try switching models in the top right.`
+          : "The selected AI model took too long or could not be reached. Please try switching to Gemini 2.5 Flash-Lite or another model in the Study Mode selector.",
         syllabus: workingSyllabus,
         activeSubtopic: activeSub.title,
         activeModule: activeMod?.title,

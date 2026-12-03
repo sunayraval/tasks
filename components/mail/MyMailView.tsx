@@ -369,6 +369,8 @@ export const MyMailView: React.FC<MyMailViewProps> = React.memo(
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({
             customApiKey: effectiveApiKey,
+            geminiApiKey: workspaceConfig.geminiApiKey || undefined,
+            nvidiaApiKey: workspaceConfig.nvidiaApiKey || undefined,
             aiProvider: workspaceConfig.aiProvider || "nvidia",
             nvidiaModel: workspaceConfig.nvidiaModel || DEFAULT_NVIDIA_MODEL,
             daysBack: daysBack > 0 ? Math.min(14, daysBack) : 7,
