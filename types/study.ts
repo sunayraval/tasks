@@ -352,12 +352,14 @@ export function normalizeSyllabusStates(
   syllabus: StudySyllabus,
   preferredSubtopicId?: string | null
 ): StudySyllabus {
+  const safeModules = Array.isArray(syllabus?.modules) ? syllabus.modules : [];
   let assignedInProgress = false;
 
   let canUsePreferred = false;
   if (preferredSubtopicId) {
-    for (const mod of syllabus.modules) {
-      for (const sub of mod.subtopics) {
+    for (const mod of safeModules) {
+      const subs = Array.isArray(mod?.subtopics) ? mod.subtopics : [];
+      for (const sub of subs) {
         if (
           sub.id === preferredSubtopicId &&
           sub.state !== "mastered" &&
@@ -372,8 +374,9 @@ export function normalizeSyllabusStates(
 
   let existingInProgressId: string | null = null;
   if (!canUsePreferred) {
-    for (const mod of syllabus.modules) {
-      for (const sub of mod.subtopics) {
+    for (const mod of safeModules) {
+      const subs = Array.isArray(mod?.subtopics) ? mod.subtopics : [];
+      for (const sub of subs) {
         if (sub.state === "in_progress") {
           existingInProgressId = sub.id;
           break;
@@ -387,21 +390,24 @@ export function normalizeSyllabusStates(
     ? preferredSubtopicId
     : existingInProgressId;
 
-  const updatedModules: StudyModule[] = syllabus.modules.map((mod) => ({
-    ...mod,
-    subtopics: mod.subtopics.map((sub) => {
-      if (sub.state === "mastered" || sub.state === "skipped_known") {
-        return sub;
-      }
-      if (!assignedInProgress) {
-        if (targetActiveId ? sub.id === targetActiveId : true) {
-          assignedInProgress = true;
-          return { ...sub, state: "in_progress" as StudySubtopicState };
+  const updatedModules: StudyModule[] = safeModules.map((mod) => {
+    const subs = Array.isArray(mod?.subtopics) ? mod.subtopics : [];
+    return {
+      ...mod,
+      subtopics: subs.map((sub) => {
+        if (sub.state === "mastered" || sub.state === "skipped_known") {
+          return sub;
         }
-      }
-      return { ...sub, state: "locked" as StudySubtopicState };
-    }),
-  }));
+        if (!assignedInProgress) {
+          if (targetActiveId ? sub.id === targetActiveId : true) {
+            assignedInProgress = true;
+            return { ...sub, state: "in_progress" as StudySubtopicState };
+          }
+        }
+        return { ...sub, state: "locked" as StudySubtopicState };
+      }),
+    };
+  });
 
   if (!assignedInProgress) {
     for (const mod of updatedModules) {
@@ -459,8 +465,10 @@ export function computeSyllabusProgress(
   let activeSubtopicIndexGlobal = -1;
   let globalIdx = 0;
 
-  for (const mod of syllabus.modules) {
-    for (const sub of mod.subtopics) {
+  const safeModules = Array.isArray(syllabus?.modules) ? syllabus.modules : [];
+  for (const mod of safeModules) {
+    const subs = Array.isArray(mod?.subtopics) ? mod.subtopics : [];
+    for (const sub of subs) {
       totalActive++;
       if (sub.needsReview && sub.state !== "mastered") {
         needsReviewCount++;
@@ -485,8 +493,9 @@ export function computeSyllabusProgress(
 
   if (!activeSubtopic && lockedCount > 0) {
     let fallbackIdx = 0;
-    for (const mod of syllabus.modules) {
-      for (const sub of mod.subtopics) {
+    for (const mod of safeModules) {
+      const subs = Array.isArray(mod?.subtopics) ? mod.subtopics : [];
+      for (const sub of subs) {
         if (sub.state === "locked") {
           activeSubtopic = sub;
           activeModule = mod;
@@ -545,8 +554,28 @@ export function resolveEffectiveMasteryTier(
 }
 
 function compactLessonLabel(title: string): string {
-  const clean = title.replace(/^Module\s*\d+\s*:\s*/i, "").trim();
-  return clean.length > 34 ? `${clean.slice(0, 31).trim()}...` : clean;
+  const clean = (typeof title === "string" ? title : "")
+    .replace(/^Module\s*\d+\s*:\s*/i, "")
+    .trim();
+  if (!clean) return "Topic";
+  // Tokenize keeping math ($...$, \(...\)) and bold (**...**) atomic so LaTeX is never sliced in half
+  const tokens =
+    clean.match(/(\$[^$\n]+\$|\\\([\s\S]+?\\\)|\*\*[^*]+\*\*|\S+)/g) || [];
+  let out = "";
+  let visibleLen = 0;
+  let truncated = false;
+  for (const tok of tokens) {
+    const vis = tok.startsWith("$")
+      ? tok.replace(/[^a-zA-Z0-9]/g, "").slice(0, 6) || "eq"
+      : tok.replace(/\*\*/g, "");
+    if (out && visibleLen + vis.length + 1 > 44) {
+      truncated = true;
+      break;
+    }
+    out = out ? `${out} ${tok}` : tok;
+    visibleLen += vis.length + (out ? 1 : 0);
+  }
+  return truncated ? `${out}…` : out;
 }
 
 /**
@@ -557,13 +586,15 @@ function compactLessonLabel(title: string): string {
 export function interleaveKhanAcademyNodes(
   modules: StudyModule[]
 ): StudyModule[] {
-  return modules.map((mod, mIdx) => {
-    const alreadyInterleaved = mod.subtopics.some(
+  const safeMods = Array.isArray(modules) ? modules : [];
+  return safeMods.map((mod, mIdx) => {
+    const subs = Array.isArray(mod?.subtopics) ? mod.subtopics : [];
+    const alreadyInterleaved = subs.some(
       (s) => s.nodeType === "quiz" || s.nodeType === "unit_test"
     );
     if (alreadyInterleaved) return mod;
 
-    const lessons: StudySubtopic[] = mod.subtopics.map((s) => ({
+    const lessons: StudySubtopic[] = subs.map((s) => ({
       ...s,
       nodeType: "lesson",
     }));
@@ -695,8 +726,10 @@ export function computeMasteryAnalytics(
     unstarted: 0,
   };
 
-  for (const mod of syllabus.modules) {
-    for (const sub of mod.subtopics) {
+  const safeMods = Array.isArray(syllabus?.modules) ? syllabus.modules : [];
+  for (const mod of safeMods) {
+    const subs = Array.isArray(mod?.subtopics) ? mod.subtopics : [];
+    for (const sub of subs) {
       if (sub.nodeType === "quiz") {
         totalQuizzes++;
         if (sub.state === "mastered" || sub.state === "skipped_known") {

@@ -11,7 +11,9 @@ import {
   Layers,
   Lightbulb,
   Loader2,
+  MessageCircle,
   Plus,
+  Send,
   Sparkles,
   X,
 } from "lucide-react";
@@ -20,6 +22,7 @@ interface StudyHighlightPopoverProps {
   syllabusTitle: string;
   subtopicTitle?: string | null;
   subtopicId?: string | null;
+  lessonContext?: string;
   aiProvider: AIProvider;
   nvidiaModel: string;
   geminiTier: "lite" | "flash" | "pro";
@@ -29,10 +32,16 @@ interface StudyHighlightPopoverProps {
   children: React.ReactNode;
 }
 
+interface HighlightThreadTurn {
+  role: "user" | "assistant";
+  content: string;
+}
+
 export const StudyHighlightPopover: React.FC<StudyHighlightPopoverProps> = ({
   syllabusTitle,
   subtopicTitle,
   subtopicId,
+  lessonContext,
   aiProvider,
   nvidiaModel,
   geminiTier,
@@ -42,17 +51,22 @@ export const StudyHighlightPopover: React.FC<StudyHighlightPopoverProps> = ({
   children,
 }) => {
   const containerRef = useRef<HTMLDivElement | null>(null);
+  const followUpInputRef = useRef<HTMLInputElement | null>(null);
   const [selectedText, setSelectedText] = useState<string>("");
   const [toolbarPos, setToolbarPos] = useState<{
     top: number;
     left: number;
   } | null>(null);
   const [loading, setLoading] = useState(false);
+  const [followUpDraft, setFollowUpDraft] = useState("");
   const [resultBox, setResultBox] = useState<{
     snippet: string;
+    mode: "simpler" | "analogy" | "flashcard" | "followup";
     explanation?: string;
     flashcard?: { front: string; back: string; hint?: string };
     saved?: boolean;
+    savedFollowup?: boolean;
+    thread: HighlightThreadTurn[];
   } | null>(null);
 
   const handleMouseUp = () => {
@@ -78,9 +92,22 @@ export const StudyHighlightPopover: React.FC<StudyHighlightPopoverProps> = ({
       top: Math.max(4, rect.top - hostRect.top - 44),
       left: Math.min(
         Math.max(8, rect.left - hostRect.left),
-        Math.max(8, hostRect.width - 290)
+        Math.max(8, hostRect.width - 370)
       ),
     });
+  };
+
+  const openFollowUpComposer = () => {
+    if (!selectedText) return;
+    const snippet = selectedText;
+    setToolbarPos(null);
+    setFollowUpDraft("");
+    setResultBox({
+      snippet,
+      mode: "followup",
+      thread: [],
+    });
+    setTimeout(() => followUpInputRef.current?.focus(), 40);
   };
 
   const runAction = async (action: "simpler" | "analogy" | "flashcard") => {
@@ -88,7 +115,8 @@ export const StudyHighlightPopover: React.FC<StudyHighlightPopoverProps> = ({
     const snippet = selectedText;
     setToolbarPos(null);
     setLoading(true);
-    setResultBox({ snippet });
+    setFollowUpDraft("");
+    setResultBox({ snippet, mode: action, thread: [] });
     try {
       const res = await fetch("/api/study", {
         method: "POST",
@@ -110,23 +138,105 @@ export const StudyHighlightPopover: React.FC<StudyHighlightPopoverProps> = ({
       if (!res.ok) {
         setResultBox({
           snippet,
+          mode: action,
           explanation: data.error || "Could not process highlight.",
+          thread: [],
         });
         return;
       }
       if (action === "flashcard" && data.flashcard) {
-        setResultBox({ snippet, flashcard: data.flashcard });
+        setResultBox({
+          snippet,
+          mode: action,
+          flashcard: data.flashcard,
+          thread: [],
+        });
       } else {
         setResultBox({
           snippet,
+          mode: action,
           explanation: String(data.explanation || ""),
+          thread: [],
         });
       }
     } catch {
       setResultBox({
         snippet,
+        mode: action,
         explanation: "Network error explaining selection.",
+        thread: [],
       });
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const submitFollowUp = async (e?: React.FormEvent) => {
+    if (e) e.preventDefault();
+    const q = followUpDraft.trim();
+    if (!q || !resultBox || loading) return;
+
+    const priorThread = resultBox.thread;
+    const nextThread: HighlightThreadTurn[] = [
+      ...priorThread,
+      { role: "user", content: q },
+    ];
+    setFollowUpDraft("");
+    setLoading(true);
+    setResultBox((prev) => (prev ? { ...prev, thread: nextThread } : null));
+
+    try {
+      const res = await fetch("/api/study", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          mode: "highlight_action",
+          action: "followup",
+          selectedText: resultBox.snippet,
+          followUpQuestion: q,
+          lessonContext: (lessonContext || "").slice(0, 1800),
+          threadHistory: resultBox.explanation
+            ? [
+                { role: "assistant", content: resultBox.explanation },
+                ...priorThread,
+              ]
+            : priorThread,
+          syllabusTitle,
+          subtopicTitle: subtopicTitle || "",
+          aiProvider,
+          nvidiaModel,
+          geminiModel: geminiTier,
+          workspaceConfig,
+          customApiKey: effectiveApiKey,
+        }),
+      });
+      const data = await res.json();
+      const answer = res.ok
+        ? String(data.explanation || "No explanation returned.")
+        : String(data.error || "Could not answer follow-up.");
+      setResultBox((prev) =>
+        prev
+          ? {
+              ...prev,
+              thread: [...nextThread, { role: "assistant", content: answer }],
+            }
+          : null
+      );
+    } catch {
+      setResultBox((prev) =>
+        prev
+          ? {
+              ...prev,
+              thread: [
+                ...nextThread,
+                {
+                  role: "assistant",
+                  content: "Network error answering your follow-up question.",
+                },
+              ],
+            }
+          : null
+      );
     } finally {
       setLoading(false);
     }
@@ -147,6 +257,29 @@ export const StudyHighlightPopover: React.FC<StudyHighlightPopoverProps> = ({
     setResultBox((prev) => (prev ? { ...prev, saved: true } : null));
   };
 
+  const handleSaveFollowUpAsFlashcard = () => {
+    if (!resultBox || !onAddFlashcard || resultBox.thread.length < 2) return;
+    const lastUser = [...resultBox.thread]
+      .reverse()
+      .find((t) => t.role === "user");
+    const lastAssistant = [...resultBox.thread]
+      .reverse()
+      .find((t) => t.role === "assistant");
+    if (!lastAssistant) return;
+    onAddFlashcard({
+      id: `fc-fu-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+      subtopicId: subtopicId || undefined,
+      tag: subtopicTitle || syllabusTitle,
+      front: lastUser
+        ? `${lastUser.content} (${resultBox.snippet.slice(0, 60)})`
+        : `Explain: ${resultBox.snippet.slice(0, 80)}`,
+      back: lastAssistant.content,
+      box: 1,
+      reviewCount: 0,
+    });
+    setResultBox((prev) => (prev ? { ...prev, savedFollowup: true } : null));
+  };
+
   return (
     <div
       ref={containerRef}
@@ -158,8 +291,16 @@ export const StudyHighlightPopover: React.FC<StudyHighlightPopoverProps> = ({
         <div
           onMouseDown={(e) => e.preventDefault()}
           style={{ top: toolbarPos.top, left: toolbarPos.left }}
-          className="absolute z-40 flex items-center gap-1 rounded-xl border border-primary/50 bg-[#11141b]/95 p-1 shadow-2xl backdrop-blur-md"
+          className="absolute z-40 flex flex-wrap items-center gap-1 rounded-xl border border-primary/50 bg-[#11141b]/95 p-1 shadow-2xl backdrop-blur-md"
         >
+          <button
+            type="button"
+            onClick={openFollowUpComposer}
+            className="inline-flex items-center gap-1 rounded-lg bg-primary/20 px-2.5 py-1 text-[11px] font-bold text-highlight hover:bg-primary hover:text-black transition-colors"
+          >
+            <MessageCircle className="h-3 w-3" />
+            <span>Ask follow-up</span>
+          </button>
           <button
             type="button"
             onClick={() => runAction("simpler")}
@@ -189,32 +330,29 @@ export const StudyHighlightPopover: React.FC<StudyHighlightPopoverProps> = ({
         </div>
       )}
 
-      {/* Highlight Result Card */}
+      {/* Highlight Result & Follow-Up Card */}
       {resultBox && (
-        <div className="mb-4 rounded-2xl border border-primary/45 bg-black/65 p-4 space-y-2.5 shadow-xl">
+        <div className="mb-4 rounded-2xl border border-primary/45 bg-black/75 p-4 space-y-3 shadow-xl">
           <div className="flex items-start justify-between gap-2">
-            <div className="text-[11px] font-mono text-highlight line-clamp-1">
-              Highlight: &ldquo;{resultBox.snippet}&rdquo;
+            <div className="text-[11px] font-mono text-highlight line-clamp-2">
+              Point highlighted: &ldquo;{renderStudyInline(resultBox.snippet)}&rdquo;
             </div>
             <button
               type="button"
               onClick={() => setResultBox(null)}
-              className="rounded p-0.5 text-white/45 hover:text-white"
+              className="rounded p-0.5 text-white/45 hover:text-white shrink-0"
             >
               <X className="h-3.5 w-3.5" />
             </button>
           </div>
 
-          {loading ? (
-            <div className="flex items-center gap-2 text-xs text-white/70 py-1">
-              <Loader2 className="h-3.5 w-3.5 animate-spin text-primary" />
-              <span>Breaking down your selection...</span>
-            </div>
-          ) : resultBox.explanation ? (
-            <div className="text-xs sm:text-sm text-zinc-100 leading-relaxed">
+          {resultBox.explanation && (
+            <div className="text-xs sm:text-sm text-zinc-100 leading-relaxed rounded-xl border border-white/10 bg-white/[0.03] px-3.5 py-2.5">
               {renderStudyInline(resultBox.explanation)}
             </div>
-          ) : resultBox.flashcard ? (
+          )}
+
+          {resultBox.flashcard && (
             <div className="space-y-2">
               <div className="rounded-xl border border-white/10 bg-white/[0.03] p-3 text-xs space-y-1">
                 <div>
@@ -240,7 +378,74 @@ export const StudyHighlightPopover: React.FC<StudyHighlightPopoverProps> = ({
                 </button>
               )}
             </div>
-          ) : null}
+          )}
+
+          {/* Multi-turn Follow-Up Thread */}
+          {resultBox.thread.length > 0 && (
+            <div className="space-y-2 max-h-60 overflow-y-auto pr-1">
+              {resultBox.thread.map((turn, idx) => (
+                <div
+                  key={idx}
+                  className={`rounded-xl px-3.5 py-2 text-xs sm:text-sm leading-relaxed ${
+                    turn.role === "user"
+                      ? "bg-primary/15 border border-primary/30 text-white ml-6"
+                      : "bg-white/[0.04] border border-white/10 text-zinc-100 mr-4"
+                  }`}
+                >
+                  <div className="text-[10px] font-mono uppercase tracking-wider text-white/45 mb-0.5">
+                    {turn.role === "user" ? "Your Question" : "Flo Tutor"}
+                  </div>
+                  <div>{renderStudyInline(turn.content)}</div>
+                </div>
+              ))}
+            </div>
+          )}
+
+          {loading && (
+            <div className="flex items-center gap-2 text-xs text-white/70 py-1">
+              <Loader2 className="h-3.5 w-3.5 animate-spin text-primary" />
+              <span>Thinking about that exact point...</span>
+            </div>
+          )}
+
+          {/* Always-Available Follow-Up Composer */}
+          {resultBox.mode !== "flashcard" && (
+            <form
+              onSubmit={submitFollowUp}
+              className="flex flex-wrap items-center gap-2 pt-1"
+            >
+              <input
+                ref={followUpInputRef}
+                type="text"
+                value={followUpDraft}
+                onChange={(e) => setFollowUpDraft(e.target.value)}
+                placeholder="Ask a follow-up about this highlighted point..."
+                className="flex-1 min-w-[200px] rounded-xl border border-white/15 bg-black/50 px-3 py-2 text-xs text-white placeholder:text-white/35 focus:border-primary focus:outline-none"
+              />
+              <button
+                type="submit"
+                disabled={loading || !followUpDraft.trim()}
+                className="inline-flex items-center gap-1 rounded-xl bg-primary px-3.5 py-2 text-xs font-bold text-black hover:brightness-110 disabled:opacity-45"
+              >
+                <Send className="h-3 w-3" />
+                <span>Ask</span>
+              </button>
+              {onAddFlashcard &&
+                resultBox.thread.some((t) => t.role === "assistant") && (
+                  <button
+                    type="button"
+                    disabled={Boolean(resultBox.savedFollowup)}
+                    onClick={handleSaveFollowUpAsFlashcard}
+                    className="inline-flex items-center gap-1 rounded-xl border border-white/15 bg-white/5 hover:bg-white/10 px-2.5 py-2 text-[11px] font-semibold text-white/85 disabled:opacity-50"
+                  >
+                    <Layers className="h-3 w-3 text-emerald-300" />
+                    <span>
+                      {resultBox.savedFollowup ? "Saved!" : "+ Flashcard"}
+                    </span>
+                  </button>
+                )}
+            </form>
+          )}
         </div>
       )}
 

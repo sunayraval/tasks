@@ -9,6 +9,7 @@ import {
   computeSyllabusProgress,
   resolveEffectiveMasteryTier,
 } from "@/types/study";
+import { renderStudyTitle } from "@/components/study/StudyMarkdown";
 import {
   AlertTriangle,
   ArrowDown,
@@ -203,7 +204,7 @@ export const StudySyllabusSidebar: React.FC<StudySyllabusSidebarProps> = ({
                   </div>
                 ) : (
                   <h4 className="text-xs font-bold text-white/85 truncate">
-                    {mod.title}
+                    {renderStudyTitle(mod.title)}
                   </h4>
                 )}
 
@@ -363,7 +364,9 @@ export const StudySyllabusSidebar: React.FC<StudySyllabusSidebarProps> = ({
                             </button>
                           </div>
                         ) : (
-                          <span className="truncate flex-1">{sub.title}</span>
+                          <span className="truncate flex-1">
+                            {renderStudyTitle(sub.title)}
+                          </span>
                         )}
                         {(isQuiz || isUnitTest) &&
                           typeof sub.lastQuizScorePct === "number" &&

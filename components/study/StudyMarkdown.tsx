@@ -21,6 +21,30 @@ function renderLatexToHtml(latex: string, displayMode: boolean): string {
 }
 
 /**
+ * Coerces unknown input cleanly and closes or strips any dangling odd `$` math token
+ * (e.g. from older truncated quiz labels like "Quiz 1: $G_1 \ri...").
+ */
+export function sanitizeBrokenTitleMath(raw: unknown): string {
+  const str = typeof raw === "string" ? raw : raw == null ? "" : String(raw);
+  if (!str) return "";
+  // Count unescaped $ signs (ignoring $$ pairs when counting parity)
+  const withoutEscaped = str.replace(/\\\$/g, "  ").replace(/\$\$/g, "  ");
+  const dollarMatches = withoutEscaped.match(/\$/g);
+  if (dollarMatches && dollarMatches.length % 2 === 1) {
+    const lastIdx = str.lastIndexOf("$");
+    if (lastIdx !== -1) {
+      const tail = str.slice(lastIdx + 1);
+      // If it ended in "..." due to truncation, strip the broken unfinished math fragment
+      if (tail.endsWith("...") || tail.endsWith("…")) {
+        return `${str.slice(0, lastIdx).trim()}…`;
+      }
+      return `${str.slice(0, lastIdx)}${tail}`;
+    }
+  }
+  return str;
+}
+
+/**
  * Renders inline formatting:
  * - $$...$$ or \[...\] block math inside inline lines
  * - $...$ or \(...\) inline math
@@ -28,10 +52,16 @@ function renderLatexToHtml(latex: string, displayMode: boolean): string {
  * - *italic*
  * - `code`
  */
-export function renderStudyInline(text: string): React.ReactNode[] {
-  if (!text) return [];
+export function renderStudyInline(
+  text: unknown,
+  depth = 0
+): React.ReactNode[] {
+  const normalizedRaw = sanitizeBrokenTitleMath(text);
+  if (!normalizedRaw) return [];
+  if (depth > 3) return [normalizedRaw];
+
   // Normalize stray unmatched leading bold-label like "Common exam pitfall:** ..."
-  let normalized = text;
+  let normalized = normalizedRaw;
   const boldMarkerCount = (normalized.match(/\*\*/g) || []).length;
   if (
     boldMarkerCount % 2 === 1 &&
@@ -89,7 +119,7 @@ export function renderStudyInline(text: string): React.ReactNode[] {
           className="font-semibold text-white"
         >
           {inner.includes("$") || inner.includes("\\(")
-            ? renderStudyInline(inner)
+            ? renderStudyInline(inner, depth + 1)
             : inner}
         </strong>
       );
@@ -107,7 +137,7 @@ export function renderStudyInline(text: string): React.ReactNode[] {
       parts.push(
         <em key={`em-${match.index}`} className="italic text-zinc-200">
           {inner.includes("$") || inner.includes("\\(")
-            ? renderStudyInline(inner)
+            ? renderStudyInline(inner, depth + 1)
             : inner}
         </em>
       );
@@ -125,11 +155,26 @@ export function renderStudyInline(text: string): React.ReactNode[] {
   return parts;
 }
 
+/**
+ * Title-safe inline formatter that converts any accidental `$$...$$` display math to inline `$...$`
+ * so titles in sidebars, headers, and cards never wrap onto a block box.
+ */
+export function renderStudyTitle(raw: unknown): React.ReactNode[] {
+  const clean = sanitizeBrokenTitleMath(raw).replace(/\$\$([^$]+)\$\$/g, "$$$1$");
+  return renderStudyInline(clean, 0);
+}
+
 export const StudyMarkdown: React.FC<StudyMarkdownProps> = ({
   content,
   className = "",
 }) => {
-  const lines = (content || "").split("\n");
+  const safeContent =
+    typeof content === "string"
+      ? content
+      : content == null
+      ? ""
+      : String(content);
+  const lines = safeContent.split("\n");
   const blocks: React.ReactNode[] = [];
   let idx = 0;
 

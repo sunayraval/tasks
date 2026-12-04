@@ -875,6 +875,57 @@ function extractJsonArray<T = Record<string, unknown>>(rawText: string): T[] | n
   }
 }
 
+/**
+ * Last-resort parser for truncated JSON responses containing a `"questions": [ { ... }, ... ]` array.
+ * Walks balanced `{ ... }` objects containing `"question"` and parses each individually.
+ */
+function salvageQuestionObjectsFromText(
+  rawText: string
+): Record<string, unknown>[] {
+  if (!rawText || typeof rawText !== "string") return [];
+  const cleaned = rawText.replace(/<think>[\s\S]*?<\/think>/gi, "");
+  const out: Record<string, unknown>[] = [];
+  let depth = 0;
+  let inStr = false;
+  let start = -1;
+
+  for (let i = 0; i < cleaned.length; i++) {
+    const ch = cleaned[i];
+    if (ch === '"' && (i === 0 || cleaned[i - 1] !== "\\")) {
+      inStr = !inStr;
+      continue;
+    }
+    if (inStr) continue;
+    if (ch === "{") {
+      if (depth === 0 || (depth === 1 && cleaned.slice(Math.max(0, start), i).includes('"questions"'))) {
+        start = i;
+      }
+      depth++;
+    } else if (ch === "}") {
+      depth = Math.max(0, depth - 1);
+      if (start !== -1 && i - start > 30) {
+        const snippet = cleaned.slice(start, i + 1);
+        if (snippet.includes('"question"')) {
+          try {
+            const parsed = JSON.parse(repairJsonWithLatex(snippet));
+            if (
+              parsed &&
+              typeof parsed === "object" &&
+              typeof (parsed as { question?: unknown }).question === "string"
+            ) {
+              out.push(parsed as Record<string, unknown>);
+              start = -1;
+            }
+          } catch {
+            // keep scanning outer braces
+          }
+        }
+      }
+    }
+  }
+  return out;
+}
+
 export async function POST(request: Request) {
   try {
     const body = await request.json();
@@ -1035,7 +1086,7 @@ export async function POST(request: Request) {
       userPrompt: string,
       maxTokens = 2400,
       timeoutPerModelMs = 25000,
-      options?: { jsonMode?: boolean; useAttachments?: boolean }
+      options?: { jsonMode?: boolean; useAttachments?: boolean; fastJson?: boolean }
     ): Promise<{ text: string; modelUsed: string } | null> => {
       const useBinaryAttachments =
         Boolean(options?.useAttachments) && binaryAttachments.length > 0;
@@ -1045,15 +1096,18 @@ export async function POST(request: Request) {
         if (!key || key.length < 15) return null;
 
         // Build prioritized candidate list starting with user's selected model,
-        // followed by ultra-fast non-blocking models (Gemma 4 31B, Gemma 3 12B, Nemotron Lightning)
+        // followed by verified active NIM models
         const fastFallbacks = [
-          "google/gemma-4-31b-it",
+          "meta/llama-3.3-70b-instruct",
+          "meta/llama-3.1-8b-instruct",
           "google/gemma-3-12b-it",
-          "nvidia/nemotron-3.5-lightning-30b-a3b",
-          "nvidia/nemotron-3.5-bolt-e4b",
         ];
         const candidates = Array.from(
-          new Set([requestedNvidiaModel, ...fastFallbacks])
+          new Set(
+            options?.fastJson
+              ? [...fastFallbacks, requestedNvidiaModel]
+              : [requestedNvidiaModel, ...fastFallbacks]
+          )
         ).slice(0, 3);
 
         for (const candidate of candidates) {
@@ -1120,11 +1174,15 @@ export async function POST(request: Request) {
       ): Promise<{ text: string; modelUsed: string } | null> => {
         if (!key || key.length < 15) return null;
         const candidates = Array.from(
-          new Set([
-            requestedGeminiModel,
-            "gemini-2.5-flash-lite",
-            "gemini-2.5-flash",
-          ])
+          new Set(
+            options?.fastJson && requestedGeminiModel !== "gemini-2.5-pro"
+              ? ["gemini-2.5-flash-lite", "gemini-2.5-flash"]
+              : [
+                  requestedGeminiModel,
+                  "gemini-2.5-flash-lite",
+                  "gemini-2.5-flash",
+                ]
+          )
         );
 
         for (const candidate of candidates) {
@@ -1150,6 +1208,10 @@ export async function POST(request: Request) {
                 }
               }
             }
+            const effectiveGemMaxTokens =
+              candidate === "gemini-2.5-flash" || candidate === "gemini-2.5-pro"
+                ? Math.max(maxTokens, 6144)
+                : maxTokens;
             const res = await fetch(url, {
               method: "POST",
               headers: { "Content-Type": "application/json" },
@@ -1159,7 +1221,7 @@ export async function POST(request: Request) {
                 contents: [{ role: "user", parts: userParts }],
                 generationConfig: {
                   temperature: 0.3,
-                  maxOutputTokens: maxTokens,
+                  maxOutputTokens: effectiveGemMaxTokens,
                   ...(options?.jsonMode
                     ? { responseMimeType: "application/json" }
                     : {}),
@@ -2062,7 +2124,7 @@ Return ONLY valid JSON:
         .slice(0, 4);
 
       const baseCount = isUnitTest
-        ? Math.min(5, Math.max(4, moduleLessons.length * 2))
+        ? Math.min(4, Math.max(3, moduleLessons.length))
         : 3;
       const spiralCount =
         unresolvedMistakes.length > 0
@@ -2088,7 +2150,7 @@ ${unresolvedMistakes
   .join("\n")}
 RULES FOR SPIRAL REDEMPTION QUESTIONS:
 1. NEVER repeat the original question wording or numbers!
-2. Invent a BRAND-NEW question type or fresh variation (if the original was recall, make it an application/error-spotting/reverse-calculation/short_answer problem, or new numbers/scenario) testing the EXACT same underlying concept so you verify real understanding.
+2. Invent a BRAND-NEW question type or fresh variation (application/error-spotting/reverse-calculation/short_answer problem, or new numbers/scenario) testing the EXACT same underlying concept.
 3. Mark each spiral question with "isSpiralRedemption": true, "linkedMistakeId": "<exact mistakeId>", and "redemptionConcept": "<concise 2-5 word concept name>".`
           : weakLessons.length > 0
           ? `\nCRITICAL SPIRAL REVIEW MANDATE (Include 1 Spiral Review question):
@@ -2113,12 +2175,11 @@ ${coveredLessons.map((l) => `- [id="${l.id}"] ${l.title}: ${l.description || ""}
 }
 ${spiralContext}
 
-QUESTION MIX & QUALITY RULES:
+QUESTION MIX & CONCISENESS RULES:
 1. Include ${baseCount} fresh questions on the target lesson(s) AND ${spiralCount} spiral redemption/review question(s) (total ${totalCount}).
-2. Include at least 1 "short_answer" active-recall question and the rest rigorous 4-option "mcq" questions.
-3. Make every question concrete, unambiguous, exam-worthy, and use $...$ for LaTeX math.
-4. Provide 3-4 progressive steps in "stepByStepSolution" and exact "finalAnswer".
-5. Set each question's "subtopicId" and "subtopicTitle" to the exact lesson ID & title it tests!
+2. Include at least 1 "short_answer" active-recall question and the rest 4-option "mcq" questions.
+3. Keep option "explanation" to 1 crisp sentence and "stepByStepSolution" to 2-3 concise steps. Use $...$ for LaTeX math.
+4. Set each question's "subtopicId" and "subtopicTitle" to the exact lesson ID & title it tests!
 
 Return ONLY valid JSON:
 {
@@ -2139,33 +2200,32 @@ Return ONLY valid JSON:
         { "label": "C", "text": "...", "isCorrect": false, "explanation": "..." },
         { "label": "D", "text": "...", "isCorrect": false, "explanation": "..." }
       ],
-      "stepByStepSolution": ["Step 1: ...", "Step 2: ...", "Step 3: ..."],
+      "stepByStepSolution": ["Step 1: ...", "Step 2: ..."],
       "finalAnswer": "Exact final answer"
     }
   ]
 }`;
 
       const llmRes = await runModelPrompt(
-        "You are Khan Academy's elite adaptive assessment engine. You write fresh conceptual & quantitative problems and adapt missed concepts into brand-new question formats. Output strictly valid JSON.",
+        "You are Khan Academy's adaptive assessment engine. Output strictly valid compact JSON.",
         prompt,
-        3400,
-        30000,
-        { jsonMode: true, useAttachments: true }
+        3600,
+        15000,
+        { jsonMode: true, fastJson: true, useAttachments: false }
       );
-      if (!llmRes) {
-        return NextResponse.json(
-          { error: lastModelError || "Failed to generate adaptive quiz." },
-          { status: 504 }
-        );
+
+      let rawQs: unknown[] = [];
+      if (llmRes) {
+        const parsed = extractJsonObject<{ questions?: unknown[] }>(llmRes.text);
+        rawQs = Array.isArray(parsed?.questions)
+          ? parsed!.questions!
+          : extractJsonArray(llmRes.text) ||
+            salvageQuestionObjectsFromText(llmRes.text);
       }
 
-      const parsed = extractJsonObject<{ questions?: unknown[] }>(llmRes.text);
-      const rawQs = Array.isArray(parsed?.questions)
-        ? parsed!.questions!
-        : extractJsonArray(llmRes.text) || [];
       const labels = ["A", "B", "C", "D"];
 
-      const questions: StudyAdaptiveQuizQuestion[] = rawQs
+      let questions: StudyAdaptiveQuizQuestion[] = rawQs
         .slice(0, totalCount)
         .map((qRaw, idx) => {
           const q = (qRaw || {}) as Record<string, unknown>;
@@ -2226,7 +2286,60 @@ Return ONLY valid JSON:
           };
         });
 
-      return NextResponse.json({ questions, modelUsed: llmRes.modelUsed });
+      // Deterministic active-recall fallback if LLM timed out or returned unparseable text
+      if (questions.length === 0) {
+        const fallbackLessons =
+          coveredLessons.length > 0
+            ? coveredLessons
+            : primaryLesson
+            ? [primaryLesson]
+            : [];
+        const synthetic: StudyAdaptiveQuizQuestion[] = fallbackLessons
+          .slice(0, 3)
+          .map((les, idx) => ({
+            id: makeId(`aqfb-${idx}`),
+            subtopicId: les.id,
+            subtopicTitle: les.title,
+            questionType: "short_answer",
+            difficulty: idx === 0 ? "core" : "exam",
+            question: `Active Recall: In your own words, explain the key rule, sequence, or equation behind **${les.title}** and apply it to an example.`,
+            hint: les.description || `Review the core principle of ${les.title}.`,
+            stepByStepSolution: [
+              `State the primary definition or governing rule of ${les.title}.`,
+              les.description || "Show how inputs map to the final output.",
+            ],
+            finalAnswer:
+              les.description ||
+              `Clear statement and application of ${les.title}.`,
+          }));
+
+        if (unresolvedMistakes.length > 0) {
+          const mk = unresolvedMistakes[0];
+          synthetic.push({
+            id: makeId("aqfb-sp"),
+            subtopicId: mk.subtopicId || primaryLesson?.id || quizNodeId,
+            subtopicTitle: mk.subtopicTitle || primaryLesson?.title || quizNode.title,
+            questionType: "short_answer",
+            difficulty: "synthesis",
+            isSpiralRedemption: true,
+            linkedMistakeId: mk.id,
+            redemptionConcept: mk.subtopicTitle || "Spiral Review",
+            question: `Spiral Redemption (Concept Check): Earlier a mistake happened around: "${mk.question.slice(0, 140)}". Without copying the old prompt, explain the exact rule that resolves this concept and why "${mk.correctAnswer}" holds.`,
+            hint: mk.whyMissed || "Focus on the rule you missed last time.",
+            stepByStepSolution: [
+              `Identify why the previous choice failed: ${mk.whyMissed}`,
+              `Apply the correct rule leading to: ${mk.correctAnswer}`,
+            ],
+            finalAnswer: mk.correctAnswer,
+          });
+        }
+        questions = synthetic;
+      }
+
+      return NextResponse.json({
+        questions,
+        modelUsed: llmRes?.modelUsed || "fallback-active-recall",
+      });
     }
 
     // =========================================================================
@@ -2552,22 +2665,84 @@ Return ONLY valid JSON:
     }
 
     // =========================================================================
-    // MODE: Highlight-to-Ask ("Explain simpler" | "Give analogy" | "Make flashcard")
+    // MODE: Highlight-to-Ask ("Explain simpler" | "Give analogy" | "Flashcard" | "Ask follow-up")
     // =========================================================================
     if (mode === "highlight_action") {
       const selectedText = String(body.selectedText || "").trim().slice(0, 600);
-      const action: "simpler" | "analogy" | "flashcard" =
-        body.action === "analogy" || body.action === "flashcard"
+      const action: "simpler" | "analogy" | "flashcard" | "followup" =
+        body.action === "analogy" ||
+        body.action === "flashcard" ||
+        body.action === "followup"
           ? body.action
           : "simpler";
       const syllabusTitle = String(body.syllabusTitle || "");
       const subtopicTitle = String(body.subtopicTitle || "");
+      const followUpQuestion = String(body.followUpQuestion || "")
+        .trim()
+        .slice(0, 500);
+      const lessonContext = String(body.lessonContext || "")
+        .trim()
+        .slice(0, 2000);
+      const threadHistory = Array.isArray(body.threadHistory)
+        ? (body.threadHistory as Array<{ role?: string; content?: string }>).slice(
+            -6
+          )
+        : [];
 
       if (!selectedText) {
         return NextResponse.json(
           { error: "No highlighted text provided." },
           { status: 400 }
         );
+      }
+
+      if (action === "followup") {
+        if (!followUpQuestion) {
+          return NextResponse.json(
+            { error: "Please enter a follow-up question." },
+            { status: 400 }
+          );
+        }
+        const historyStr =
+          threadHistory.length > 0
+            ? `\nPrior Q&A on this point:\n${threadHistory
+                .map(
+                  (t) =>
+                    `${t.role === "assistant" ? "Tutor" : "Student"}: ${t.content || ""}`
+                )
+                .join("\n")}`
+            : "";
+        const prompt = `Course: ${syllabusTitle} | Topic: ${subtopicTitle}
+Highlighted point from the lesson: "${selectedText}"${
+          lessonContext ? `\nLesson context:\n${lessonContext}` : ""
+        }${historyStr}
+
+Student's Follow-Up Question: "${followUpQuestion}"
+
+Answer the student's specific follow-up question about that highlighted point directly, intuitively, and accurately in 2-5 sentences (use $...$ for inline LaTeX math and **bold** for key terms).
+Return ONLY valid JSON:
+{ "explanation": "..." }`;
+
+        const llmRes = await runModelPrompt(
+          "You are a sharp, encouraging tutor answering targeted student follow-up questions about highlighted lesson points. Output strictly valid JSON.",
+          prompt,
+          900,
+          14000,
+          { jsonMode: true, fastJson: true }
+        );
+        if (!llmRes) {
+          return NextResponse.json(
+            { error: lastModelError || "Could not answer follow-up." },
+            { status: 504 }
+          );
+        }
+        const parsed = extractJsonObject<{ explanation?: string }>(llmRes.text);
+        const fallbackPlain = llmRes.text
+          .replace(/<think>[\s\S]*?<\/think>/gi, "")
+          .trim();
+        return NextResponse.json({
+          explanation: String(parsed?.explanation || fallbackPlain),
+        });
       }
 
       if (action === "flashcard") {
@@ -2586,8 +2761,8 @@ Return ONLY valid JSON:
           "You create crisp active recall flashcards. Output strictly valid JSON.",
           prompt,
           600,
-          16000,
-          { jsonMode: true }
+          14000,
+          { jsonMode: true, fastJson: true }
         );
         if (!llmRes) {
           return NextResponse.json(
@@ -2625,8 +2800,8 @@ Return ONLY valid JSON:
         "You explain hard concepts simply and intuitively. Output strictly valid JSON.",
         prompt,
         600,
-        16000,
-        { jsonMode: true }
+        14000,
+        { jsonMode: true, fastJson: true }
       );
       if (!llmRes) {
         return NextResponse.json(

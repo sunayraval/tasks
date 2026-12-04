@@ -31,7 +31,11 @@ import {
 } from "@/types/taskit";
 import { isTaskDoneStatus } from "@/utils/myDayUtils";
 import { StudySyllabusSidebar } from "@/components/study/StudySyllabusSidebar";
-import { StudyMarkdown, renderStudyInline } from "@/components/study/StudyMarkdown";
+import {
+  StudyMarkdown,
+  renderStudyInline,
+  renderStudyTitle,
+} from "@/components/study/StudyMarkdown";
 import { StudyVisualRenderer } from "@/components/study/StudyVisualRenderer";
 import { StudyCheckpointCard } from "@/components/study/StudyCheckpointCard";
 import { StudyAdaptiveQuizCard } from "@/components/study/StudyAdaptiveQuizCard";
@@ -1891,21 +1895,28 @@ export const StudyModeView: React.FC<StudyModeViewProps> = ({
     onShowToast("Upgraded course to Khan Path (Quizzes + Unit Tests added)!");
   };
 
-  // Prefer the latest assistant lesson turn matching the active lesson subtopic
+  // Match the latest assistant turn for the active lesson subtopic safely
+  const safeTurns = Array.isArray(turns) ? turns : [];
   const activeSubId = progress.activeSubtopic?.id;
   const activeLessonTurn = (() => {
     if (activeSubId) {
-      for (let i = turns.length - 1; i >= 0; i--) {
-        if (
-          turns[i].role === "assistant" &&
-          turns[i].subtopicId === activeSubId
-        ) {
-          return turns[i];
+      for (let i = safeTurns.length - 1; i >= 0; i--) {
+        const t = safeTurns[i];
+        if (t && t.role === "assistant" && t.subtopicId === activeSubId) {
+          return t;
         }
       }
+      // If active node is a lesson that hasn't been generated yet, return null so "Start Lesson" shows cleanly
+      if (
+        !progress.activeSubtopic?.nodeType ||
+        progress.activeSubtopic.nodeType === "lesson"
+      ) {
+        return null;
+      }
     }
-    for (let i = turns.length - 1; i >= 0; i--) {
-      if (turns[i].role === "assistant") return turns[i];
+    for (let i = safeTurns.length - 1; i >= 0; i--) {
+      const t = safeTurns[i];
+      if (t && t.role === "assistant") return t;
     }
     return null;
   })();
@@ -2340,7 +2351,7 @@ export const StudyModeView: React.FC<StudyModeViewProps> = ({
                       <div className="space-y-1">
                         <div className="flex items-start justify-between gap-2">
                           <h3 className="text-sm font-bold text-white group-hover:text-highlight transition-colors line-clamp-1">
-                            {course.syllabus.title}
+                            {renderStudyTitle(course.syllabus.title)}
                           </h3>
                           <button
                             type="button"
@@ -2448,7 +2459,7 @@ export const StudyModeView: React.FC<StudyModeViewProps> = ({
                           >
                             <div className="min-w-0 flex-1">
                               <div className="truncate">
-                                {course.syllabus.title}
+                                {renderStudyTitle(course.syllabus.title)}
                               </div>
                               <div className="text-[10px] text-white/50 truncate">
                                 {prog.completedCount}/{prog.totalActive} done •{" "}
@@ -2476,7 +2487,7 @@ export const StudyModeView: React.FC<StudyModeViewProps> = ({
               </button>
 
               <h2 className="text-sm font-bold text-white truncate">
-                {syllabus.title}
+                {renderStudyTitle(syllabus.title)}
               </h2>
             </div>
 
@@ -3161,7 +3172,7 @@ export const StudyModeView: React.FC<StudyModeViewProps> = ({
               ) : !activeLessonTurn && progress.activeSubtopic ? (
                 <div className="rounded-2xl border theme-panel p-6 text-center space-y-3">
                   <h3 className="text-base font-bold text-white">
-                    {progress.activeSubtopic.title}
+                    {renderStudyTitle(progress.activeSubtopic.title)}
                   </h3>
                   <p className="text-xs text-white/60">
                     Ready to start this micro-lesson and its interactive checkpoint.
@@ -3188,11 +3199,15 @@ export const StudyModeView: React.FC<StudyModeViewProps> = ({
                   <div className="flex flex-wrap items-center justify-between gap-2 border-b border-white/10 pb-3.5">
                     <div>
                       <div className="text-[11px] font-mono text-primary uppercase tracking-wider">
-                        {activeLessonTurn.moduleTitle || syllabus.title}
+                        {renderStudyTitle(
+                          activeLessonTurn.moduleTitle || syllabus.title
+                        )}
                       </div>
                       <h3 className="text-base sm:text-lg font-bold text-white">
-                        {activeLessonTurn.subtopicTitle ||
-                          progress.activeSubtopic?.title}
+                        {renderStudyTitle(
+                          activeLessonTurn.subtopicTitle ||
+                            progress.activeSubtopic?.title
+                        )}
                       </h3>
                     </div>
 
@@ -3242,7 +3257,7 @@ export const StudyModeView: React.FC<StudyModeViewProps> = ({
                     </div>
                   )}
 
-                  {/* Lesson Content wrapped with Highlight-to-Ask Popover */}
+                  {/* Lesson Content, Worked Examples & Key Takeaways wrapped with Highlight-to-Ask Popover */}
                   <StudyHighlightPopover
                     syllabusTitle={syllabus.title}
                     subtopicTitle={
@@ -3253,6 +3268,7 @@ export const StudyModeView: React.FC<StudyModeViewProps> = ({
                       activeLessonTurn.subtopicId ||
                       progress.activeSubtopic?.id
                     }
+                    lessonContext={(activeLessonTurn.content || "").slice(0, 1800)}
                     aiProvider={activeProvider}
                     nvidiaModel={activeNvidiaModel}
                     geminiTier={geminiTier}
@@ -3261,85 +3277,85 @@ export const StudyModeView: React.FC<StudyModeViewProps> = ({
                     onAddFlashcard={(card) => handleAddFlashcardsBatch([card])}
                   >
                     <StudyMarkdown content={activeLessonTurn.content} />
-                  </StudyHighlightPopover>
 
-                  {/* Interactive Step-Through Worked Example Stepper */}
-                  {activeLessonTurn.workedSteps &&
-                    activeLessonTurn.workedSteps.length > 0 && (
-                      <div className="rounded-xl border border-white/12 bg-black/35 p-4 space-y-2.5">
-                        <div className="flex items-center justify-between gap-2">
-                          <span className="text-[11px] font-mono font-bold uppercase tracking-wider text-highlight">
-                            Interactive Step-Through Walkthrough (
-                            {Math.min(
-                              revealedWorkedSteps,
-                              activeLessonTurn.workedSteps.length
+                    {/* Interactive Step-Through Worked Example Stepper */}
+                    {activeLessonTurn.workedSteps &&
+                      activeLessonTurn.workedSteps.length > 0 && (
+                        <div className="mt-5 rounded-xl border border-white/12 bg-black/35 p-4 space-y-2.5">
+                          <div className="flex items-center justify-between gap-2">
+                            <span className="text-[11px] font-mono font-bold uppercase tracking-wider text-highlight">
+                              Interactive Step-Through Walkthrough (
+                              {Math.min(
+                                revealedWorkedSteps,
+                                activeLessonTurn.workedSteps.length
+                              )}
+                              /{activeLessonTurn.workedSteps.length})
+                            </span>
+                            {revealedWorkedSteps <
+                              activeLessonTurn.workedSteps.length && (
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  setRevealedWorkedSteps((c) => c + 1)
+                                }
+                                className="inline-flex items-center gap-1 rounded-lg border border-primary/40 bg-primary/15 px-2.5 py-1 text-[11px] font-semibold text-highlight hover:bg-primary/25 transition-colors"
+                              >
+                                <Eye className="h-3 w-3" />
+                                <span>
+                                  Reveal Step {revealedWorkedSteps + 1}
+                                </span>
+                              </button>
                             )}
-                            /{activeLessonTurn.workedSteps.length})
-                          </span>
-                          {revealedWorkedSteps <
-                            activeLessonTurn.workedSteps.length && (
-                            <button
-                              type="button"
-                              onClick={() =>
-                                setRevealedWorkedSteps((c) => c + 1)
-                              }
-                              className="inline-flex items-center gap-1 rounded-lg border border-primary/40 bg-primary/15 px-2.5 py-1 text-[11px] font-semibold text-highlight hover:bg-primary/25 transition-colors"
-                            >
-                              <Eye className="h-3 w-3" />
-                              <span>
-                                Reveal Step {revealedWorkedSteps + 1}
-                              </span>
-                            </button>
+                          </div>
+                          {revealedWorkedSteps > 0 ? (
+                            <div className="space-y-2">
+                              {activeLessonTurn.workedSteps
+                                .slice(0, revealedWorkedSteps)
+                                .map((ws, wsIdx) => (
+                                  <div
+                                    key={wsIdx}
+                                    className="rounded-lg border border-white/10 bg-white/[0.03] px-3 py-2 text-xs space-y-0.5"
+                                  >
+                                    <div className="font-bold text-primary">
+                                      {renderStudyInline(ws.title)}
+                                    </div>
+                                    <div className="text-zinc-200 leading-relaxed">
+                                      {renderStudyInline(ws.detail)}
+                                    </div>
+                                  </div>
+                                ))}
+                            </div>
+                          ) : (
+                            <p className="text-xs text-white/50">
+                              Try working it out yourself first, then click &ldquo;Reveal Step 1&rdquo; to check each step.
+                            </p>
                           )}
                         </div>
-                        {revealedWorkedSteps > 0 ? (
-                          <div className="space-y-2">
-                            {activeLessonTurn.workedSteps
-                              .slice(0, revealedWorkedSteps)
-                              .map((ws, wsIdx) => (
-                                <div
-                                  key={wsIdx}
-                                  className="rounded-lg border border-white/10 bg-white/[0.03] px-3 py-2 text-xs space-y-0.5"
-                                >
-                                  <div className="font-bold text-primary">
-                                    {renderStudyInline(ws.title)}
-                                  </div>
-                                  <div className="text-zinc-200 leading-relaxed">
-                                    {renderStudyInline(ws.detail)}
-                                  </div>
-                                </div>
-                              ))}
-                          </div>
-                        ) : (
-                          <p className="text-xs text-white/50">
-                            Try working it out yourself first, then click &ldquo;Reveal Step 1&rdquo; to check each step.
-                          </p>
-                        )}
-                      </div>
-                    )}
+                      )}
 
-                  {/* Key Takeaways */}
-                  {activeLessonTurn.keyTakeaways &&
-                    activeLessonTurn.keyTakeaways.length > 0 && (
-                      <div className="rounded-xl border border-primary/25 bg-primary/[0.08] p-3.5 space-y-1.5">
-                        <div className="text-[11px] font-mono font-bold uppercase tracking-wider text-highlight">
-                          Key Takeaways
+                    {/* Key Takeaways */}
+                    {activeLessonTurn.keyTakeaways &&
+                      activeLessonTurn.keyTakeaways.length > 0 && (
+                        <div className="mt-5 rounded-xl border border-primary/25 bg-primary/[0.08] p-3.5 space-y-1.5">
+                          <div className="text-[11px] font-mono font-bold uppercase tracking-wider text-highlight">
+                            Key Takeaways
+                          </div>
+                          <ul className="space-y-1">
+                            {activeLessonTurn.keyTakeaways.map((kt, kIdx) => (
+                              <li
+                                key={kIdx}
+                                className="flex items-start gap-2 text-xs text-zinc-100"
+                              >
+                                <CheckCircle2 className="h-3.5 w-3.5 text-primary shrink-0 mt-0.5" />
+                                <span className="leading-relaxed">
+                                  {renderStudyInline(kt)}
+                                </span>
+                              </li>
+                            ))}
+                          </ul>
                         </div>
-                        <ul className="space-y-1">
-                          {activeLessonTurn.keyTakeaways.map((kt, kIdx) => (
-                            <li
-                              key={kIdx}
-                              className="flex items-start gap-2 text-xs text-zinc-100"
-                            >
-                              <CheckCircle2 className="h-3.5 w-3.5 text-primary shrink-0 mt-0.5" />
-                              <span className="leading-relaxed">
-                                {renderStudyInline(kt)}
-                              </span>
-                            </li>
-                          ))}
-                        </ul>
-                      </div>
-                    )}
+                      )}
+                  </StudyHighlightPopover>
 
                   {/* Visual Diagram */}
                   {activeLessonTurn.visual && (

@@ -11,7 +11,10 @@ import {
   StudySyllabus,
   WorkspaceConfig,
 } from "@/types/taskit";
-import { renderStudyInline } from "@/components/study/StudyMarkdown";
+import {
+  renderStudyInline,
+  renderStudyTitle,
+} from "@/components/study/StudyMarkdown";
 import {
   ArrowRight,
   BookOpen,
@@ -112,14 +115,34 @@ export const StudyAdaptiveQuizCard: React.FC<StudyAdaptiveQuizCardProps> = ({
       }
 
       try {
+        // Send a lightweight syllabus & text-only attachments so quiz generation never hits 413 payload bloat
+        const slimSyllabus = {
+          id: syllabus.id,
+          topicQuery: syllabus.topicQuery,
+          title: syllabus.title,
+          overview: syllabus.overview,
+          academicLevel: syllabus.academicLevel,
+          studyStyle: syllabus.studyStyle,
+          referenceNotes: (syllabus.referenceNotes || "").slice(0, 8000),
+          mistakes: (syllabus.mistakes || []).slice(-12),
+          modules: syllabus.modules,
+        };
+        const slimAttachments = attachments.map((a) => ({
+          id: a.id,
+          name: a.name,
+          mimeType: a.mimeType,
+          sizeBytes: a.sizeBytes,
+          textContent: a.textContent ? a.textContent.slice(0, 3000) : undefined,
+        }));
+
         const res = await fetch("/api/study", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({
             mode: "generate_adaptive_quiz",
-            syllabus,
+            syllabus: slimSyllabus,
             quizNodeId: quizNode.id,
-            attachments,
+            attachments: slimAttachments,
             aiProvider,
             nvidiaModel,
             geminiModel: geminiTier,
@@ -319,7 +342,10 @@ export const StudyAdaptiveQuizCard: React.FC<StudyAdaptiveQuizCardProps> = ({
         </h3>
         <p className="text-xs text-white/60 max-w-md mx-auto">
           Crafting fresh active-recall questions on{" "}
-          <span className="text-white font-medium">{quizNode.title}</span> and adapting any earlier missed concepts into new variations.
+          <span className="text-white font-medium">
+            {renderStudyTitle(quizNode.title)}
+          </span>{" "}
+          and adapting any earlier missed concepts into new variations.
         </p>
       </div>
     );
@@ -424,7 +450,7 @@ export const StudyAdaptiveQuizCard: React.FC<StudyAdaptiveQuizCardProps> = ({
                   key={rq.id}
                   className="rounded-full border border-violet-300/30 bg-black/30 px-2.5 py-0.5 text-[11px] text-violet-100"
                 >
-                  ✓ {rq.redemptionConcept || rq.subtopicTitle} (Mastered 100 MP)
+                  ✓ {renderStudyTitle(rq.redemptionConcept || rq.subtopicTitle)} (Mastered 100 MP)
                 </span>
               ))}
             </div>
@@ -447,7 +473,7 @@ export const StudyAdaptiveQuizCard: React.FC<StudyAdaptiveQuizCardProps> = ({
                   className="flex items-center justify-between gap-2 rounded-lg border border-white/10 bg-black/35 px-3 py-1.5 text-xs"
                 >
                   <span className="truncate text-white/85">
-                    {mq.subtopicTitle}
+                    {renderStudyTitle(mq.subtopicTitle)}
                   </span>
                   <button
                     type="button"
@@ -532,11 +558,11 @@ export const StudyAdaptiveQuizCard: React.FC<StudyAdaptiveQuizCardProps> = ({
               {isUnitTest ? "Unit Mastery Test" : "Adaptive Mastery Quiz"}
             </span>
             <span className="text-[11px] font-mono text-white/55">
-              {moduleTitle}
+              {renderStudyTitle(moduleTitle)}
             </span>
           </div>
           <h3 className="text-base sm:text-lg font-bold text-white">
-            {quizNode.title}
+            {renderStudyTitle(quizNode.title)}
           </h3>
         </div>
 
@@ -604,11 +630,13 @@ export const StudyAdaptiveQuizCard: React.FC<StudyAdaptiveQuizCardProps> = ({
                 <span className="inline-flex items-center gap-1 rounded-full border border-violet-400/45 bg-violet-500/20 px-2.5 py-0.5 text-[10.5px] font-bold text-violet-100">
                   <Sparkles className="h-3 w-3 text-violet-300" />
                   Spiral Redemption ·{" "}
-                  {activeQ.redemptionConcept || activeQ.subtopicTitle}
+                  {renderStudyTitle(
+                    activeQ.redemptionConcept || activeQ.subtopicTitle
+                  )}
                 </span>
               ) : (
                 <span className="inline-flex items-center gap-1 rounded-full border border-white/15 bg-white/[0.06] px-2.5 py-0.5 text-[10.5px] font-semibold text-white/80">
-                  {activeQ.subtopicTitle}
+                  {renderStudyTitle(activeQ.subtopicTitle)}
                 </span>
               )}
               <span className="rounded-full bg-white/5 px-2 py-0.5 text-[10px] font-mono uppercase text-white/50">
@@ -800,7 +828,7 @@ export const StudyAdaptiveQuizCard: React.FC<StudyAdaptiveQuizCardProps> = ({
 
               {showSolution && (
                 <div className="rounded-xl border border-white/10 bg-black/40 p-3.5 space-y-1.5 text-xs text-zinc-200">
-                  {activeQ.stepByStepSolution.map((step, sIdx) => (
+                  {(activeQ.stepByStepSolution || []).map((step, sIdx) => (
                     <div key={sIdx}>
                       {renderStudyInline(step)}
                     </div>
