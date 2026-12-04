@@ -719,10 +719,7 @@ HOW TO BEHAVE:
     const runGemini = async (): Promise<boolean> => {
       if (!geminiKey) return false;
       const google = createGoogleGenerativeAI({ apiKey: geminiKey });
-      const gemCandidates =
-        geminiModel === "pro"
-          ? ["gemini-2.5-pro", "gemini-2.5-flash-lite", "gemini-2.5-flash"]
-          : ["gemini-2.5-flash-lite", "gemini-2.5-flash"];
+      const gemCandidates = ["gemini-2.5-flash-lite"];
       for (const gemId of gemCandidates) {
         try {
           const res = await generateText({
