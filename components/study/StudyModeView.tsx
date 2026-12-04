@@ -7,9 +7,11 @@ import {
   NVIDIA_MODEL_OPTIONS,
   SavedStudyCourse,
   StudyAcademicLevel,
+  StudyAdaptiveQuizQuestion,
   StudyAttachment,
   StudyAudioBrief,
   StudyCheckpoint,
+  StudyCourseStats,
   StudyCramSheet,
   StudyDrillQuestion,
   StudyFlashcard,
@@ -22,7 +24,9 @@ import {
   TaskItem,
   UserProfile,
   WorkspaceConfig,
+  computeMasteryAnalytics,
   computeSyllabusProgress,
+  interleaveKhanAcademyNodes,
   normalizeSyllabusStates,
 } from "@/types/taskit";
 import { isTaskDoneStatus } from "@/utils/myDayUtils";
@@ -30,6 +34,7 @@ import { StudySyllabusSidebar } from "@/components/study/StudySyllabusSidebar";
 import { StudyMarkdown, renderStudyInline } from "@/components/study/StudyMarkdown";
 import { StudyVisualRenderer } from "@/components/study/StudyVisualRenderer";
 import { StudyCheckpointCard } from "@/components/study/StudyCheckpointCard";
+import { StudyAdaptiveQuizCard } from "@/components/study/StudyAdaptiveQuizCard";
 import { StudyCramView } from "@/components/study/StudyCramView";
 import { StudyFlashcardsView } from "@/components/study/StudyFlashcardsView";
 import { StudyPracticeDrillView } from "@/components/study/StudyPracticeDrillView";
@@ -53,10 +58,12 @@ import {
   ChevronDown,
   ClipboardCheck,
   Cpu,
+  Crown,
   Eye,
   FastForward,
   FileText,
   FileUp,
+  Flame,
   GraduationCap,
   HelpCircle,
   KeyRound,
@@ -72,6 +79,7 @@ import {
   Trash2,
   Trophy,
   X,
+  Zap,
 } from "lucide-react";
 
 const LOCAL_STUDY_SESSION_KEY = "flo_study_session_v1";
@@ -383,6 +391,7 @@ export const StudyModeView: React.FC<StudyModeViewProps> = ({
   );
 
   const progress = computeSyllabusProgress(syllabus);
+  const masteryAnalytics = computeMasteryAnalytics(syllabus);
 
   // ===========================================================================
   // Core AI Tutor Turn Request
@@ -932,16 +941,27 @@ export const StudyModeView: React.FC<StudyModeViewProps> = ({
       subtopicId === prevActiveId &&
       nextProgress.activeSubtopic
     ) {
-      requestTutorTurn({
-        currentSyllabus: normalized,
-        actionType: "start_or_continue",
-        targetSubtopicId: nextProgress.activeSubtopic.id,
-      });
+      const nextIsQuiz =
+        nextProgress.activeSubtopic.nodeType === "quiz" ||
+        nextProgress.activeSubtopic.nodeType === "unit_test";
+      if (!nextIsQuiz) {
+        requestTutorTurn({
+          currentSyllabus: normalized,
+          actionType: "start_or_continue",
+          targetSubtopicId: nextProgress.activeSubtopic.id,
+        });
+      }
     }
   };
 
   const handleSelectActiveSubtopic = (subtopicId: string) => {
     if (!syllabus) return;
+    const targetNode = syllabus.modules
+      .flatMap((m) => m.subtopics)
+      .find((s) => s.id === subtopicId);
+    const isQuizTarget =
+      targetNode?.nodeType === "quiz" || targetNode?.nodeType === "unit_test";
+
     const reopened: StudySyllabus = {
       ...syllabus,
       modules: syllabus.modules.map((m) => ({
@@ -956,14 +976,59 @@ export const StudyModeView: React.FC<StudyModeViewProps> = ({
     const normalized = normalizeSyllabusStates(reopened, subtopicId);
     setSyllabus(normalized);
     setSessionStarted(true);
+    setWorkspaceMode("learn");
     setMobileDrawerOpen(false);
     persistSession(normalized, turns, true);
 
-    requestTutorTurn({
-      currentSyllabus: normalized,
-      actionType: "start_or_continue",
-      targetSubtopicId: subtopicId,
-    });
+    if (!isQuizTarget) {
+      const existingTurn = turns.some(
+        (t) => t.role === "assistant" && t.subtopicId === subtopicId && t.content
+      );
+      if (!existingTurn) {
+        requestTutorTurn({
+          currentSyllabus: normalized,
+          actionType: "start_or_continue",
+          targetSubtopicId: subtopicId,
+        });
+      }
+    }
+  };
+
+  const recordStatsOnSyllabus = (
+    syl: StudySyllabus,
+    isCorrect: boolean,
+    extra?: {
+      quizCompleted?: boolean;
+      unitTestCompleted?: boolean;
+      redemptionsResolved?: number;
+    }
+  ): StudySyllabus => {
+    const prev: StudyCourseStats = syl.stats || {
+      totalQuestionsAnswered: 0,
+      totalCorrectAnswers: 0,
+      currentStreak: 0,
+      bestStreak: 0,
+      quizzesCompleted: 0,
+      unitTestsCompleted: 0,
+      redemptionsResolved: 0,
+    };
+    const nextStreak = isCorrect ? prev.currentStreak + 1 : 0;
+    return {
+      ...syl,
+      stats: {
+        totalQuestionsAnswered: prev.totalQuestionsAnswered + 1,
+        totalCorrectAnswers: prev.totalCorrectAnswers + (isCorrect ? 1 : 0),
+        currentStreak: nextStreak,
+        bestStreak: Math.max(prev.bestStreak, nextStreak),
+        quizzesCompleted:
+          prev.quizzesCompleted + (extra?.quizCompleted ? 1 : 0),
+        unitTestsCompleted:
+          prev.unitTestsCompleted + (extra?.unitTestCompleted ? 1 : 0),
+        redemptionsResolved:
+          prev.redemptionsResolved + (extra?.redemptionsResolved || 0),
+      },
+      updatedAt: new Date().toISOString(),
+    };
   };
 
   // ===========================================================================
@@ -992,12 +1057,25 @@ export const StudyModeView: React.FC<StudyModeViewProps> = ({
     setTurns(nextTurns);
 
     if (option.isCorrect) {
+      const withStat = recordStatsOnSyllabus(syllabus, true);
       const updatedSyllabus = normalizeSyllabusStates({
-        ...syllabus,
-        modules: syllabus.modules.map((m) => ({
+        ...withStat,
+        modules: withStat.modules.map((m) => ({
           ...m,
           subtopics: m.subtopics.map((s) =>
-            s.id === checkpoint.subtopicId ? { ...s, state: "mastered" } : s
+            s.id === checkpoint.subtopicId
+              ? {
+                  ...s,
+                  state: "mastered",
+                  needsReview: false,
+                  masteryTier:
+                    s.masteryTier === "mastered" ||
+                    s.masteryTier === "proficient"
+                      ? s.masteryTier
+                      : ("familiar" as const),
+                  masteryScore: Math.max(s.masteryScore || 0, 50),
+                }
+              : s
           ),
         })),
       });
@@ -1005,7 +1083,10 @@ export const StudyModeView: React.FC<StudyModeViewProps> = ({
       persistSession(updatedSyllabus, nextTurns, true);
 
       const nextProg = computeSyllabusProgress(updatedSyllabus);
-      if (nextProg.activeSubtopic && !nextProg.isComplete) {
+      const nextIsQuiz =
+        nextProg.activeSubtopic?.nodeType === "quiz" ||
+        nextProg.activeSubtopic?.nodeType === "unit_test";
+      if (nextProg.activeSubtopic && !nextProg.isComplete && !nextIsQuiz) {
         requestTutorTurn({
           currentSyllabus: updatedSyllabus,
           actionType: "start_or_continue",
@@ -1031,7 +1112,26 @@ export const StudyModeView: React.FC<StudyModeViewProps> = ({
         whyMissed: option.explanation || "Incorrect checkpoint selection.",
         createdAt: new Date().toISOString(),
       };
-      const updatedSyl = appendMistakesToSyllabus(syllabus, [mkEntry]);
+      const withMistake = appendMistakesToSyllabus(
+        recordStatsOnSyllabus(syllabus, false),
+        [mkEntry]
+      );
+      const updatedSyl: StudySyllabus = {
+        ...withMistake,
+        modules: withMistake.modules.map((m) => ({
+          ...m,
+          subtopics: m.subtopics.map((s) =>
+            s.id === checkpoint.subtopicId
+              ? {
+                  ...s,
+                  needsReview: true,
+                  masteryTier: "attempted" as const,
+                  masteryScore: Math.max(s.masteryScore || 0, 25),
+                }
+              : s
+          ),
+        })),
+      };
       setSyllabus(updatedSyl);
       persistSession(updatedSyl, nextTurns, true);
       requestTutorTurn({
@@ -1586,15 +1686,232 @@ export const StudyModeView: React.FC<StudyModeViewProps> = ({
     );
   };
 
-  // Only show the latest assistant lesson turn (plus any user follow-ups after it) so the screen stays clean and focused on 1 lesson at a time
-  const latestAssistantIdx = (() => {
-    for (let i = turns.length - 1; i >= 0; i--) {
-      if (turns[i].role === "assistant") return i;
+  const handleSaveAdaptiveQuizProgress = (
+    quizNodeId: string,
+    questions: StudyAdaptiveQuizQuestion[]
+  ) => {
+    if (!syllabus) return;
+    const nextSyl: StudySyllabus = {
+      ...syllabus,
+      adaptiveQuizzes: {
+        ...(syllabus.adaptiveQuizzes || {}),
+        [quizNodeId]: questions,
+      },
+      updatedAt: new Date().toISOString(),
+    };
+    setSyllabus(nextSyl);
+    persistSession(nextSyl, turns, sessionStarted);
+  };
+
+  const handleFinishAdaptiveQuiz = (result: {
+    quizNodeId: string;
+    questions: StudyAdaptiveQuizQuestion[];
+    scorePct: number;
+    passed: boolean;
+  }) => {
+    if (!syllabus) return;
+    const quizNode = syllabus.modules
+      .flatMap((m) => m.subtopics)
+      .find((s) => s.id === result.quizNodeId);
+    const isUnitTest = quizNode?.nodeType === "unit_test";
+
+    let working: StudySyllabus = {
+      ...syllabus,
+      adaptiveQuizzes: {
+        ...(syllabus.adaptiveQuizzes || {}),
+        [result.quizNodeId]: result.questions,
+      },
+    };
+
+    const newMistakes: StudyMistakeEntry[] = [];
+    const redeemedIds = new Set<string>();
+    const passedSubIds = new Set<string>();
+    const crownSubIds = new Set<string>();
+    const missedSubIds = new Set<string>();
+
+    for (const q of result.questions) {
+      const ok = q.isCorrect === true;
+      working = recordStatsOnSyllabus(working, ok);
+      if (ok) {
+        if (q.subtopicId) {
+          passedSubIds.add(q.subtopicId);
+          if (isUnitTest || result.scorePct === 100 || q.isSpiralRedemption) {
+            crownSubIds.add(q.subtopicId);
+          }
+        }
+        if (q.isSpiralRedemption && q.linkedMistakeId) {
+          redeemedIds.add(q.linkedMistakeId);
+        }
+      } else {
+        if (q.subtopicId) missedSubIds.add(q.subtopicId);
+        const pickedOpt = q.options?.find(
+          (o) => o.id === q.userSelectedOptionId
+        );
+        const rightOpt = q.options?.find((o) => o.isCorrect);
+        newMistakes.push({
+          id: makeLocalId("mk"),
+          subtopicId: q.subtopicId,
+          subtopicTitle: q.subtopicTitle,
+          source: isUnitTest ? "unit_test" : "quiz",
+          question: q.question,
+          yourAnswer: pickedOpt
+            ? `${pickedOpt.label}. ${pickedOpt.text}`
+            : q.userShortAnswer || "(No answer)",
+          correctAnswer: rightOpt
+            ? `${rightOpt.label}. ${rightOpt.text}`
+            : q.finalAnswer || "See step-by-step solution",
+          whyMissed:
+            pickedOpt?.explanation ||
+            q.aiFeedback ||
+            "Missed during adaptive mastery quiz.",
+          createdAt: new Date().toISOString(),
+        });
+      }
     }
-    return -1;
+
+    const prevStats: StudyCourseStats = working.stats || {
+      totalQuestionsAnswered: 0,
+      totalCorrectAnswers: 0,
+      currentStreak: 0,
+      bestStreak: 0,
+      quizzesCompleted: 0,
+      unitTestsCompleted: 0,
+      redemptionsResolved: 0,
+    };
+
+    working = {
+      ...working,
+      stats: {
+        ...prevStats,
+        quizzesCompleted:
+          prevStats.quizzesCompleted + (!isUnitTest && result.passed ? 1 : 0),
+        unitTestsCompleted:
+          prevStats.unitTestsCompleted + (isUnitTest && result.passed ? 1 : 0),
+        redemptionsResolved:
+          prevStats.redemptionsResolved + redeemedIds.size,
+      },
+      mistakes: (working.mistakes || []).map((m) =>
+        redeemedIds.has(m.id) ? { ...m, resolved: true } : m
+      ),
+      modules: working.modules.map((m) => ({
+        ...m,
+        subtopics: m.subtopics.map((s) => {
+          if (s.id === result.quizNodeId) {
+            return {
+              ...s,
+              quizAttempts: (s.quizAttempts || 0) + 1,
+              lastQuizScorePct: result.scorePct,
+              needsReview: !result.passed,
+              masteryScore: result.scorePct,
+            };
+          }
+          if (!s.nodeType || s.nodeType === "lesson") {
+            if (missedSubIds.has(s.id)) {
+              return {
+                ...s,
+                needsReview: true,
+                masteryTier: "attempted" as const,
+                masteryScore: Math.max(s.masteryScore || 0, 25),
+              };
+            }
+            if (crownSubIds.has(s.id)) {
+              return {
+                ...s,
+                needsReview: false,
+                masteryTier: "mastered" as const,
+                masteryScore: 100,
+              };
+            }
+            if (passedSubIds.has(s.id)) {
+              const keepMastered = s.masteryTier === "mastered";
+              return {
+                ...s,
+                needsReview: false,
+                masteryTier: keepMastered
+                  ? ("mastered" as const)
+                  : ("proficient" as const),
+                masteryScore: keepMastered ? 100 : 80,
+              };
+            }
+          }
+          return s;
+        }),
+      })),
+    };
+
+    working = appendMistakesToSyllabus(working, newMistakes);
+    setSyllabus(working);
+    persistSession(working, turns, sessionStarted);
+    onShowToast(
+      result.passed
+        ? `Quiz passed (${result.scorePct}%)! Mastery updated.`
+        : `Scored ${result.scorePct}% — missed concepts queued for spiral review.`
+    );
+  };
+
+  const handleAdvanceAfterQuiz = () => {
+    if (!syllabus || !progress.activeSubtopic) return;
+    const quizId = progress.activeSubtopic.id;
+    const advanced = normalizeSyllabusStates({
+      ...syllabus,
+      modules: syllabus.modules.map((m) => ({
+        ...m,
+        subtopics: m.subtopics.map((s) =>
+          s.id === quizId ? { ...s, state: "mastered" as const } : s
+        ),
+      })),
+    });
+    setSyllabus(advanced);
+    persistSession(advanced, turns, true);
+
+    const nextProg = computeSyllabusProgress(advanced);
+    if (
+      nextProg.activeSubtopic &&
+      !nextProg.isComplete &&
+      (!nextProg.activeSubtopic.nodeType ||
+        nextProg.activeSubtopic.nodeType === "lesson")
+    ) {
+      requestTutorTurn({
+        currentSyllabus: advanced,
+        actionType: "start_or_continue",
+        targetSubtopicId: nextProg.activeSubtopic.id,
+      });
+    }
+  };
+
+  const handleUpgradeLegacySyllabusToKhanPath = () => {
+    if (!syllabus) return;
+    const upgraded = normalizeSyllabusStates({
+      ...syllabus,
+      modules: interleaveKhanAcademyNodes(syllabus.modules),
+      updatedAt: new Date().toISOString(),
+    });
+    setSyllabus(upgraded);
+    persistSession(upgraded, turns, sessionStarted);
+    onShowToast("Upgraded course to Khan Path (Quizzes + Unit Tests added)!");
+  };
+
+  // Prefer the latest assistant lesson turn matching the active lesson subtopic
+  const activeSubId = progress.activeSubtopic?.id;
+  const activeLessonTurn = (() => {
+    if (activeSubId) {
+      for (let i = turns.length - 1; i >= 0; i--) {
+        if (
+          turns[i].role === "assistant" &&
+          turns[i].subtopicId === activeSubId
+        ) {
+          return turns[i];
+        }
+      }
+    }
+    for (let i = turns.length - 1; i >= 0; i--) {
+      if (turns[i].role === "assistant") return turns[i];
+    }
+    return null;
   })();
-  const activeLessonTurn =
-    latestAssistantIdx !== -1 ? turns[latestAssistantIdx] : null;
+  const isQuizNodeActive =
+    progress.activeSubtopic?.nodeType === "quiz" ||
+    progress.activeSubtopic?.nodeType === "unit_test";
 
   return (
     <div className="mx-auto w-full max-w-5xl py-2 sm:py-4">
@@ -2299,6 +2616,100 @@ export const StudyModeView: React.FC<StudyModeViewProps> = ({
             })}
           </div>
 
+          {/* Khan Academy Mastery Telemetry Strip */}
+          <div className="rounded-2xl border theme-panel px-4 py-3 space-y-2">
+            <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+              <div className="flex flex-wrap items-center gap-3">
+                <span className="inline-flex items-center gap-1.5 font-bold text-white">
+                  <Crown className="h-3.5 w-3.5 text-amber-300" />
+                  Mastery:{" "}
+                  <span className="font-mono text-highlight">
+                    {masteryAnalytics.earnedPoints}/{masteryAnalytics.maxPoints} MP ({masteryAnalytics.masteryPct}%)
+                  </span>
+                </span>
+                <span className="inline-flex items-center gap-1 text-white/70 font-mono text-[11px]">
+                  <Target className="h-3 w-3 text-emerald-400" />
+                  Acc: {masteryAnalytics.accuracyPct}% (
+                  {masteryAnalytics.stats.totalCorrectAnswers}/
+                  {masteryAnalytics.stats.totalQuestionsAnswered})
+                </span>
+                <span className="inline-flex items-center gap-1 text-white/70 font-mono text-[11px]">
+                  <Flame className="h-3 w-3 text-amber-400" />
+                  Streak: {masteryAnalytics.stats.currentStreak} (Best{" "}
+                  {masteryAnalytics.stats.bestStreak})
+                </span>
+                {masteryAnalytics.hasKhanPath && (
+                  <span className="inline-flex items-center gap-1 text-white/70 font-mono text-[11px]">
+                    <Zap className="h-3 w-3 text-violet-300" />
+                    Quizzes: {masteryAnalytics.completedQuizzes}/
+                    {masteryAnalytics.totalQuizzes}
+                    {masteryAnalytics.totalUnitTests > 0
+                      ? ` · Units: ${masteryAnalytics.completedUnitTests}/${masteryAnalytics.totalUnitTests}`
+                      : ""}
+                  </span>
+                )}
+              </div>
+
+              <div className="flex items-center gap-2">
+                {masteryAnalytics.stats.redemptionsResolved > 0 && (
+                  <span className="rounded-full border border-violet-400/35 bg-violet-500/15 px-2 py-0.5 text-[10.5px] font-semibold text-violet-200">
+                    🔄 {masteryAnalytics.stats.redemptionsResolved} redeemed
+                  </span>
+                )}
+                {masteryAnalytics.unresolvedMistakesCount > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => setWorkspaceMode("mistakes")}
+                    className="rounded-full border border-rose-400/35 bg-rose-500/15 hover:bg-rose-500/25 px-2 py-0.5 text-[10.5px] font-semibold text-rose-200 transition-colors"
+                  >
+                    ⚠️ {masteryAnalytics.unresolvedMistakesCount} queued for Spiral Recall
+                  </button>
+                )}
+              </div>
+            </div>
+
+            {masteryAnalytics.lessonCount > 0 && (
+              <div className="h-1.5 w-full rounded-full bg-white/10 overflow-hidden flex">
+                {masteryAnalytics.tiers.mastered > 0 && (
+                  <div
+                    className="h-full bg-amber-300 transition-all duration-500"
+                    style={{
+                      width: `${(masteryAnalytics.tiers.mastered / masteryAnalytics.lessonCount) * 100}%`,
+                    }}
+                    title={`Mastered Crown (100 MP): ${masteryAnalytics.tiers.mastered}`}
+                  />
+                )}
+                {masteryAnalytics.tiers.proficient > 0 && (
+                  <div
+                    className="h-full bg-emerald-400 transition-all duration-500"
+                    style={{
+                      width: `${(masteryAnalytics.tiers.proficient / masteryAnalytics.lessonCount) * 100}%`,
+                    }}
+                    title={`Proficient (80 MP): ${masteryAnalytics.tiers.proficient}`}
+                  />
+                )}
+                {masteryAnalytics.tiers.familiar > 0 && (
+                  <div
+                    className="h-full bg-sky-400 transition-all duration-500"
+                    style={{
+                      width: `${(masteryAnalytics.tiers.familiar / masteryAnalytics.lessonCount) * 100}%`,
+                    }}
+                    title={`Familiar (50 MP): ${masteryAnalytics.tiers.familiar}`}
+                  />
+                )}
+                {masteryAnalytics.tiers.attempted > 0 && (
+                  <div
+                    className="h-full bg-rose-400 transition-all duration-500"
+                    style={{
+                      width: `${(masteryAnalytics.tiers.attempted / masteryAnalytics.lessonCount) * 100}%`,
+                    }}
+                    title={`Attempted / Review (25 MP): ${masteryAnalytics.tiers.attempted}`}
+                  />
+                )}
+              </div>
+            )}
+          </div>
+
           {showDiagnostic && (
             <StudyDiagnosticCard
               syllabus={syllabus}
@@ -2432,6 +2843,7 @@ export const StudyModeView: React.FC<StudyModeViewProps> = ({
                 }
                 onToggleSkipKnown={handleToggleSkipKnown}
                 onSelectActiveSubtopic={handleSelectActiveSubtopic}
+                onUpgradeToKhanPath={handleUpgradeLegacySyllabusToKhanPath}
               />
             </div>
 
@@ -2554,6 +2966,7 @@ export const StudyModeView: React.FC<StudyModeViewProps> = ({
                     }
                     onToggleSkipKnown={handleToggleSkipKnown}
                     onSelectActiveSubtopic={handleSelectActiveSubtopic}
+                    onUpgradeToKhanPath={handleUpgradeLegacySyllabusToKhanPath}
                   />
                 </div>
               </div>
@@ -2712,11 +3125,12 @@ export const StudyModeView: React.FC<StudyModeViewProps> = ({
                 <div className="rounded-2xl border border-emerald-400/50 bg-emerald-950/30 p-8 text-center space-y-3">
                   <Trophy className="mx-auto h-8 w-8 text-emerald-300" />
                   <h3 className="text-xl font-bold text-white">
-                    100% Syllabus Completed!
+                    100% Mastery Path Completed!
                   </h3>
                   <p className="text-xs sm:text-sm text-emerald-100/80">
-                    You finished all {progress.totalActive} topics in{" "}
-                    <strong>{syllabus.title}</strong>.
+                    You finished all {progress.totalActive} milestones in{" "}
+                    <strong>{syllabus.title}</strong> ({masteryAnalytics.earnedPoints}/
+                    {masteryAnalytics.maxPoints} MP · {masteryAnalytics.accuracyPct}% accuracy).
                   </p>
                   <button
                     type="button"
@@ -2724,6 +3138,47 @@ export const StudyModeView: React.FC<StudyModeViewProps> = ({
                     className="inline-flex items-center gap-2 rounded-xl bg-emerald-400 px-4 py-2 text-xs font-bold text-black"
                   >
                     <span>Study Another Topic</span>
+                  </button>
+                </div>
+              ) : isQuizNodeActive && progress.activeSubtopic ? (
+                <StudyAdaptiveQuizCard
+                  syllabus={syllabus}
+                  quizNode={progress.activeSubtopic}
+                  moduleTitle={progress.activeModule?.title || syllabus.title}
+                  attachments={attachments}
+                  aiProvider={activeProvider}
+                  nvidiaModel={activeNvidiaModel}
+                  geminiTier={geminiTier}
+                  workspaceConfig={workspaceConfig}
+                  effectiveApiKey={effectiveApiKey}
+                  onSaveQuizProgress={handleSaveAdaptiveQuizProgress}
+                  onFinishQuiz={handleFinishAdaptiveQuiz}
+                  onAdvanceAfterQuiz={handleAdvanceAfterQuiz}
+                  onJumpToLesson={handleSelectActiveSubtopic}
+                  onAddFlashcard={(card) => handleAddFlashcardsBatch([card])}
+                  onShowToast={onShowToast}
+                />
+              ) : !activeLessonTurn && progress.activeSubtopic ? (
+                <div className="rounded-2xl border theme-panel p-6 text-center space-y-3">
+                  <h3 className="text-base font-bold text-white">
+                    {progress.activeSubtopic.title}
+                  </h3>
+                  <p className="text-xs text-white/60">
+                    Ready to start this micro-lesson and its interactive checkpoint.
+                  </p>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      requestTutorTurn({
+                        currentSyllabus: syllabus,
+                        actionType: "start_or_continue",
+                        targetSubtopicId: progress.activeSubtopic?.id,
+                      })
+                    }
+                    className="inline-flex items-center gap-2 rounded-xl bg-primary px-4 py-2 text-xs font-bold text-black hover:brightness-110"
+                  >
+                    <Sparkles className="h-3.5 w-3.5" />
+                    <span>Start Lesson</span>
                   </button>
                 </div>
               ) : activeLessonTurn ? (

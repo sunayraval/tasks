@@ -5,7 +5,9 @@ import {
   StudyModule,
   StudySubtopic,
   StudySyllabus,
+  computeMasteryAnalytics,
   computeSyllabusProgress,
+  resolveEffectiveMasteryTier,
 } from "@/types/study";
 import {
   AlertTriangle,
@@ -13,11 +15,14 @@ import {
   ArrowUp,
   Check,
   CheckCircle2,
+  Crown,
   FastForward,
   Pencil,
   Plus,
   Trash2,
+  Trophy,
   X,
+  Zap,
 } from "lucide-react";
 
 interface StudySyllabusSidebarProps {
@@ -46,6 +51,7 @@ interface StudySyllabusSidebarProps {
   onAddSubtopic: (moduleId: string, title: string) => void;
   onToggleSkipKnown: (subtopicId: string) => void;
   onSelectActiveSubtopic: (subtopicId: string) => void;
+  onUpgradeToKhanPath?: () => void;
 }
 
 export const StudySyllabusSidebar: React.FC<StudySyllabusSidebarProps> = ({
@@ -60,6 +66,7 @@ export const StudySyllabusSidebar: React.FC<StudySyllabusSidebarProps> = ({
   onAddSubtopic,
   onToggleSkipKnown,
   onSelectActiveSubtopic,
+  onUpgradeToKhanPath,
 }) => {
   const [editingId, setEditingId] = useState<string | null>(null);
   const [editingText, setEditingText] = useState<string>("");
@@ -69,6 +76,7 @@ export const StudySyllabusSidebar: React.FC<StudySyllabusSidebarProps> = ({
   const [showAddModule, setShowAddModule] = useState<boolean>(false);
 
   const progress = computeSyllabusProgress(syllabus);
+  const analytics = computeMasteryAnalytics(syllabus);
 
   const startEdit = (id: string, title: string, e: React.MouseEvent) => {
     e.stopPropagation();
@@ -82,31 +90,47 @@ export const StudySyllabusSidebar: React.FC<StudySyllabusSidebarProps> = ({
       className="flex flex-col rounded-2xl border theme-panel overflow-hidden"
     >
       {/* Simple Header */}
-      <div className="flex items-center justify-between border-b border-white/10 px-4 py-3">
-        <div>
-          <h3 className="text-xs font-bold uppercase tracking-wider text-white">
-            Syllabus Outline
-          </h3>
-          <div className="flex items-center gap-2 mt-0.5">
-            <p className="text-[11px] text-white/50">
-              {progress.completedCount} of {progress.totalActive} completed
-            </p>
-            {progress.needsReviewCount > 0 && (
-              <span className="inline-flex items-center gap-1 rounded-full border border-rose-400/40 bg-rose-500/15 px-1.5 py-0.5 text-[9.5px] font-semibold text-rose-200">
-                <AlertTriangle className="h-2.5 w-2.5 text-rose-400" />
-                {progress.needsReviewCount} weak
+      <div className="border-b border-white/10 px-4 py-3 space-y-2">
+        <div className="flex items-center justify-between gap-2">
+          <div>
+            <h3 className="text-xs font-bold uppercase tracking-wider text-white">
+              Mastery Path
+            </h3>
+            <div className="flex items-center gap-2 mt-0.5 flex-wrap">
+              <p className="text-[11px] font-mono text-highlight font-semibold">
+                {analytics.earnedPoints}/{analytics.maxPoints} MP ({analytics.masteryPct}%)
+              </p>
+              <span className="text-[10px] text-white/45">
+                · {progress.completedCount}/{progress.totalActive} nodes
               </span>
-            )}
+              {progress.needsReviewCount > 0 && (
+                <span className="inline-flex items-center gap-1 rounded-full border border-rose-400/40 bg-rose-500/15 px-1.5 py-0.5 text-[9.5px] font-semibold text-rose-200">
+                  <AlertTriangle className="h-2.5 w-2.5 text-rose-400" />
+                  {progress.needsReviewCount} weak
+                </span>
+              )}
+            </div>
           </div>
+          <button
+            type="button"
+            onClick={() => setShowAddModule((v) => !v)}
+            className="inline-flex items-center gap-1 rounded-lg border border-white/15 bg-white/5 px-2.5 py-1 text-[11px] font-medium text-white/80 hover:text-white hover:border-primary/40 transition-colors shrink-0"
+          >
+            <Plus className="h-3 w-3 text-primary" />
+            <span>Section</span>
+          </button>
         </div>
-        <button
-          type="button"
-          onClick={() => setShowAddModule((v) => !v)}
-          className="inline-flex items-center gap-1 rounded-lg border border-white/15 bg-white/5 px-2.5 py-1 text-[11px] font-medium text-white/80 hover:text-white hover:border-primary/40 transition-colors"
-        >
-          <Plus className="h-3 w-3 text-primary" />
-          <span>Add Section</span>
-        </button>
+
+        {!analytics.hasKhanPath && onUpgradeToKhanPath && (
+          <button
+            type="button"
+            onClick={onUpgradeToKhanPath}
+            className="w-full inline-flex items-center justify-center gap-1.5 rounded-xl border border-primary/45 bg-primary/15 hover:bg-primary/25 px-3 py-1.5 text-[11px] font-bold text-highlight transition-colors"
+          >
+            <Zap className="h-3.5 w-3.5 text-primary" />
+            <span>Upgrade to Khan Path (Quizzes + Unit Tests)</span>
+          </button>
+        )}
       </div>
 
       {showAddModule && (
@@ -222,20 +246,35 @@ export const StudySyllabusSidebar: React.FC<StudySyllabusSidebarProps> = ({
                   const isActive = sub.state === "in_progress";
                   const isMastered = sub.state === "mastered";
                   const isKnown = sub.state === "skipped_known";
-                  const isWeakSpot = Boolean(sub.needsReview) && !isMastered;
+                  const isQuiz = sub.nodeType === "quiz";
+                  const isUnitTest = sub.nodeType === "unit_test";
+                  const tier = resolveEffectiveMasteryTier(sub);
+                  const isWeakSpot = Boolean(sub.needsReview) && tier !== "mastered";
                   const isEditingSub = editingId === sub.id;
 
                   return (
                     <div
                       key={sub.id}
-                      title="Click to jump to this topic anytime"
+                      title="Click to jump to this step anytime"
                       onClick={() => {
                         if (!isEditingSub && !isBusy) {
                           onSelectActiveSubtopic(sub.id);
                         }
                       }}
                       className={`group flex items-center justify-between gap-2 rounded-xl border px-3 py-2 text-xs transition-all cursor-pointer ${
-                        isActive
+                        isUnitTest
+                          ? isActive
+                            ? "border-amber-400/80 bg-amber-500/20 text-white font-semibold shadow-sm"
+                            : isMastered
+                            ? "border-amber-400/35 bg-amber-500/10 text-amber-100"
+                            : "border-amber-400/20 bg-amber-500/[0.05] text-amber-100/85 hover:bg-amber-500/10"
+                          : isQuiz
+                          ? isActive
+                            ? "ml-2 border-violet-400/80 bg-violet-500/20 text-white font-semibold shadow-sm"
+                            : isMastered
+                            ? "ml-2 border-emerald-400/35 bg-emerald-500/[0.08] text-emerald-100"
+                            : "ml-2 border-violet-400/20 bg-violet-500/[0.06] text-violet-100/80 hover:bg-violet-500/10"
+                          : isActive
                           ? isWeakSpot
                             ? "border-rose-400/70 bg-rose-500/15 text-white font-semibold shadow-sm"
                             : "border-primary/60 bg-primary/15 text-white font-semibold shadow-sm"
@@ -248,10 +287,26 @@ export const StudySyllabusSidebar: React.FC<StudySyllabusSidebarProps> = ({
                           : "border-transparent bg-white/[0.03] text-zinc-300 hover:bg-white/[0.07] hover:text-white"
                       }`}
                     >
-                      {/* Left Status Dot / Check + Title */}
+                      {/* Left Mastery / Milestone Indicator + Title */}
                       <div className="flex items-center gap-2.5 min-w-0 flex-1">
-                        {isMastered ? (
+                        {isUnitTest ? (
+                          <Trophy
+                            className={`h-4 w-4 shrink-0 ${
+                              isMastered ? "text-amber-300" : "text-amber-400/80"
+                            }`}
+                          />
+                        ) : isQuiz ? (
+                          <Zap
+                            className={`h-3.5 w-3.5 shrink-0 ${
+                              isMastered ? "text-emerald-300" : "text-violet-300"
+                            }`}
+                          />
+                        ) : tier === "mastered" ? (
+                          <Crown className="h-4 w-4 text-amber-300 shrink-0" />
+                        ) : tier === "proficient" ? (
                           <CheckCircle2 className="h-4 w-4 text-emerald-400 shrink-0" />
+                        ) : tier === "familiar" ? (
+                          <CheckCircle2 className="h-4 w-4 text-sky-300 shrink-0" />
                         ) : isKnown ? (
                           <FastForward className="h-3.5 w-3.5 text-amber-300 shrink-0" />
                         ) : isWeakSpot ? (
@@ -310,7 +365,20 @@ export const StudySyllabusSidebar: React.FC<StudySyllabusSidebarProps> = ({
                         ) : (
                           <span className="truncate flex-1">{sub.title}</span>
                         )}
-                        {isWeakSpot && !isEditingSub && (
+                        {(isQuiz || isUnitTest) &&
+                          typeof sub.lastQuizScorePct === "number" &&
+                          !isEditingSub && (
+                            <span
+                              className={`rounded px-1.5 py-0.5 text-[9.5px] font-mono font-bold shrink-0 ${
+                                sub.lastQuizScorePct >= 70
+                                  ? "bg-emerald-500/20 text-emerald-200"
+                                  : "bg-amber-500/20 text-amber-200"
+                              }`}
+                            >
+                              {sub.lastQuizScorePct}%
+                            </span>
+                          )}
+                        {!isQuiz && !isUnitTest && isWeakSpot && !isEditingSub && (
                           <span className="rounded bg-rose-500/20 border border-rose-400/35 px-1.5 py-0.5 text-[9px] font-semibold text-rose-200 shrink-0">
                             Review
                           </span>

@@ -3,6 +3,7 @@ import {
   AIProvider,
   AITone,
   DEFAULT_NVIDIA_MODEL,
+  StudyAdaptiveQuizQuestion,
   StudyAttachment,
   StudyAttachmentMeta,
   StudyAudioBrief,
@@ -12,12 +13,14 @@ import {
   StudyDrillQuestion,
   StudyFeynmanEvaluation,
   StudyFlashcard,
+  StudyMistakeEntry,
   StudyModule,
   StudySubtopic,
   StudySyllabus,
   StudySyllabusMutation,
   StudyVisualPayload,
   computeSyllabusProgress,
+  interleaveKhanAcademyNodes,
   normalizeSyllabusStates,
 } from "@/types/taskit";
 
@@ -390,10 +393,10 @@ function buildDeterministicSyllabus(topicInput: string): StudySyllabus {
         : `Study Curriculum: ${topics.slice(0, 3).join(", ")}${
             topics.length > 3 ? "..." : ""
           }`,
-    overview: `Interactive step-by-step curriculum covering ${topics.join(
+    overview: `Interactive step-by-step Khan-style mastery curriculum covering ${topics.join(
       ", "
-    )} with worked examples, visual diagrams, and comprehension checkpoints.`,
-    modules,
+    )} with interleaved quizzes, spiral mistake redemption, visual diagrams, and checkpoints.`,
+    modules: interleaveKhanAcademyNodes(modules),
     createdAt: nowISO,
     updatedAt: nowISO,
   });
@@ -882,6 +885,7 @@ export async function POST(request: Request) {
       | "generate_cram"
       | "generate_flashcards"
       | "generate_drill"
+      | "generate_adaptive_quiz"
       | "grade_drill_short_answer"
       | "feynman_evaluate"
       | "voice_quiz_turn"
@@ -1605,7 +1609,7 @@ REQUIREMENTS:
               dueDate,
               attachmentsMeta:
                 attachmentsMeta.length > 0 ? attachmentsMeta : undefined,
-              modules: builtModules,
+              modules: interleaveKhanAcademyNodes(builtModules),
               createdAt: nowISO,
               updatedAt: nowISO,
             });
@@ -1992,6 +1996,236 @@ Return ONLY valid JSON:
           finalAnswer: String(q.finalAnswer || ""),
         };
       });
+      return NextResponse.json({ questions, modelUsed: llmRes.modelUsed });
+    }
+
+    // =========================================================================
+    // MODE: Khan Academy Adaptive Quiz / Unit Test + Spiral Mistake Redemption
+    // =========================================================================
+    if (mode === "generate_adaptive_quiz") {
+      const syl = body.syllabus as StudySyllabus | undefined;
+      const quizNodeId = String(body.quizNodeId || "").trim();
+      if (!syl?.modules || !quizNodeId) {
+        return NextResponse.json(
+          { error: "Missing syllabus or quizNodeId" },
+          { status: 400 }
+        );
+      }
+
+      let quizNode: StudySubtopic | null = null;
+      let quizModule: StudyModule | null = null;
+      for (const m of syl.modules) {
+        const found = m.subtopics.find((s) => s.id === quizNodeId);
+        if (found) {
+          quizNode = found;
+          quizModule = m;
+          break;
+        }
+      }
+      if (!quizNode || !quizModule) {
+        return NextResponse.json(
+          { error: "Quiz node not found in syllabus" },
+          { status: 404 }
+        );
+      }
+
+      const isUnitTest = quizNode.nodeType === "unit_test";
+      const allLessons = syl.modules.flatMap((m) =>
+        m.subtopics.filter((s) => !s.nodeType || s.nodeType === "lesson")
+      );
+      const moduleLessons = quizModule.subtopics.filter(
+        (s) => !s.nodeType || s.nodeType === "lesson"
+      );
+
+      const coveredIds =
+        quizNode.coveredLessonIds && quizNode.coveredLessonIds.length > 0
+          ? quizNode.coveredLessonIds
+          : moduleLessons.map((l) => l.id);
+
+      const primaryLesson =
+        allLessons.find((l) => l.id === coveredIds[0]) ||
+        moduleLessons[0] ||
+        allLessons[0];
+
+      const coveredLessons = coveredIds
+        .map((id) => allLessons.find((l) => l.id === id))
+        .filter((x): x is StudySubtopic => Boolean(x));
+
+      const unresolvedMistakes: StudyMistakeEntry[] = (syl.mistakes || [])
+        .filter((m) => !m.resolved)
+        .slice(-5);
+
+      const weakLessons = allLessons
+        .filter(
+          (s) => s.needsReview && (!primaryLesson || s.id !== primaryLesson.id)
+        )
+        .slice(0, 4);
+
+      const baseCount = isUnitTest
+        ? Math.min(5, Math.max(4, moduleLessons.length * 2))
+        : 3;
+      const spiralCount =
+        unresolvedMistakes.length > 0
+          ? Math.min(2, unresolvedMistakes.length)
+          : weakLessons.length > 0
+          ? 1
+          : 0;
+      const totalCount = baseCount + spiralCount;
+
+      const spiralContext =
+        unresolvedMistakes.length > 0
+          ? `\nCRITICAL SPIRAL ADAPTATION MANDATE (Include exactly ${spiralCount} Spiral Redemption question(s)):
+The student previously missed these active-recall concepts:
+${unresolvedMistakes
+  .map(
+    (m) =>
+      `- [mistakeId="${m.id}", subtopicId="${
+        m.subtopicId || primaryLesson?.id || ""
+      }", subtopicTitle="${m.subtopicTitle || ""}"]:
+  * Original Missed Question: ${m.question}
+  * Why They Missed It: ${m.whyMissed}`
+  )
+  .join("\n")}
+RULES FOR SPIRAL REDEMPTION QUESTIONS:
+1. NEVER repeat the original question wording or numbers!
+2. Invent a BRAND-NEW question type or fresh variation (if the original was recall, make it an application/error-spotting/reverse-calculation/short_answer problem, or new numbers/scenario) testing the EXACT same underlying concept so you verify real understanding.
+3. Mark each spiral question with "isSpiralRedemption": true, "linkedMistakeId": "<exact mistakeId>", and "redemptionConcept": "<concise 2-5 word concept name>".`
+          : weakLessons.length > 0
+          ? `\nCRITICAL SPIRAL REVIEW MANDATE (Include 1 Spiral Review question):
+Re-test weak topic "${weakLessons[0].title}" (id="${weakLessons[0].id}") with a fresh variation, marked "isSpiralRedemption": true and "redemptionConcept": "${weakLessons[0].title}".`
+          : "";
+
+      const prompt = `Create a Khan Academy–style ${
+        isUnitTest ? "Unit Mastery Test" : "Adaptive Lesson Quiz"
+      } with ${totalCount} questions total.
+
+${buildCourseContext(syl)}
+
+TARGET NODE: "${quizNode.title}" in "${quizModule.title}"
+${
+  isUnitTest
+    ? `TARGET LESSONS FOR THIS UNIT TEST (${baseCount} questions distributed evenly):
+${coveredLessons.map((l) => `- [id="${l.id}"] ${l.title}: ${l.description || ""}`).join("\n")}`
+    : `PRIMARY JUST-COMPLETED LESSON (${baseCount} questions on this skill):
+- [id="${primaryLesson?.id || ""}"] ${primaryLesson?.title || quizNode.title}: ${
+        primaryLesson?.description || ""
+      }`
+}
+${spiralContext}
+
+QUESTION MIX & QUALITY RULES:
+1. Include ${baseCount} fresh questions on the target lesson(s) AND ${spiralCount} spiral redemption/review question(s) (total ${totalCount}).
+2. Include at least 1 "short_answer" active-recall question and the rest rigorous 4-option "mcq" questions.
+3. Make every question concrete, unambiguous, exam-worthy, and use $...$ for LaTeX math.
+4. Provide 3-4 progressive steps in "stepByStepSolution" and exact "finalAnswer".
+5. Set each question's "subtopicId" and "subtopicTitle" to the exact lesson ID & title it tests!
+
+Return ONLY valid JSON:
+{
+  "questions": [
+    {
+      "subtopicId": "exact lesson subtopic id",
+      "subtopicTitle": "Lesson title",
+      "questionType": "mcq" | "short_answer",
+      "difficulty": "core" | "exam" | "synthesis",
+      "question": "Concrete question statement",
+      "hint": "Helpful nudge without giving away the answer",
+      "isSpiralRedemption": false,
+      "linkedMistakeId": "",
+      "redemptionConcept": "",
+      "options": [
+        { "label": "A", "text": "...", "isCorrect": true, "explanation": "..." },
+        { "label": "B", "text": "...", "isCorrect": false, "explanation": "..." },
+        { "label": "C", "text": "...", "isCorrect": false, "explanation": "..." },
+        { "label": "D", "text": "...", "isCorrect": false, "explanation": "..." }
+      ],
+      "stepByStepSolution": ["Step 1: ...", "Step 2: ...", "Step 3: ..."],
+      "finalAnswer": "Exact final answer"
+    }
+  ]
+}`;
+
+      const llmRes = await runModelPrompt(
+        "You are Khan Academy's elite adaptive assessment engine. You write fresh conceptual & quantitative problems and adapt missed concepts into brand-new question formats. Output strictly valid JSON.",
+        prompt,
+        3400,
+        30000,
+        { jsonMode: true, useAttachments: true }
+      );
+      if (!llmRes) {
+        return NextResponse.json(
+          { error: lastModelError || "Failed to generate adaptive quiz." },
+          { status: 504 }
+        );
+      }
+
+      const parsed = extractJsonObject<{ questions?: unknown[] }>(llmRes.text);
+      const rawQs = Array.isArray(parsed?.questions)
+        ? parsed!.questions!
+        : extractJsonArray(llmRes.text) || [];
+      const labels = ["A", "B", "C", "D"];
+
+      const questions: StudyAdaptiveQuizQuestion[] = rawQs
+        .slice(0, totalCount)
+        .map((qRaw, idx) => {
+          const q = (qRaw || {}) as Record<string, unknown>;
+          const qType: "mcq" | "short_answer" =
+            q.questionType === "short_answer" ? "short_answer" : "mcq";
+          let options: StudyAdaptiveQuizQuestion["options"];
+          if (qType === "mcq" && Array.isArray(q.options) && q.options.length >= 2) {
+            let hasCorrect = false;
+            options = q.options.slice(0, 4).map((oRaw, oIdx) => {
+              const o = (oRaw || {}) as Record<string, unknown>;
+              const isCorrect = Boolean(o.isCorrect);
+              if (isCorrect) hasCorrect = true;
+              return {
+                id: makeId(`aqopt-${idx}-${oIdx}`),
+                label: labels[oIdx] || String(oIdx + 1),
+                text: String(o.text || `Option ${labels[oIdx]}`),
+                isCorrect,
+                explanation: String(o.explanation || ""),
+              };
+            });
+            if (!hasCorrect && options.length > 0) options[0].isCorrect = true;
+          }
+
+          const rawSubId = q.subtopicId ? String(q.subtopicId).trim() : "";
+          const matchedLesson =
+            allLessons.find((l) => l.id === rawSubId) || primaryLesson;
+          const linkedMistakeId = q.linkedMistakeId
+            ? String(q.linkedMistakeId).trim()
+            : undefined;
+          const isSpiral =
+            Boolean(q.isSpiralRedemption) || Boolean(linkedMistakeId);
+
+          return {
+            id: makeId("aq"),
+            subtopicId: matchedLesson?.id || primaryLesson?.id || quizNodeId,
+            subtopicTitle:
+              matchedLesson?.title ||
+              (q.subtopicTitle ? String(q.subtopicTitle) : quizNode.title),
+            questionType: options ? "mcq" : "short_answer",
+            difficulty:
+              q.difficulty === "synthesis" || q.difficulty === "exam"
+                ? q.difficulty
+                : "core",
+            question: String(q.question || "Solve the problem."),
+            hint: q.hint ? String(q.hint) : undefined,
+            options,
+            stepByStepSolution: Array.isArray(q.stepByStepSolution)
+              ? q.stepByStepSolution.map(String)
+              : ["Identify the governing principle.", "Apply step-by-step and check units."],
+            finalAnswer: String(q.finalAnswer || ""),
+            isSpiralRedemption: isSpiral,
+            linkedMistakeId: linkedMistakeId || undefined,
+            redemptionConcept: q.redemptionConcept
+              ? String(q.redemptionConcept)
+              : isSpiral
+              ? matchedLesson?.title
+              : undefined,
+          };
+        });
+
       return NextResponse.json({ questions, modelUsed: llmRes.modelUsed });
     }
 
@@ -2713,8 +2947,9 @@ TASK:
    - In <LESSON>, clarify the exact misconception with a concrete worked example and step-by-step math/explanation.
    - Provide <TAKEAWAYS>, <VISUAL>, and a new <CHECKPOINT> testing "${currentSubtopic.title}".
 3. IF "passed" is TRUE:
-   - Find the NEXT subtopic in the syllabus whose state is "locked" after "${currentSubtopic.title}".
-   - Teach THAT NEXT subtopic in <LESSON> (with real formulas, step-by-step method, and 1-2 worked examples), <TAKEAWAYS>, <VISUAL>, and <CHECKPOINT>!`;
+   - Find the NEXT item in the syllabus whose state is "locked" after "${currentSubtopic.title}".
+   - If that next item is a "quiz" or "unit_test" (title starts with "Quiz" or "Unit Test"), keep <LESSON> to 2 brief celebratory sentences introducing the interactive quiz — do NOT invent quiz questions inside <CHECKPOINT>.
+   - Otherwise, teach THAT NEXT subtopic in <LESSON> (with real formulas, step-by-step method, and 1-2 worked examples), <TAKEAWAYS>, <VISUAL>, and <CHECKPOINT>!`;
     } else if (
       actionType === "remediate" ||
       (actionType === "answer_checkpoint" &&
@@ -2932,7 +3167,25 @@ flowchart LR
             [{ action: "mark_mastered", targetId: currentSubtopic.id }],
             currentSubtopic.id
           );
-          workingSyllabus = masterRes.updatedSyllabus;
+          workingSyllabus = {
+            ...masterRes.updatedSyllabus,
+            modules: masterRes.updatedSyllabus.modules.map((m) => ({
+              ...m,
+              subtopics: m.subtopics.map((s) =>
+                s.id === currentSubtopic.id
+                  ? {
+                      ...s,
+                      masteryTier:
+                        s.masteryTier === "mastered" ||
+                        s.masteryTier === "proficient"
+                          ? s.masteryTier
+                          : ("familiar" as const),
+                      masteryScore: Math.max(s.masteryScore || 0, 50),
+                    }
+                  : s
+              ),
+            })),
+          };
           allAppliedMutations.push(...masterRes.appliedSummaries);
           progress = computeSyllabusProgress(workingSyllabus);
         } else {
@@ -2941,6 +3194,21 @@ flowchart LR
             currentSubtopic.id,
             true
           );
+          workingSyllabus = {
+            ...workingSyllabus,
+            modules: workingSyllabus.modules.map((m) => ({
+              ...m,
+              subtopics: m.subtopics.map((s) =>
+                s.id === currentSubtopic.id
+                  ? {
+                      ...s,
+                      masteryTier: "attempted" as const,
+                      masteryScore: Math.max(s.masteryScore || 0, 25),
+                    }
+                  : s
+              ),
+            })),
+          };
           progress = computeSyllabusProgress(workingSyllabus);
         }
       }
