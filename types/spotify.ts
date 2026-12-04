@@ -106,6 +106,8 @@ export interface SpotifyDJPreferences {
   useKiteContext: boolean;
   useSkipFeedback: boolean;
   radioBreakInterval?: number;
+  deepProgressBreakEnabled?: boolean;
+  deepProgressBreakEvery?: number;
   lastFmApiKey?: string;
   customPersonaNote?: string;
 }
@@ -118,6 +120,8 @@ export const DEFAULT_SPOTIFY_DJ_PREFS: SpotifyDJPreferences = {
   useKiteContext: true,
   useSkipFeedback: true,
   radioBreakInterval: 3,
+  deepProgressBreakEnabled: true,
+  deepProgressBreakEvery: 3,
   lastFmApiKey: "",
   customPersonaNote: "",
 };

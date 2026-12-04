@@ -2230,6 +2230,8 @@ export default function KiteWorkspacePage() {
         ) : (
           <SpotifyProvider
             workspaceConfig={workspaceConfig}
+            tasks={visibleBoardTasks}
+            userName={profile.full_name || ""}
             effectiveApiKey={effectiveApiKey}
             onUpdateWorkspaceConfig={handleUpdateWorkspaceConfig}
             onShowToast={showToast}

@@ -176,6 +176,7 @@ export const MyPlayerView: React.FC<MyPlayerViewProps> = React.memo(
       radioMode,
       setRadioMode,
       tracksUntilRadioBreak,
+      breaksUntilDeepBreak,
       triggerRadioBreakNow,
       handsFreeEnabled,
       setHandsFreeEnabled,
@@ -1917,12 +1918,85 @@ export const MyPlayerView: React.FC<MyPlayerViewProps> = React.memo(
                   </button>
                   <button
                     type="button"
-                    onClick={() => void triggerRadioBreakNow()}
+                    onClick={() => void triggerRadioBreakNow(false)}
                     className="rounded-xl border border-white/15 bg-white/10 hover:bg-white/20 px-3 py-2 text-xs font-semibold text-white"
                   >
                     Break ({tracksUntilRadioBreak})
                   </button>
                 </div>
+              </div>
+
+              {/* Deep Progress Check-In Break Setting (Every N Radio Breaks) */}
+              <div className="rounded-2xl border border-sky-400/20 bg-sky-500/10 p-3.5 space-y-2.5">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <div className="text-xs font-bold text-white">
+                      Longer Progress Check-In Break
+                    </div>
+                    <p className="text-[11px] text-white/60">
+                      Breaks down today&apos;s tasks, schedule &amp; study updates + motivation every{" "}
+                      {djPrefs.deepProgressBreakEvery || 3} radio breaks.
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      updateDjPrefs({
+                        deepProgressBreakEnabled:
+                          djPrefs.deepProgressBreakEnabled === false,
+                      })
+                    }
+                    className={`rounded-xl border px-3 py-1.5 text-xs font-semibold transition-colors ${
+                      djPrefs.deepProgressBreakEnabled !== false
+                        ? "border-sky-400/50 bg-sky-500/25 text-sky-100"
+                        : "border-white/15 bg-white/[0.05] text-white/60"
+                    }`}
+                  >
+                    {djPrefs.deepProgressBreakEnabled !== false ? "ON" : "OFF"}
+                  </button>
+                </div>
+
+                {djPrefs.deepProgressBreakEnabled !== false && (
+                  <div className="flex flex-wrap items-center justify-between gap-2 pt-1 border-t border-white/10">
+                    <div className="flex items-center gap-1.5">
+                      <span className="text-[11px] text-white/65">Every</span>
+                      {[2, 3, 4, 5].map((n) => {
+                        const active =
+                          (djPrefs.deepProgressBreakEvery || 3) === n;
+                        return (
+                          <button
+                            key={n}
+                            type="button"
+                            onClick={() =>
+                              updateDjPrefs({ deepProgressBreakEvery: n })
+                            }
+                            className={`rounded-lg px-2 py-0.5 text-[11px] font-bold transition-colors ${
+                              active
+                                ? "bg-sky-400 text-zinc-950"
+                                : "bg-black/40 text-white/65 hover:text-white"
+                            }`}
+                          >
+                            {n}
+                          </button>
+                        );
+                      })}
+                      <span className="text-[11px] text-white/65">
+                        breaks{" "}
+                        {breaksUntilDeepBreak > 0
+                          ? `(next in ${breaksUntilDeepBreak})`
+                          : ""}
+                      </span>
+                    </div>
+
+                    <button
+                      type="button"
+                      onClick={() => void triggerRadioBreakNow(true)}
+                      className="rounded-xl border border-sky-400/40 bg-sky-500/20 hover:bg-sky-500/30 px-3 py-1 text-xs font-semibold text-sky-100 transition-colors"
+                    >
+                      Test Check-In Now
+                    </button>
+                  </div>
+                )}
               </div>
 
               {/* Custom Rule & Last.fm Key */}

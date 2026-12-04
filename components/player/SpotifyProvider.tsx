@@ -9,6 +9,8 @@ import React, {
   useState,
 } from "react";
 import {
+  computeJourneyProgress,
+  computeSyllabusProgress,
   DEFAULT_NVIDIA_MODEL,
   DEFAULT_SPOTIFY_DJ_PREFS,
   DEFAULT_SPOTIFY_TASTE_DNA,
@@ -24,8 +26,15 @@ import {
   SpotifyStationCard,
   SpotifyTasteDNA,
   SpotifyTrack,
+  TaskItem,
   WorkspaceConfig,
 } from "@/types/taskit";
+import {
+  computeMyDayLiveTelemetry,
+  formatTime12h,
+  getLocalDateYMD,
+  isTaskDoneStatus,
+} from "@/utils/myDayUtils";
 import {
   completeSpotifyPKCECallback,
   loadSpotifyAuthState,
@@ -89,7 +98,8 @@ interface SpotifyContextValue {
   radioMode: boolean;
   setRadioMode: (v: boolean) => void;
   tracksUntilRadioBreak: number;
-  triggerRadioBreakNow: () => Promise<void>;
+  breaksUntilDeepBreak: number;
+  triggerRadioBreakNow: (forceDeep?: boolean) => Promise<void>;
   // Hands-free wake-word DJ & Car Bluetooth Safe Mode
   handsFreeEnabled: boolean;
   setHandsFreeEnabled: (v: boolean) => void;
@@ -195,6 +205,8 @@ export function useSpotify(): SpotifyContextValue {
 interface SpotifyProviderProps {
   children: React.ReactNode;
   workspaceConfig: WorkspaceConfig;
+  tasks?: TaskItem[];
+  userName?: string;
   effectiveApiKey: string;
   onUpdateWorkspaceConfig: (updates: Partial<WorkspaceConfig>) => void;
   onShowToast: (msg: string) => void;
@@ -204,6 +216,8 @@ interface SpotifyProviderProps {
 export const SpotifyProvider: React.FC<SpotifyProviderProps> = ({
   children,
   workspaceConfig,
+  tasks = [],
+  userName = "",
   effectiveApiKey,
   onUpdateWorkspaceConfig,
   onShowToast,
@@ -262,6 +276,11 @@ export const SpotifyProvider: React.FC<SpotifyProviderProps> = ({
   const [autoRefilling, setAutoRefilling] = useState(false);
   const [radioMode, setRadioMode] = useState(true);
   const [tracksPlayedSinceBreak, setTracksPlayedSinceBreak] = useState(0);
+  const [radioBreakCount, setRadioBreakCount] = useState(0);
+  const radioBreakCountRef = useRef(radioBreakCount);
+  radioBreakCountRef.current = radioBreakCount;
+  const tasksRef = useRef<TaskItem[]>(tasks);
+  tasksRef.current = tasks;
   const [sessionFeedback, setSessionFeedback] = useState<SpotifySessionFeedback>(
     { skipped: [], liked: [], completed: [] }
   );
@@ -784,13 +803,93 @@ export const SpotifyProvider: React.FC<SpotifyProviderProps> = ({
     return `${dayName} ${timeStr}`;
   }, [workspaceConfig.myDaySchedule?.blocks]);
 
+  const buildProgressBrief = useCallback(() => {
+    const now = new Date();
+    const todayYmd = getLocalDateYMD(now);
+    const nowMins = now.getHours() * 60 + now.getMinutes();
+    const realTasks = (tasksRef.current || []).filter((t) => t.type !== "header");
+
+    const todayPool = realTasks.filter((t) => {
+      if (t.section_group === "TODAY") return true;
+      if (t.due_date) return t.due_date.slice(0, 10) <= todayYmd;
+      return false;
+    });
+    const activePool = todayPool.length > 0 ? todayPool : realTasks;
+    const completedTasksToday = activePool.filter((t) => isTaskDoneStatus(t)).length;
+    const remainingTasks = activePool.filter((t) => !isTaskDoneStatus(t));
+    const overdueCount = realTasks.filter(
+      (t) =>
+        !isTaskDoneStatus(t) &&
+        Boolean(t.due_date) &&
+        (t.due_date || "").slice(0, 10) < todayYmd
+    ).length;
+
+    const telemetry = computeMyDayLiveTelemetry(
+      workspaceConfig.myDaySchedule,
+      realTasks,
+      nowMins
+    );
+    const activeScheduleBlock = telemetry.currentBlock
+      ? `${telemetry.currentBlock.title} (${telemetry.currentTaskRemainingMinutes}m left)`
+      : null;
+    const nextScheduleBlock = telemetry.nextBlock
+      ? `${telemetry.nextBlock.title} at ${formatTime12h(telemetry.nextBlock.startTime)}`
+      : null;
+
+    let studySummary: string | null = null;
+    if (workspaceConfig.studySession?.syllabus) {
+      const syl = workspaceConfig.studySession.syllabus;
+      const prog = computeSyllabusProgress(syl);
+      studySummary = `${syl.title} at ${prog.percentage}% mastery`;
+    }
+
+    let journeySummary: string | null = null;
+    const jState = workspaceConfig.journeyState;
+    const activeJourney =
+      jState?.journeys?.find((j) => j.id === jState.activeJourneyId) ||
+      jState?.journeys?.[0];
+    if (activeJourney) {
+      const jp = computeJourneyProgress(activeJourney);
+      if (jp.total > 0) {
+        journeySummary = `${activeJourney.title} (${jp.completed}/${jp.total} milestones)`;
+      }
+    }
+
+    return {
+      completedTasksToday,
+      totalTasksToday: activePool.length,
+      topRemainingTasks: remainingTasks.slice(0, 4).map((t) => t.title),
+      overdueCount,
+      activeScheduleBlock,
+      nextScheduleBlock,
+      completedScheduleBlocks: telemetry.completedTaskBlocks,
+      totalScheduleBlocks: telemetry.totalTaskBlocks,
+      studySummary,
+      journeySummary,
+    };
+  }, [
+    workspaceConfig.myDaySchedule,
+    workspaceConfig.studySession,
+    workspaceConfig.journeyState,
+  ]);
+
+  const isNextBreakDeep = useCallback((): boolean => {
+    if (djPrefsRef.current.deepProgressBreakEnabled === false) return false;
+    const every = Math.max(
+      2,
+      Math.min(6, Number(djPrefsRef.current.deepProgressBreakEvery) || 3)
+    );
+    return (radioBreakCountRef.current + 1) % every === 0;
+  }, []);
+
   // Pre-synthesize the upcoming DJ radio transition (script + Fish Audio MP3 blob) 25s before song end
   // so it drops in at the exact right millisecond with ZERO delay!
   const prebufferRadioBreak = useCallback(async () => {
     const curr = playbackRef.current.track;
     if (!curr?.uri) return;
     const upcoming = queueRef.current[0] || null;
-    const key = `${curr.uri}::${upcoming?.uri || "none"}::${djVoice}`;
+    const deep = isNextBreakDeep();
+    const key = `${curr.uri}::${upcoming?.uri || "none"}::${djVoice}::${deep ? "deep" : "std"}`;
     if (prebufferingForKeyRef.current === key) return;
     if (
       prebufferedBreakRef.current &&
@@ -806,6 +905,9 @@ export const SpotifyProvider: React.FC<SpotifyProviderProps> = ({
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
+          breakType: deep ? "progress_deep" : "standard",
+          progressBrief: deep ? buildProgressBrief() : undefined,
+          userName,
           finishedTrack: {
             name: curr.name,
             artists: curr.artists.join(", "),
@@ -860,6 +962,9 @@ export const SpotifyProvider: React.FC<SpotifyProviderProps> = ({
     djVoice,
     voiceReplyEnabled,
     buildKiteContextString,
+    buildProgressBrief,
+    isNextBreakDeep,
+    userName,
     effectiveApiKey,
     workspaceConfig.aiProvider,
     workspaceConfig.nvidiaModel,
@@ -889,89 +994,106 @@ export const SpotifyProvider: React.FC<SpotifyProviderProps> = ({
     prebufferRadioBreak,
   ]);
 
-  // Trigger a short, warm Kite Radio Mode break over ducked music — uses pre-buffered MP3 for 0ms latency!
-  const triggerRadioBreakNow = useCallback(async () => {
-    if (radioBreakRunningRef.current) return;
-    radioBreakRunningRef.current = true;
-    const finishedTrack = playbackRef.current.track;
-    const upcoming = queueRef.current[0] || null;
-    try {
-      const cached = prebufferedBreakRef.current;
-      const cacheMatches =
-        cached &&
-        finishedTrack?.uri &&
-        cached.forTrackUri === finishedTrack.uri;
+  // Trigger a Kite Radio Mode break over ducked music — every Nth break becomes a longer Progress Check-In!
+  const triggerRadioBreakNow = useCallback(
+    async (forceDeep = false) => {
+      if (radioBreakRunningRef.current) return;
+      radioBreakRunningRef.current = true;
+      const finishedTrack = playbackRef.current.track;
+      const upcoming = queueRef.current[0] || null;
+      const isDeep = forceDeep || isNextBreakDeep();
+      try {
+        const cached = prebufferedBreakRef.current;
+        const cacheMatches =
+          !forceDeep &&
+          cached &&
+          finishedTrack?.uri &&
+          cached.forTrackUri === finishedTrack.uri;
 
-      let script = cacheMatches ? cached.script : "";
-      let prebuiltBlob: Blob | null = cacheMatches ? cached.audioBlob : null;
-      prebufferedBreakRef.current = null;
+        let script = cacheMatches ? cached.script : "";
+        let prebuiltBlob: Blob | null = cacheMatches ? cached.audioBlob : null;
+        prebufferedBreakRef.current = null;
 
-      if (!script) {
-        const res = await fetch("/api/spotify/radio-break", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
-            finishedTrack: finishedTrack
-              ? {
-                  name: finishedTrack.name,
-                  artists: finishedTrack.artists.join(", "),
-                }
-              : null,
-            recentTracks: recentSetTracksRef.current.slice(-3),
-            nextTracks: queueRef.current.slice(0, 2).map((t) => ({
-              name: t.name,
-              artists: t.artists.join(", "),
-            })),
-            upcomingTrack: upcoming
-              ? { name: upcoming.name, artists: upcoming.artists.join(", ") }
-              : null,
-            kiteContext: buildKiteContextString(),
-            customApiKey: effectiveApiKey,
-            aiProvider: workspaceConfig.aiProvider || "gemini",
-            nvidiaModel: workspaceConfig.nvidiaModel || DEFAULT_NVIDIA_MODEL,
-          }),
-        });
-        const data = await res.json().catch(() => ({}));
-        script = String(data.script || "").trim();
-      }
+        if (!script) {
+          const res = await fetch("/api/spotify/radio-break", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+              breakType: isDeep ? "progress_deep" : "standard",
+              progressBrief: isDeep ? buildProgressBrief() : undefined,
+              userName,
+              finishedTrack: finishedTrack
+                ? {
+                    name: finishedTrack.name,
+                    artists: finishedTrack.artists.join(", "),
+                  }
+                : null,
+              recentTracks: recentSetTracksRef.current.slice(-3),
+              nextTracks: queueRef.current.slice(0, 2).map((t) => ({
+                name: t.name,
+                artists: t.artists.join(", "),
+              })),
+              upcomingTrack: upcoming
+                ? { name: upcoming.name, artists: upcoming.artists.join(", ") }
+                : null,
+              kiteContext: buildKiteContextString(),
+              customApiKey: effectiveApiKey,
+              aiProvider: workspaceConfig.aiProvider || "gemini",
+              nvidiaModel: workspaceConfig.nvidiaModel || DEFAULT_NVIDIA_MODEL,
+            }),
+          });
+          const data = await res.json().catch(() => ({}));
+          script = String(data.script || "").trim();
+        }
 
-      if (script) {
-        const displayScript = stripEmotionTags(script);
-        setLastDjMessage(displayScript);
-        onShowToast(`Kite Radio: ${displayScript}`);
-        if (voiceReplyEnabled) {
-          if (prebuiltBlob) {
-            // Instant 0ms playback of pre-buffered Fish Audio MP3 over ducked music bed!
-            setDjSpeaking(true);
-            await engineRef.current?.setVoiceDucking(true).catch(() => {});
-            try {
-              const ok = await playTtsBlobReliably(prebuiltBlob);
-              if (!ok) speakShortDJReply(displayScript);
-            } finally {
-              setDjSpeaking(false);
-              await engineRef.current?.setVoiceDucking(false).catch(() => {});
+        if (script) {
+          const displayScript = stripEmotionTags(script);
+          setLastDjMessage(displayScript);
+          onShowToast(
+            isDeep
+              ? `Kite Radio Check-In: ${displayScript}`
+              : `Kite Radio: ${displayScript}`
+          );
+          if (voiceReplyEnabled) {
+            if (prebuiltBlob) {
+              setDjSpeaking(true);
+              await engineRef.current?.setVoiceDucking(true).catch(() => {});
+              try {
+                const ok = await playTtsBlobReliably(prebuiltBlob);
+                if (!ok) speakShortDJReply(displayScript);
+              } finally {
+                setDjSpeaking(false);
+                await engineRef.current?.setVoiceDucking(false).catch(() => {});
+              }
+            } else {
+              await speakWithDucking(script);
             }
-          } else {
-            await speakWithDucking(script);
           }
         }
+        setTracksPlayedSinceBreak(0);
+        if (!forceDeep) {
+          setRadioBreakCount((c) => c + 1);
+        }
+      } catch {
+      } finally {
+        radioBreakRunningRef.current = false;
       }
-      setTracksPlayedSinceBreak(0);
-    } catch {
-    } finally {
-      radioBreakRunningRef.current = false;
-    }
-  }, [
-    buildKiteContextString,
-    effectiveApiKey,
-    workspaceConfig.aiProvider,
-    workspaceConfig.nvidiaModel,
-    voiceReplyEnabled,
-    playTtsBlobReliably,
-    speakWithDucking,
-    stripEmotionTags,
-    onShowToast,
-  ]);
+    },
+    [
+      buildKiteContextString,
+      buildProgressBrief,
+      isNextBreakDeep,
+      userName,
+      effectiveApiKey,
+      workspaceConfig.aiProvider,
+      workspaceConfig.nvidiaModel,
+      voiceReplyEnabled,
+      playTtsBlobReliably,
+      speakWithDucking,
+      stripEmotionTags,
+      onShowToast,
+    ]
+  );
 
   // Advance to the next track in Kite's queue (with true Dual-Deck overlapping crossfade!)
   const advanceToNextQueueTrack = useCallback(
@@ -2080,6 +2202,21 @@ export const SpotifyProvider: React.FC<SpotifyProviderProps> = ({
         radioMode,
         setRadioMode,
         tracksUntilRadioBreak,
+        breaksUntilDeepBreak:
+          djPrefs.deepProgressBreakEnabled === false
+            ? 0
+            : Math.max(
+                1,
+                Math.max(
+                  2,
+                  Math.min(6, Number(djPrefs.deepProgressBreakEvery) || 3)
+                ) -
+                  (radioBreakCount %
+                    Math.max(
+                      2,
+                      Math.min(6, Number(djPrefs.deepProgressBreakEvery) || 3)
+                    ))
+              ),
         triggerRadioBreakNow,
         handsFreeEnabled,
         setHandsFreeEnabled,

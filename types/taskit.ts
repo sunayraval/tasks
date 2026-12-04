@@ -918,6 +918,14 @@ export function getWorkspaceConfig(profile: UserProfile): WorkspaceConfig {
               raw.spotifyDjPrefs.radioBreakInterval <= 6
                 ? Math.round(raw.spotifyDjPrefs.radioBreakInterval)
                 : 3,
+            deepProgressBreakEnabled:
+              raw.spotifyDjPrefs.deepProgressBreakEnabled !== false,
+            deepProgressBreakEvery:
+              typeof raw.spotifyDjPrefs.deepProgressBreakEvery === "number" &&
+              raw.spotifyDjPrefs.deepProgressBreakEvery >= 2 &&
+              raw.spotifyDjPrefs.deepProgressBreakEvery <= 6
+                ? Math.round(raw.spotifyDjPrefs.deepProgressBreakEvery)
+                : 3,
             lastFmApiKey:
               typeof raw.spotifyDjPrefs.lastFmApiKey === "string"
                 ? raw.spotifyDjPrefs.lastFmApiKey
