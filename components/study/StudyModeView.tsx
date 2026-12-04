@@ -2877,7 +2877,9 @@ export const StudyModeView: React.FC<StudyModeViewProps> = ({
                               className="flex items-start gap-2 text-xs text-zinc-100"
                             >
                               <CheckCircle2 className="h-3.5 w-3.5 text-primary shrink-0 mt-0.5" />
-                              <span>{kt}</span>
+                              <span className="leading-relaxed">
+                                {renderStudyInline(kt)}
+                              </span>
                             </li>
                           ))}
                         </ul>

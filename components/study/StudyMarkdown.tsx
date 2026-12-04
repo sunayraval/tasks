@@ -30,6 +30,16 @@ function renderLatexToHtml(latex: string, displayMode: boolean): string {
  */
 export function renderStudyInline(text: string): React.ReactNode[] {
   if (!text) return [];
+  // Normalize stray unmatched leading bold-label like "Common exam pitfall:** ..."
+  let normalized = text;
+  const boldMarkerCount = (normalized.match(/\*\*/g) || []).length;
+  if (
+    boldMarkerCount % 2 === 1 &&
+    !/^\s*\*\*/.test(normalized) &&
+    /^([^*\n]{2,60}:)\*\*/.test(normalized)
+  ) {
+    normalized = normalized.replace(/^([^*\n]{2,60}:)\*\*/, "**$1**");
+  }
   const parts: React.ReactNode[] = [];
   // Match $$...$$, $...$, \(...\), **...**, `...`, *...*
   const tokenRegex =
@@ -37,9 +47,9 @@ export function renderStudyInline(text: string): React.ReactNode[] {
   let lastIndex = 0;
   let match: RegExpExecArray | null;
 
-  while ((match = tokenRegex.exec(text)) !== null) {
+  while ((match = tokenRegex.exec(normalized)) !== null) {
     if (match.index > lastIndex) {
-      parts.push(text.slice(lastIndex, match.index));
+      parts.push(normalized.slice(lastIndex, match.index));
     }
     const token = match[0];
 
@@ -72,12 +82,15 @@ export function renderStudyInline(text: string): React.ReactNode[] {
         />
       );
     } else if (token.startsWith("**") && token.endsWith("**")) {
+      const inner = token.slice(2, -2);
       parts.push(
         <strong
           key={`bold-${match.index}`}
           className="font-semibold text-white"
         >
-          {token.slice(2, -2)}
+          {inner.includes("$") || inner.includes("\\(")
+            ? renderStudyInline(inner)
+            : inner}
         </strong>
       );
     } else if (token.startsWith("`") && token.endsWith("`")) {
@@ -90,9 +103,12 @@ export function renderStudyInline(text: string): React.ReactNode[] {
         </code>
       );
     } else if (token.startsWith("*") && token.endsWith("*")) {
+      const inner = token.slice(1, -1);
       parts.push(
         <em key={`em-${match.index}`} className="italic text-zinc-200">
-          {token.slice(1, -1)}
+          {inner.includes("$") || inner.includes("\\(")
+            ? renderStudyInline(inner)
+            : inner}
         </em>
       );
     } else {
@@ -102,8 +118,8 @@ export function renderStudyInline(text: string): React.ReactNode[] {
     lastIndex = match.index + token.length;
   }
 
-  if (lastIndex < text.length) {
-    parts.push(text.slice(lastIndex));
+  if (lastIndex < normalized.length) {
+    parts.push(normalized.slice(lastIndex));
   }
 
   return parts;
