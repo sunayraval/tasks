@@ -33,7 +33,6 @@ import {
   detectPeakProductivityWindow,
 } from "@/utils/autoBlockMyDay";
 import { getDecayRadarQueue } from "@/utils/decayRadar";
-import { DecayRadarCard } from "@/components/study/DecayRadarCard";
 import {
   addMinutesToTime,
   cascadeFromBlockIndex,
@@ -1215,14 +1214,6 @@ export const MyDayView: React.FC<MyDayViewProps> = ({
           )}
         </div>
       </div>
-
-      <DecayRadarCard
-        compact
-        workspaceConfig={workspaceConfig}
-        onUpdateWorkspaceConfig={onUpdateWorkspaceConfig}
-        onJumpToStudy={onJumpToStudy}
-        onShowToast={onShowToast}
-      />
 
       {/* 2. WORKSPACE GRID: BUILDER PANEL (LEFT) + SWAPPABLE/EDITABLE TIMELINE (RIGHT) */}
       <div className="grid grid-cols-1 xl:grid-cols-12 gap-6 items-start">

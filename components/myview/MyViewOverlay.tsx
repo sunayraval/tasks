@@ -11,7 +11,6 @@ import {
 import { computeSyllabusProgress } from "@/types/study";
 import { useSpotify } from "@/components/player/SpotifyProvider";
 import { IceCubeTimer } from "@/components/myview/IceCubeTimer";
-import { DecayRadarCard } from "@/components/study/DecayRadarCard";
 import {
   computeMyDayLiveTelemetry,
   EnrichedMyDayBlock,
@@ -1126,23 +1125,6 @@ export const MyViewOverlay: React.FC<MyViewOverlayProps> = React.memo(
                 )}
               </div>
             </section>
-          )}
-
-          {/* WIDGET 5: FORGETTING-CURVE DECAY RADAR (FOR BREAKS & ZERO-CRAM REFRESH) */}
-          {!zenMode && (
-            <div className="lg:col-span-12">
-              <DecayRadarCard
-                compact
-                title="Break Refresh · Decay Radar"
-                workspaceConfig={workspaceConfig}
-                onUpdateWorkspaceConfig={onUpdateWorkspaceConfig}
-                onJumpToStudy={(jump) => {
-                  onJumpToStudy?.(jump);
-                  onClose();
-                }}
-                onShowToast={onShowToast}
-              />
-            </div>
           )}
         </div>
       </div>

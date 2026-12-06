@@ -35,8 +35,6 @@ import type {
   StudyLanguageStyle,
   StudyLessonGranularity,
 } from "@/types/study";
-import { DecayRadarCard } from "@/components/study/DecayRadarCard";
-import { getDecayRadarQueue } from "@/utils/decayRadar";
 import { StudyObsidianSyncModal } from "@/components/study/StudyObsidianSyncModal";
 import { isTaskDoneStatus } from "@/utils/myDayUtils";
 import { StudySyllabusSidebar } from "@/components/study/StudySyllabusSidebar";
@@ -212,9 +210,6 @@ export const StudyModeView: React.FC<StudyModeViewProps> = ({
   const [showDiagnostic, setShowDiagnostic] = useState<boolean>(false);
   const [isLaunchingLab, setIsLaunchingLab] = useState<boolean>(false);
   const [editingExamDate, setEditingExamDate] = useState<boolean>(false);
-  const [quickReviewOpen, setQuickReviewOpen] = useState<boolean>(false);
-  const [quickReviewFlipped, setQuickReviewFlipped] = useState<boolean>(false);
-  const [reviewTrayOpen, setReviewTrayOpen] = useState<boolean>(false);
   const [showAllStudyTasks, setShowAllStudyTasks] = useState<boolean>(false);
 
   const [syllabus, setSyllabus] = useState<StudySyllabus | null>(null);
@@ -1687,69 +1682,6 @@ export const StudyModeView: React.FC<StudyModeViewProps> = ({
     }
   };
 
-  // Global cross-course "Due Today" queue for Flo Home
-  const globalDueQueue = React.useMemo(() => {
-    const dueCards: Array<{ courseId: string; courseTitle: string; card: StudyFlashcard }> =
-      [];
-    let totalWeakSpots = 0;
-    for (const c of savedCourses) {
-      const cards = c.syllabus.flashcards || [];
-      for (const card of cards) {
-        if ((card.box || 1) <= 2) {
-          dueCards.push({
-            courseId: c.id,
-            courseTitle: c.syllabus.title,
-            card,
-          });
-        }
-      }
-      for (const m of c.syllabus.modules) {
-        for (const s of m.subtopics) {
-          if (s.needsReview && s.state !== "mastered") totalWeakSpots++;
-        }
-      }
-    }
-    return { dueCards, totalWeakSpots };
-  }, [savedCourses]);
-
-  const handleRateGlobalDueCard = (
-    courseId: string,
-    cardId: string,
-    rating: "again" | "good" | "easy"
-  ) => {
-    const targetCourse = savedCourses.find((c) => c.id === courseId);
-    if (!targetCourse) return;
-    const nextBox = rating === "again" ? 1 : rating === "good" ? 3 : 4;
-    const updatedCards = (targetCourse.syllabus.flashcards || []).map((c) =>
-      c.id === cardId
-        ? {
-            ...c,
-            box: nextBox,
-            lastRated: rating,
-            reviewCount: (c.reviewCount || 0) + 1,
-          }
-        : c
-    );
-    const updatedSyl: StudySyllabus = {
-      ...targetCourse.syllabus,
-      flashcards: updatedCards,
-      updatedAt: new Date().toISOString(),
-    };
-    const nextCourses = savedCourses.map((c) =>
-      c.id === courseId
-        ? { ...c, syllabus: updatedSyl, updatedAt: updatedSyl.updatedAt }
-        : c
-    );
-    setSavedCourses(nextCourses);
-    if (syllabus?.id === courseId) {
-      setSyllabus(updatedSyl);
-      persistSession(updatedSyl, turns, sessionStarted, nextCourses);
-    } else {
-      persistSession(syllabus, turns, sessionStarted, nextCourses);
-    }
-    setQuickReviewFlipped(false);
-  };
-
   const handleSubtopicResult = (subtopicId: string, passed: boolean) => {
     if (!syllabus || !subtopicId) return;
     const nextSyl = normalizeSyllabusStates({
@@ -2045,16 +1977,6 @@ export const StudyModeView: React.FC<StudyModeViewProps> = ({
   const isQuizNodeActive =
     progress.activeSubtopic?.nodeType === "quiz" ||
     progress.activeSubtopic?.nodeType === "unit_test";
-
-  const decayQueueCount = React.useMemo(
-    () => getDecayRadarQueue(workspaceConfig, 3).length,
-    [workspaceConfig]
-  );
-
-  const hasReviewItems =
-    decayQueueCount > 0 ||
-    globalDueQueue.dueCards.length > 0 ||
-    globalDueQueue.totalWeakSpots > 0;
 
   const hasCustomOptions =
     academicLevel !== "College level" ||
@@ -2395,179 +2317,6 @@ export const StudyModeView: React.FC<StudyModeViewProps> = ({
                   ))}
                 </div>
               </div>
-
-              {/* Single Quiet Collapsible Review Strip (Decay Radar + Due Cards) */}
-              {hasReviewItems && (
-                <div className="space-y-3">
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setReviewTrayOpen((v) => !v);
-                      setQuickReviewFlipped(false);
-                    }}
-                    className="w-full flex items-center justify-between gap-3 rounded-xl border border-white/[0.06] bg-white/[0.015] hover:bg-white/[0.035] px-4 py-2.5 text-left transition-colors"
-                  >
-                    <div className="flex items-center gap-2.5 min-w-0">
-                      <span className="h-1.5 w-1.5 rounded-full bg-primary shrink-0" />
-                      <span className="text-xs text-white/75 truncate">
-                        Review ready
-                        {globalDueQueue.dueCards.length > 0 && (
-                          <span className="text-white/45">
-                            {" "}
-                            · {globalDueQueue.dueCards.length} due
-                          </span>
-                        )}
-                        {decayQueueCount > 0 && (
-                          <span className="text-white/45">
-                            {" "}
-                            · {decayQueueCount} fading
-                          </span>
-                        )}
-                        {globalDueQueue.totalWeakSpots > 0 && (
-                          <span className="text-rose-300/80">
-                            {" "}
-                            · {globalDueQueue.totalWeakSpots} weak
-                          </span>
-                        )}
-                      </span>
-                    </div>
-                    <span className="inline-flex items-center gap-1 text-xs text-white/45 shrink-0">
-                      <span>{reviewTrayOpen ? "Hide" : "Review"}</span>
-                      <ChevronDown
-                        className={`h-3.5 w-3.5 transition-transform ${
-                          reviewTrayOpen ? "rotate-180" : ""
-                        }`}
-                      />
-                    </span>
-                  </button>
-
-                  {reviewTrayOpen && (
-                    <div className="space-y-3">
-                      <DecayRadarCard
-                        compact
-                        workspaceConfig={workspaceConfig}
-                        onUpdateWorkspaceConfig={onUpdateWorkspaceConfig}
-                        onShowToast={onShowToast}
-                        onJumpToStudy={(jump) => {
-                          const matchCourse =
-                            savedCourses.find((c) => c.id === jump.courseId) ||
-                            (syllabus?.id === jump.courseId
-                              ? {
-                                  id: syllabus.id,
-                                  syllabus,
-                                  turns,
-                                  sessionStarted,
-                                  updatedAt: syllabus.updatedAt,
-                                }
-                              : null);
-                          if (matchCourse) {
-                            let targetSyl = matchCourse.syllabus;
-                            if (jump.subtopicId) {
-                              const reopened: StudySyllabus = {
-                                ...targetSyl,
-                                modules: targetSyl.modules.map((m) => ({
-                                  ...m,
-                                  subtopics: m.subtopics.map((s) => {
-                                    if (s.id === jump.subtopicId)
-                                      return { ...s, state: "in_progress" };
-                                    if (s.state === "in_progress")
-                                      return { ...s, state: "locked" };
-                                    return s;
-                                  }),
-                                })),
-                              };
-                              targetSyl = normalizeSyllabusStates(
-                                reopened,
-                                jump.subtopicId
-                              );
-                            }
-                            setSyllabus(targetSyl);
-                            setTurns(matchCourse.turns || []);
-                            setSessionStarted(true);
-                            setWorkspaceMode(jump.mode || "learn");
-                            setFloSubView("lesson");
-                            persistSession(
-                              targetSyl,
-                              matchCourse.turns || [],
-                              true
-                            );
-                          }
-                        }}
-                      />
-
-                      {globalDueQueue.dueCards[0] && (
-                        <div className="rounded-xl border border-white/[0.07] bg-white/[0.02] p-4 space-y-3">
-                          <div className="flex items-center justify-between text-[11px] text-white/45">
-                            <span className="truncate">
-                              {globalDueQueue.dueCards[0].courseTitle}
-                            </span>
-                            <span className="font-mono tabular-nums shrink-0">
-                              {globalDueQueue.dueCards.length} due
-                            </span>
-                          </div>
-                          <button
-                            type="button"
-                            onClick={() => setQuickReviewFlipped((v) => !v)}
-                            className="w-full rounded-xl border border-white/[0.08] bg-black/30 p-4 text-center text-sm font-medium text-white hover:border-white/20 transition-colors"
-                          >
-                            <div className="text-[10px] font-mono uppercase tracking-wider text-white/40 mb-1.5">
-                              {quickReviewFlipped ? "Answer" : "Tap to flip"}
-                            </div>
-                            {renderStudyInline(
-                              quickReviewFlipped
-                                ? globalDueQueue.dueCards[0].card.back
-                                : globalDueQueue.dueCards[0].card.front
-                            )}
-                          </button>
-                          {quickReviewFlipped && (
-                            <div className="flex justify-center gap-2">
-                              <button
-                                type="button"
-                                onClick={() =>
-                                  handleRateGlobalDueCard(
-                                    globalDueQueue.dueCards[0].courseId,
-                                    globalDueQueue.dueCards[0].card.id,
-                                    "again"
-                                  )
-                                }
-                                className="rounded-lg border border-rose-400/35 bg-rose-500/15 px-3 py-1 text-xs font-medium text-rose-200 hover:bg-rose-500/25"
-                              >
-                                Again
-                              </button>
-                              <button
-                                type="button"
-                                onClick={() =>
-                                  handleRateGlobalDueCard(
-                                    globalDueQueue.dueCards[0].courseId,
-                                    globalDueQueue.dueCards[0].card.id,
-                                    "good"
-                                  )
-                                }
-                                className="rounded-lg border border-sky-400/35 bg-sky-500/15 px-3 py-1 text-xs font-medium text-sky-200 hover:bg-sky-500/25"
-                              >
-                                Good
-                              </button>
-                              <button
-                                type="button"
-                                onClick={() =>
-                                  handleRateGlobalDueCard(
-                                    globalDueQueue.dueCards[0].courseId,
-                                    globalDueQueue.dueCards[0].card.id,
-                                    "easy"
-                                  )
-                                }
-                                className="rounded-lg border border-emerald-400/35 bg-emerald-500/15 px-3 py-1 text-xs font-medium text-emerald-200 hover:bg-emerald-500/25"
-                              >
-                                Easy
-                              </button>
-                            </div>
-                          )}
-                        </div>
-                      )}
-                    </div>
-                  )}
-                </div>
-              )}
 
               {/* Prior Study Topics — Clean Minimal Grid */}
               {savedCourses.length > 0 && (
