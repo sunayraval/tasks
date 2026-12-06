@@ -196,40 +196,81 @@ export const StudyMarkdown: React.FC<StudyMarkdownProps> = ({
       continue;
     }
 
-    // Multi-line $$ block math
-    if (trimmed.startsWith("$$") && !trimmed.slice(2).includes("$$")) {
+    // Multi-line $$ or \[ block math
+    if (
+      (trimmed.startsWith("$$") && !trimmed.slice(2).includes("$$")) ||
+      (trimmed.startsWith("\\[") && !trimmed.slice(2).includes("\\]"))
+    ) {
+      const isBracket = trimmed.startsWith("\\[");
+      const endToken = isBracket ? "\\]" : "$$";
       const mathLines: string[] = [trimmed.slice(2)];
       idx++;
-      while (idx < lines.length && !lines[idx].trim().includes("$$")) {
+      while (idx < lines.length && !lines[idx].trim().includes(endToken)) {
         mathLines.push(lines[idx]);
         idx++;
       }
       if (idx < lines.length) {
-        mathLines.push(lines[idx].trim().replace(/\$\$$/, ""));
+        mathLines.push(
+          lines[idx]
+            .trim()
+            .replace(isBracket ? /\\\]$/ : /\$\$$/, "")
+        );
         idx++;
       }
       const html = renderLatexToHtml(mathLines.join("\n"), true);
       blocks.push(
         <div
           key={`mathblock-${idx}`}
-          className="my-3 overflow-x-auto rounded-xl border border-white/10 bg-black/40 px-4 py-3 text-center text-highlight"
+          className="my-4 overflow-x-auto rounded-2xl border border-white/[0.08] bg-white/[0.025] px-5 py-4 text-center text-highlight shadow-inner"
           dangerouslySetInnerHTML={{ __html: html }}
         />
       );
       continue;
     }
 
-    // Single-line $$...$$ block math
+    // Bare LaTeX environment block (e.g. \begin{bmatrix} ... \end{bmatrix})
+    const bareEnvMatch = /^\\begin\{(bmatrix|pmatrix|vmatrix|Bmatrix|Vmatrix|matrix|array|aligned|align\*?|cases)\}/.exec(
+      trimmed
+    );
+    if (bareEnvMatch) {
+      const envName = bareEnvMatch[1];
+      const endEnv = `\\end{${envName}}`;
+      const envLines: string[] = [trimmed];
+      if (!trimmed.includes(endEnv)) {
+        idx++;
+        while (idx < lines.length && !lines[idx].includes(endEnv)) {
+          envLines.push(lines[idx]);
+          idx++;
+        }
+        if (idx < lines.length) {
+          envLines.push(lines[idx]);
+          idx++;
+        }
+      } else {
+        idx++;
+      }
+      const html = renderLatexToHtml(envLines.join("\n"), true);
+      blocks.push(
+        <div
+          key={`mathenv-${idx}`}
+          className="my-4 overflow-x-auto rounded-2xl border border-white/[0.08] bg-white/[0.025] px-5 py-4 text-center text-highlight shadow-inner"
+          dangerouslySetInnerHTML={{ __html: html }}
+        />
+      );
+      continue;
+    }
+
+    // Single-line $$...$$ or \[...\] block math
     if (
-      trimmed.startsWith("$$") &&
-      trimmed.endsWith("$$") &&
+      ((trimmed.startsWith("$$") && trimmed.endsWith("$$")) ||
+        (trimmed.startsWith("\\[") && trimmed.endsWith("\\]"))) &&
       trimmed.length > 4
     ) {
       const html = renderLatexToHtml(trimmed.slice(2, -2), true);
       blocks.push(
         <div
           key={`mathsingle-${idx}`}
-          className="my-3 overflow-x-auto rounded-xl border border-white/10 bg-black/40 px-4 py-3 text-center text-highlight"
+          className="my-4 overflow-x-auto rounded-2xl border border-white/[0.08] bg-white/[0.025] px-5 py-4 text-center text-highlight shadow-inner"
           dangerouslySetInnerHTML={{ __html: html }}
         />
       );
@@ -328,7 +369,7 @@ export const StudyMarkdown: React.FC<StudyMarkdownProps> = ({
       blocks.push(
         <h4
           key={`h3-${idx}`}
-          className="mt-3.5 mb-1.5 text-sm font-bold text-white tracking-tight"
+          className="mt-6 mb-2 text-[15px] sm:text-base font-semibold text-white tracking-tight"
         >
           {renderStudyInline(trimmed.slice(4))}
         </h4>
@@ -342,7 +383,7 @@ export const StudyMarkdown: React.FC<StudyMarkdownProps> = ({
       blocks.push(
         <h3
           key={`h2-${idx}`}
-          className="mt-4 mb-2 text-base font-bold text-highlight tracking-tight"
+          className="mt-7 mb-3 pb-2 border-b border-white/[0.07] text-base sm:text-lg font-semibold text-white tracking-tight"
         >
           {renderStudyInline(headingText)}
         </h3>
@@ -361,7 +402,7 @@ export const StudyMarkdown: React.FC<StudyMarkdownProps> = ({
       blocks.push(
         <blockquote
           key={`quote-${idx}`}
-          className="my-2.5 rounded-r-xl border-l-2 border-primary bg-primary/10 px-3.5 py-2.5 text-xs sm:text-sm text-zinc-200 leading-relaxed"
+          className="my-4 rounded-2xl border border-primary/25 bg-primary/[0.06] px-4 py-3 text-sm sm:text-[15px] text-zinc-200 leading-[1.7]"
         >
           {renderStudyInline(quoteLines.join(" "))}
         </blockquote>
@@ -377,14 +418,14 @@ export const StudyMarkdown: React.FC<StudyMarkdownProps> = ({
         idx++;
       }
       blocks.push(
-        <ul key={`ul-${idx}`} className="my-2 space-y-1.5 pl-1">
+        <ul key={`ul-${idx}`} className="my-3 space-y-2.5 pl-1">
           {items.map((item, i) => (
             <li
               key={i}
-              className="flex items-start gap-2.5 text-xs sm:text-sm leading-relaxed text-zinc-200"
+              className="flex items-start gap-3 text-sm sm:text-[15px] leading-[1.7] text-zinc-200/95"
             >
               <span
-                className="mt-2 h-1.5 w-1.5 shrink-0 rounded-full"
+                className="mt-[10px] h-1.5 w-1.5 shrink-0 rounded-full opacity-85"
                 style={{ backgroundColor: "var(--primary)" }}
               />
               <span className="flex-1">{renderStudyInline(item)}</span>
@@ -407,13 +448,13 @@ export const StudyMarkdown: React.FC<StudyMarkdownProps> = ({
         idx++;
       }
       blocks.push(
-        <ol key={`ol-${idx}`} className="my-2 space-y-1.5 pl-1">
+        <ol key={`ol-${idx}`} className="my-3 space-y-2.5 pl-1">
           {items.map((item, i) => (
             <li
               key={i}
-              className="flex items-start gap-2.5 text-xs sm:text-sm leading-relaxed text-zinc-200"
+              className="flex items-start gap-3 text-sm sm:text-[15px] leading-[1.7] text-zinc-200/95"
             >
-              <span className="mt-0.5 inline-flex h-5 w-5 shrink-0 items-center justify-center rounded-md bg-white/10 font-mono text-[11px] font-bold text-highlight">
+              <span className="mt-1 inline-flex h-5 w-5 shrink-0 items-center justify-center rounded-md bg-white/[0.08] font-mono text-[11px] font-semibold text-highlight">
                 {item.num}
               </span>
               <span className="flex-1">{renderStudyInline(item.text)}</span>
@@ -428,7 +469,7 @@ export const StudyMarkdown: React.FC<StudyMarkdownProps> = ({
     blocks.push(
       <p
         key={`p-${idx}`}
-        className="my-2 text-xs sm:text-sm leading-relaxed text-zinc-200"
+        className="my-3 text-sm sm:text-[15px] leading-[1.75] text-zinc-200/95"
       >
         {renderStudyInline(trimmed)}
       </p>
@@ -436,5 +477,5 @@ export const StudyMarkdown: React.FC<StudyMarkdownProps> = ({
     idx++;
   }
 
-  return <div className={`space-y-1 ${className}`}>{blocks}</div>;
+  return <div className={`space-y-1.5 ${className}`}>{blocks}</div>;
 };

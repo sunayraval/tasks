@@ -1910,8 +1910,11 @@ export const SpotifyProvider: React.FC<SpotifyProviderProps> = ({
           }),
         });
 
-        const data: SpotifyDJResponse & { volume?: number } = await res.json();
+        const data: SpotifyDJResponse & { volume?: number; error?: string } = await res.json();
         setDjBusy(false);
+        if (!data.success && data.error) {
+          console.warn("[Kite DJ] AI error:", data.error);
+        }
 
         const displayMsg = stripEmotionTags(data.message || "");
         setLastDjMessage(displayMsg);

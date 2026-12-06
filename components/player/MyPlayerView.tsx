@@ -1894,8 +1894,7 @@ export const MyPlayerView: React.FC<MyPlayerViewProps> = React.memo(
                     }
                     className="w-full rounded-xl border border-white/15 bg-black/50 px-3 py-2 text-xs text-white focus:outline-none"
                   >
-                    <option value="Kite-DJ-ZeroShot">Kite DJ Natural</option>
-                    <option value="Kite-DJ-Voice2">Kite DJ Deep</option>
+                    <option value="Kite-DJ-ZeroShot">DJ</option>
                     <option value="Magpie-Multilingual.EN-US.Leo">Leo</option>
                     <option value="Magpie-Multilingual.EN-US.Aria">Aria</option>
                     <option value="Magpie-Multilingual.EN-US.Mia">Mia</option>

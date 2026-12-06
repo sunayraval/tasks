@@ -26,7 +26,17 @@ import {
 import { getPlaylistTracks } from "@/utils/spotify/api";
 import { getLastFmSimilarTracks } from "@/utils/spotify/discovery";
 
-export const maxDuration = 45;
+export const maxDuration = 60;
+
+const NVIDIA_MODEL_ALIASES: Record<string, string> = {
+  "nvidia/llama-3.1-nemotron-ultra-253b-v1": "nvidia/nemotron-3-ultra-550b-a55b",
+};
+
+function normalizeNvidiaModel(raw: string): string {
+  const trimmed = raw.trim();
+  if (!trimmed) return DEFAULT_NVIDIA_MODEL;
+  return NVIDIA_MODEL_ALIASES[trimmed] || trimmed;
+}
 
 function tightenDJTransitionLine(raw: string): string {
   const clean = raw
@@ -719,19 +729,29 @@ HOW TO BEHAVE:
     const runGemini = async (): Promise<boolean> => {
       if (!geminiKey) return false;
       const google = createGoogleGenerativeAI({ apiKey: geminiKey });
-      const gemCandidates = ["gemini-2.5-flash-lite"];
+      // Both models execute multi-step tool calls cleanly in @ai-sdk/google@1.0.0 without thinking thought_signature issues
+      const gemCandidates = ["gemini-2.5-flash-lite", "gemini-2.0-flash"];
+      const candidateTimeoutMs = 28000;
       for (const gemId of gemCandidates) {
         try {
-          const res = await generateText({
-            model: google(gemId),
-            system: systemPrompt,
-            prompt,
-            tools,
-            maxSteps: 6,
-            temperature: 0.45,
-            maxTokens: 900,
-            abortSignal: AbortSignal.timeout(22000),
-          });
+          const timeoutPromise = new Promise<never>((_, reject) =>
+            setTimeout(
+              () => reject(new Error(`Timeout on Gemini model ${gemId}`)),
+              candidateTimeoutMs
+            )
+          );
+          const res = await Promise.race([
+            generateText({
+              model: google(gemId),
+              system: systemPrompt,
+              prompt,
+              tools,
+              maxSteps: 6,
+              temperature: 0.45,
+              maxTokens: 900,
+            }),
+            timeoutPromise,
+          ]);
           finalMessage = tightenDJTransitionLine(res.text || "");
           succeeded = true;
           return true;
@@ -753,23 +773,36 @@ HOW TO BEHAVE:
         apiKey: nvidiaKey,
         compatibility: "compatible",
       });
-      const candidates = [
-        "meta/llama-3.3-70b-instruct",
-        nvidiaModel || DEFAULT_NVIDIA_MODEL,
-      ].filter((m, idx, arr) => Boolean(m) && arr.indexOf(m) === idx);
+      const primaryModel = normalizeNvidiaModel(nvidiaModel);
+      const backupModel =
+        primaryModel !== "nvidia/nemotron-3.5-lightning-30b-a3b"
+          ? "nvidia/nemotron-3.5-lightning-30b-a3b"
+          : "google/gemma-4-31b-it";
+      const candidates = Array.from(
+        new Set([primaryModel, backupModel, "meta/llama-3.3-70b-instruct"])
+      ).filter(Boolean);
+      const candidateTimeoutMs = 28000;
 
       for (const modelId of candidates) {
         try {
-          const res = await generateText({
-            model: nvidia(modelId),
-            system: systemPrompt,
-            prompt,
-            tools,
-            maxSteps: 6,
-            temperature: 0.45,
-            maxTokens: 900,
-            abortSignal: AbortSignal.timeout(22000),
-          });
+          const timeoutPromise = new Promise<never>((_, reject) =>
+            setTimeout(
+              () => reject(new Error(`Timeout on NVIDIA model ${modelId}`)),
+              candidateTimeoutMs
+            )
+          );
+          const res = await Promise.race([
+            generateText({
+              model: nvidia(modelId),
+              system: systemPrompt,
+              prompt,
+              tools,
+              maxSteps: 6,
+              temperature: 0.45,
+              maxTokens: 900,
+            }),
+            timeoutPromise,
+          ]);
           finalMessage = tightenDJTransitionLine(res.text || "");
           succeeded = true;
           if (
@@ -884,12 +917,20 @@ HOW TO BEHAVE:
     }
 
     if (!succeeded) {
+      const errMsg = lastErr instanceof Error ? lastErr.message : "AI call failed";
+      const hint = /401|403|unauthorized|invalid.*key|api key/i.test(errMsg)
+        ? " (API key rejected — check Settings)"
+        : /429|quota|rate.?limit/i.test(errMsg)
+        ? " (rate limited — try again or switch provider)"
+        : /timeout|aborted/i.test(errMsg)
+        ? " (timed out — try again)"
+        : "";
       return NextResponse.json(
         {
           success: false,
           action: "error",
-          message: "Kite DJ couldn't reach your AI model.",
-          error: lastErr instanceof Error ? lastErr.message : "AI call failed",
+          message: `Kite DJ couldn't reach your AI model${hint}.`,
+          error: errMsg,
         } satisfies SpotifyDJResponse,
         { status: 500 }
       );

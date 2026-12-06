@@ -91,7 +91,9 @@ export const StudyCramView: React.FC<StudyCramViewProps> = ({
     setActiveSegIdx(idx);
     const seg = segments[idx];
     const voice =
-      seg.speaker === "Host" ? "Kite-DJ-ZeroShot" : "Kite-DJ-Voice2";
+      seg.speaker === "Host"
+        ? "Kite-DJ-ZeroShot"
+        : "Magpie-Multilingual.EN-US.Leo";
 
     try {
       const res = await fetch("/api/spotify/tts", {

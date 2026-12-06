@@ -29,6 +29,12 @@ import {
   interleaveKhanAcademyNodes,
   normalizeSyllabusStates,
 } from "@/types/taskit";
+import type {
+  StudyContentDensity,
+  StudyLanguageStyle,
+  StudyLessonGranularity,
+} from "@/types/study";
+import { StudyMatrixTool } from "@/components/study/StudyMatrixTool";
 import { isTaskDoneStatus } from "@/utils/myDayUtils";
 import { StudySyllabusSidebar } from "@/components/study/StudySyllabusSidebar";
 import {
@@ -69,6 +75,7 @@ import {
   FileUp,
   Flame,
   GraduationCap,
+  Grid3X3,
   HelpCircle,
   KeyRound,
   Layers,
@@ -78,6 +85,7 @@ import {
   RotateCcw,
   RotateCw,
   Send,
+  SlidersHorizontal,
   Sparkles,
   Target,
   Trash2,
@@ -181,6 +189,15 @@ export const StudyModeView: React.FC<StudyModeViewProps> = ({
   const [topicInput, setTopicInput] = useState<string>("");
   const [academicLevel, setAcademicLevel] =
     useState<StudyAcademicLevel>("College level");
+  const [lessonGranularity, setLessonGranularity] =
+    useState<StudyLessonGranularity>("standard");
+  const [contentDensity, setContentDensity] =
+    useState<StudyContentDensity>("medium");
+  const [languageStyle, setLanguageStyle] =
+    useState<StudyLanguageStyle>("default");
+  const [customizeOpen, setCustomizeOpen] = useState<boolean>(false);
+  const [lessonStyleOpen, setLessonStyleOpen] = useState<boolean>(false);
+  const [matrixToolOpen, setMatrixToolOpen] = useState<boolean>(false);
   const [attachments, setAttachments] = useState<StudyAttachment[]>([]);
   const [isDraggingFiles, setIsDraggingFiles] = useState<boolean>(false);
   const [streamingLessonText, setStreamingLessonText] = useState<string>("");
@@ -491,6 +508,8 @@ export const StudyModeView: React.FC<StudyModeViewProps> = ({
             userMessage,
             targetSubtopicId,
             checkpointSubmission,
+            contentDensity,
+            languageStyle,
             tone: profile.ai_tone,
             aiProvider: providerToUse,
             nvidiaModel: nvidiaModelToUse,
@@ -737,6 +756,9 @@ export const StudyModeView: React.FC<StudyModeViewProps> = ({
           mode: "generate_syllabus",
           topicInput: query,
           academicLevel,
+          lessonGranularity,
+          contentDensity,
+          languageStyle,
           attachments,
           sourceTaskId: meta?.sourceTaskId,
           courseCode: meta?.courseCode,
@@ -2149,10 +2171,10 @@ export const StudyModeView: React.FC<StudyModeViewProps> = ({
                   handleUploadFiles(e.dataTransfer.files);
                 }
               }}
-              className={`rounded-2xl border p-4 transition-colors space-y-3 ${
+              className={`rounded-3xl border p-5 sm:p-6 transition-all space-y-4 backdrop-blur-xl shadow-2xl ${
                 isDraggingFiles
                   ? "border-primary bg-primary/10"
-                  : "border-white/15 bg-black/45 focus-within:border-primary/60"
+                  : "border-white/[0.09] bg-[#0d0f15]/85 focus-within:border-primary/50"
               }`}
             >
               <textarea
@@ -2167,7 +2189,7 @@ export const StudyModeView: React.FC<StudyModeViewProps> = ({
                 }}
                 rows={3}
                 placeholder="Type a topic, paste lecture notes, or drag & drop PDF slides / homework images here..."
-                className="w-full resize-none bg-transparent text-sm sm:text-base text-white placeholder:text-white/35 focus:outline-none leading-relaxed"
+                className="w-full resize-none bg-transparent text-[15px] sm:text-base text-white placeholder:text-white/35 focus:outline-none leading-relaxed"
               />
 
               {/* Attached Materials Pills */}
@@ -2194,9 +2216,9 @@ export const StudyModeView: React.FC<StudyModeViewProps> = ({
                 </div>
               )}
 
-              {/* Upload Trigger + Academic Level Pills */}
-              <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-white/10">
-                <div className="flex items-center gap-2">
+              {/* Upload Trigger + Academic Level Pills + Optional Customize Toggle */}
+              <div className="flex flex-wrap items-center justify-between gap-2.5 pt-3 border-t border-white/[0.07]">
+                <div className="flex flex-wrap items-center gap-2">
                   <input
                     ref={fileInputRef}
                     type="file"
@@ -2213,10 +2235,36 @@ export const StudyModeView: React.FC<StudyModeViewProps> = ({
                   <button
                     type="button"
                     onClick={() => fileInputRef.current?.click()}
-                    className="inline-flex items-center gap-1.5 rounded-xl border border-white/15 bg-white/5 px-3 py-1.5 text-xs font-medium text-white/80 hover:border-primary/50 hover:text-white transition-colors"
+                    className="inline-flex items-center gap-1.5 rounded-xl border border-white/10 bg-white/[0.04] px-3 py-1.5 text-xs font-medium text-white/80 hover:border-primary/45 hover:text-white transition-colors"
                   >
                     <FileUp className="h-3.5 w-3.5 text-primary" />
-                    <span>Attach PDF / Slides / Notes</span>
+                    <span>Attach PDF / Slides</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => setCustomizeOpen((v) => !v)}
+                    className={`inline-flex items-center gap-1.5 rounded-xl border px-3 py-1.5 text-xs font-medium transition-colors ${
+                      customizeOpen ||
+                      lessonGranularity !== "standard" ||
+                      contentDensity !== "medium" ||
+                      languageStyle !== "default"
+                        ? "border-primary/40 bg-primary/12 text-highlight"
+                        : "border-white/10 bg-white/[0.04] text-white/70 hover:text-white"
+                    }`}
+                  >
+                    <SlidersHorizontal className="h-3.5 w-3.5 text-primary" />
+                    <span>Lesson Style (Optional)</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => setMatrixToolOpen(true)}
+                    className="inline-flex items-center gap-1.5 rounded-xl border border-white/10 bg-white/[0.04] px-3 py-1.5 text-xs font-medium text-white/75 hover:border-primary/45 hover:text-white transition-colors"
+                    title="Format matrices & compute RREF/det for Linear Algebra"
+                  >
+                    <Grid3X3 className="h-3.5 w-3.5 text-primary" />
+                    <span>Matrix Tool</span>
                   </button>
                 </div>
 
@@ -2226,9 +2274,9 @@ export const StudyModeView: React.FC<StudyModeViewProps> = ({
                       key={lvl}
                       type="button"
                       onClick={() => setAcademicLevel(lvl)}
-                      className={`rounded-lg px-2 py-1 text-[11px] font-medium transition-colors ${
+                      className={`rounded-lg px-2.5 py-1 text-[11px] font-medium transition-colors ${
                         academicLevel === lvl
-                          ? "bg-primary/25 border border-primary/50 text-highlight"
+                          ? "bg-primary/20 border border-primary/45 text-highlight"
                           : "text-white/55 hover:text-white hover:bg-white/5"
                       }`}
                     >
@@ -2237,6 +2285,88 @@ export const StudyModeView: React.FC<StudyModeViewProps> = ({
                   ))}
                 </div>
               </div>
+
+              {/* Optional Collapsible Customization Drawer */}
+              {customizeOpen && (
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 pt-3 border-t border-white/[0.07]">
+                  <div className="space-y-1.5">
+                    <div className="text-[11px] font-medium text-white/55">
+                      Sub-lesson Size
+                    </div>
+                    <div className="flex flex-wrap gap-1">
+                      {(
+                        [
+                          { id: "micro", label: "Micro" },
+                          { id: "standard", label: "Standard" },
+                          { id: "deep", label: "Deep-dive" },
+                        ] as const
+                      ).map((opt) => (
+                        <button
+                          key={opt.id}
+                          type="button"
+                          onClick={() => setLessonGranularity(opt.id)}
+                          className={`rounded-lg px-2.5 py-1 text-[11px] font-medium transition-colors ${
+                            lessonGranularity === opt.id
+                              ? "bg-primary text-black font-semibold"
+                              : "bg-white/[0.05] text-white/65 hover:text-white"
+                          }`}
+                        >
+                          {opt.label}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+
+                  <div className="space-y-1.5">
+                    <div className="text-[11px] font-medium text-white/55">
+                      Content Amount
+                    </div>
+                    <div className="flex flex-wrap gap-1">
+                      {(
+                        [
+                          { id: "less", label: "Less" },
+                          { id: "medium", label: "Medium" },
+                          { id: "more", label: "More" },
+                          { id: "dense", label: "Dense" },
+                        ] as const
+                      ).map((opt) => (
+                        <button
+                          key={opt.id}
+                          type="button"
+                          onClick={() => setContentDensity(opt.id)}
+                          className={`rounded-lg px-2.5 py-1 text-[11px] font-medium transition-colors ${
+                            contentDensity === opt.id
+                              ? "bg-primary text-black font-semibold"
+                              : "bg-white/[0.05] text-white/65 hover:text-white"
+                          }`}
+                        >
+                          {opt.label}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+
+                  <div className="space-y-1.5">
+                    <div className="text-[11px] font-medium text-white/55">
+                      Language Style
+                    </div>
+                    <select
+                      value={languageStyle}
+                      onChange={(e) =>
+                        setLanguageStyle(e.target.value as StudyLanguageStyle)
+                      }
+                      className="w-full rounded-xl border border-white/12 bg-black/50 px-2.5 py-1.5 text-xs text-white focus:border-primary/50 focus:outline-none"
+                    >
+                      <option value="default">Default (Auto)</option>
+                      <option value="easy">Easy / Everyday</option>
+                      <option value="balanced">Balanced Tutor</option>
+                      <option value="scholarly">Scholarly / Formal</option>
+                      <option value="concise">Concise / High-Signal</option>
+                      <option value="intuitive">Intuitive / Visual-First</option>
+                    </select>
+                  </div>
+                </div>
+              )}
             </div>
 
             {/* Bottom Row: Quick Topic Chips + Generate Button */}
@@ -3194,16 +3324,16 @@ export const StudyModeView: React.FC<StudyModeViewProps> = ({
                 </div>
               ) : activeLessonTurn ? (
                 /* Active Micro-Lesson Card */
-                <article className="rounded-2xl border theme-panel p-5 sm:p-6 shadow-xl space-y-5">
-                  {/* Clean Header: Topic Title + Skip Button */}
-                  <div className="flex flex-wrap items-center justify-between gap-2 border-b border-white/10 pb-3.5">
-                    <div>
-                      <div className="text-[11px] font-mono text-primary uppercase tracking-wider">
+                <article className="rounded-3xl border border-white/[0.08] bg-[#0c0e14]/80 backdrop-blur-xl p-6 sm:p-8 shadow-2xl space-y-6">
+                  {/* Clean Header: Topic Title + Matrix/Style/Lab/Skip Controls */}
+                  <div className="flex flex-wrap items-start justify-between gap-3 border-b border-white/[0.08] pb-5">
+                    <div className="space-y-1">
+                      <div className="text-[11px] font-mono text-primary/90 uppercase tracking-widest">
                         {renderStudyTitle(
                           activeLessonTurn.moduleTitle || syllabus.title
                         )}
                       </div>
-                      <h3 className="text-base sm:text-lg font-bold text-white">
+                      <h3 className="text-lg sm:text-xl font-semibold text-white tracking-tight">
                         {renderStudyTitle(
                           activeLessonTurn.subtopicTitle ||
                             progress.activeSubtopic?.title
@@ -3211,12 +3341,36 @@ export const StudyModeView: React.FC<StudyModeViewProps> = ({
                       </h3>
                     </div>
 
-                    <div className="flex flex-wrap items-center gap-2">
+                    <div className="flex flex-wrap items-center gap-2 relative">
+                      <button
+                        type="button"
+                        onClick={() => setMatrixToolOpen(true)}
+                        className="inline-flex items-center gap-1.5 rounded-xl border border-white/10 bg-white/[0.04] px-3 py-1.5 text-xs font-medium text-white/80 hover:border-primary/45 hover:text-white transition-colors"
+                        title="Open Linear Algebra Matrix Formatter"
+                      >
+                        <Grid3X3 className="h-3.5 w-3.5 text-primary" />
+                        <span>Matrix Tool</span>
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={() => setLessonStyleOpen((v) => !v)}
+                        className={`inline-flex items-center gap-1.5 rounded-xl border px-3 py-1.5 text-xs font-medium transition-colors ${
+                          lessonStyleOpen
+                            ? "border-primary/45 bg-primary/15 text-highlight"
+                            : "border-white/10 bg-white/[0.04] text-white/80 hover:border-primary/45 hover:text-white"
+                        }`}
+                        title="Adjust content amount & language style"
+                      >
+                        <SlidersHorizontal className="h-3.5 w-3.5 text-primary" />
+                        <span>Style</span>
+                      </button>
+
                       <button
                         type="button"
                         disabled={isLaunchingLab}
                         onClick={handleLaunchInteractiveLab}
-                        className="inline-flex items-center gap-1.5 rounded-xl border border-primary/40 bg-primary/15 px-3 py-1.5 text-xs font-semibold text-highlight hover:bg-primary/25 transition-colors disabled:opacity-50"
+                        className="inline-flex items-center gap-1.5 rounded-xl border border-primary/35 bg-primary/12 px-3 py-1.5 text-xs font-medium text-highlight hover:bg-primary/20 transition-colors disabled:opacity-50"
                         title="Generate a live interactive sandbox widget for this concept"
                       >
                         {isLaunchingLab ? (
@@ -3235,11 +3389,68 @@ export const StudyModeView: React.FC<StudyModeViewProps> = ({
                           onClick={() =>
                             handleToggleSkipKnown(progress.activeSubtopic!.id)
                           }
-                          className="inline-flex items-center gap-1.5 rounded-xl border border-amber-400/35 bg-amber-500/15 px-3 py-1.5 text-xs font-semibold text-amber-200 hover:bg-amber-500/25 transition-colors"
+                          className="inline-flex items-center gap-1.5 rounded-xl border border-amber-400/25 bg-amber-500/10 px-3 py-1.5 text-xs font-medium text-amber-200 hover:bg-amber-500/20 transition-colors"
                         >
                           <FastForward className="h-3.5 w-3.5" />
-                          <span>I already know this</span>
+                          <span>Skip</span>
                         </button>
+                      )}
+
+                      {lessonStyleOpen && (
+                        <div className="absolute right-0 top-10 z-40 w-72 rounded-2xl border border-white/15 bg-[#12151d]/95 backdrop-blur-xl p-4 shadow-2xl space-y-3">
+                          <div className="text-xs font-semibold text-white">
+                            Lesson Format Preferences
+                          </div>
+                          <div className="space-y-1.5">
+                            <div className="text-[11px] text-white/55">
+                              Content Amount (next lesson / ask)
+                            </div>
+                            <div className="flex flex-wrap gap-1">
+                              {(
+                                [
+                                  { id: "less", label: "Less" },
+                                  { id: "medium", label: "Medium" },
+                                  { id: "more", label: "More" },
+                                  { id: "dense", label: "Dense" },
+                                ] as const
+                              ).map((opt) => (
+                                <button
+                                  key={opt.id}
+                                  type="button"
+                                  onClick={() => setContentDensity(opt.id)}
+                                  className={`rounded-lg px-2.5 py-1 text-[11px] font-medium ${
+                                    contentDensity === opt.id
+                                      ? "bg-primary text-black font-semibold"
+                                      : "bg-white/[0.06] text-white/70 hover:text-white"
+                                  }`}
+                                >
+                                  {opt.label}
+                                </button>
+                              ))}
+                            </div>
+                          </div>
+                          <div className="space-y-1.5">
+                            <div className="text-[11px] text-white/55">
+                              Language Style
+                            </div>
+                            <select
+                              value={languageStyle}
+                              onChange={(e) =>
+                                setLanguageStyle(
+                                  e.target.value as StudyLanguageStyle
+                                )
+                              }
+                              className="w-full rounded-xl border border-white/12 bg-black/50 px-2.5 py-1.5 text-xs text-white focus:outline-none"
+                            >
+                              <option value="default">Default (Auto)</option>
+                              <option value="easy">Easy / Everyday</option>
+                              <option value="balanced">Balanced Tutor</option>
+                              <option value="scholarly">Scholarly / Formal</option>
+                              <option value="concise">Concise / High-Signal</option>
+                              <option value="intuitive">Intuitive / Visual</option>
+                            </select>
+                          </div>
+                        </div>
                       )}
                     </div>
                   </div>
@@ -3424,6 +3635,17 @@ export const StudyModeView: React.FC<StudyModeViewProps> = ({
           </div>
         </div>
       )}
+      <StudyMatrixTool
+        open={matrixToolOpen}
+        onClose={() => setMatrixToolOpen(false)}
+        onAskFlo={(latexPrompt) => {
+          if (floSubView === "lesson" && syllabus) {
+            setChatInput(latexPrompt);
+          } else {
+            setTopicInput(latexPrompt);
+          }
+        }}
+      />
     </div>
   );
 };

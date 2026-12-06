@@ -16,6 +16,18 @@ export type StudyAcademicLevel =
   | "Graduate level"
   | "Beginner friendly";
 
+export type StudyLessonGranularity = "micro" | "standard" | "deep";
+
+export type StudyContentDensity = "less" | "medium" | "more" | "dense";
+
+export type StudyLanguageStyle =
+  | "default"
+  | "easy"
+  | "balanced"
+  | "scholarly"
+  | "concise"
+  | "intuitive";
+
 export type StudyWorkspaceMode =
   | "learn"
   | "cram"
@@ -204,6 +216,9 @@ export interface StudySyllabus {
   overview: string;
   academicLevel?: StudyAcademicLevel;
   studyStyle?: StudyModeStyle;
+  lessonGranularity?: StudyLessonGranularity;
+  contentDensity?: StudyContentDensity;
+  languageStyle?: StudyLanguageStyle;
   referenceNotes?: string;
   sourceTaskId?: string;
   courseCode?: string | null;

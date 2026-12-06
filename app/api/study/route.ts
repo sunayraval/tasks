@@ -331,7 +331,8 @@ Follow these mandatory behavioral and pedagogical rules on every turn:
    Teach ONLY the current active subtopic, structured into three clear parts:
    - **Core Concept & Notation / Formula:** Show the exact mathematical notation, equation, law, or definition (using LaTeX $...$ for inline math and $$...$$ for display equations) and explain what every variable/symbol means intuitively.
    - **Step-by-Step Method (How to Solve It):** Give a numbered 2-3 step recipe for solving problems on this subtopic.
-   - **Concrete Worked Example(s):** Walk through at least 1-2 complete, concrete worked examples with real numbers/equations solved step-by-step so the student sees exactly how to do it BEFORE answering the checkpoint question!
+   - **Concrete Worked Example(s):** Walk through concrete worked examples with real numbers/equations solved step-by-step so the student sees exactly how to do it BEFORE answering the checkpoint question!
+   - **Clean Formatting & Linear Algebra Matrices:** Always write crisp scannable prose with clear spacing. Whenever teaching matrices, vectors, or linear algebra, format every matrix in display math $$...$$ using \\begin{bmatrix} ... \\end{bmatrix} (or \\left[\\begin{array}{cc|c} ... \\end{array}\\right] for augmented matrices) and annotate row operations cleanly (e.g. $R_2 \\leftarrow R_2 - 3R_1$).
 4. Always Visualize: Include a clear visual diagram (<VISUAL>) — either a valid Mermaid diagram (flowchart LR / flowchart TD with quoted labels) or a clean inline <svg viewBox="0 0 560 240"> figure (coordinate axes, curves, free-body diagram, or process sketch using bright high-contrast colors like #38bdf8, #34d399, #facc15, #f43f5e, #e2e8f0 on dark backgrounds).
 5. Verify Understanding: End every teaching turn with 1 targeted interactive <CHECKPOINT> question (MCQ with 4 options A/B/C/D and step-by-step explanations for why each option is right or wrong, OR short_answer active recall) testing the exact skill just demonstrated in the worked example.
 6. Gate Progression: Only mark the current subtopic as "mastered" and introduce the next subtopic once the user answers correctly (or explicitly chooses to mark it as already known). If they miss it, re-explain with a simpler analogy and a new worked example.
@@ -1516,6 +1517,36 @@ export async function POST(request: Request) {
       const topicInput: string = (body.topicInput || "").trim();
       const academicLevel = body.academicLevel || "College level";
       const studyStyle = body.studyStyle || "syllabus";
+      const lessonGranularity: "micro" | "standard" | "deep" =
+        body.lessonGranularity === "micro" || body.lessonGranularity === "deep"
+          ? body.lessonGranularity
+          : "standard";
+      const contentDensity: "less" | "medium" | "more" | "dense" =
+        body.contentDensity === "less" ||
+        body.contentDensity === "more" ||
+        body.contentDensity === "dense"
+          ? body.contentDensity
+          : "medium";
+      const languageStyle:
+        | "default"
+        | "easy"
+        | "balanced"
+        | "scholarly"
+        | "concise"
+        | "intuitive" =
+        body.languageStyle === "easy" ||
+        body.languageStyle === "balanced" ||
+        body.languageStyle === "scholarly" ||
+        body.languageStyle === "concise" ||
+        body.languageStyle === "intuitive"
+          ? body.languageStyle
+          : "default";
+      const granularityInstruction =
+        lessonGranularity === "micro"
+          ? 'Group into 3 to 5 logical "modules" and break each module into 3 to 5 ultra-bite-sized "subtopics" (each ~3–5 min, focusing on ONE single micro-skill or concept per sub-lesson).'
+          : lessonGranularity === "deep"
+          ? 'Group into 2 to 3 logical "modules" and break each module into 2 to 3 comprehensive "subtopics" (each ~12–15 min, consolidating related ideas into deeper sub-lessons).'
+          : 'Group into 2 to 4 logical "modules" (Major Topics), and break each module into 2 to 4 concrete, bite-sized "subtopics" (Micro-Lessons) ordered logically from foundational concepts/notation to problem-solving & applications.';
       const rawRefNotes: string = (body.referenceNotes || "").trim();
       const combinedRefNotes = [rawRefNotes, attachmentTextContext]
         .filter(Boolean)
@@ -1563,10 +1594,9 @@ ${effectiveTopicQuery}${
 
 REQUIREMENTS:
 1. Ensure 100% coverage of EVERY topic the user entered or attached, calibrated to ${academicLevel}.
-2. Group into 2 to 4 logical "modules" (Major Topics).
-3. Break each module into 2 to 4 concrete, bite-sized "subtopics" (Micro-Lessons) ordered logically from foundational concepts/notation to problem-solving & applications.
-4. Keep titles and descriptions crisp so generation is instant.
-5. Return ONLY a valid JSON object matching this exact schema (no markdown text outside the JSON):
+2. ${granularityInstruction}
+3. Keep titles and descriptions crisp so generation is instant.
+4. Return ONLY a valid JSON object matching this exact schema (no markdown text outside the JSON):
 {
   "title": "Clear overarching curriculum title",
   "overview": "1-2 sentence overview of what the student will master",
@@ -1665,6 +1695,9 @@ REQUIREMENTS:
                   : `Interactive micro-lesson curriculum covering ${effectiveTopicQuery}.`,
               academicLevel,
               studyStyle,
+              lessonGranularity,
+              contentDensity,
+              languageStyle,
               referenceNotes: combinedRefNotes || undefined,
               sourceTaskId,
               courseCode,
@@ -3098,12 +3131,61 @@ Return ONLY valid JSON:
       ? "\n🤬 CURSING MODE ENABLED (ALL FUN & GAMES): Openly curse, swear, and use hilarious, unfiltered vulgar profanity (e.g. 'fuck', 'shit', 'ass', 'damn', 'bitch', funny creative insults) while teaching! Never censor with asterisks. Keep it hysterically funny and playful while keeping ALL math formulas, LaTeX, worked examples, and checkpoints 100% accurate!"
       : "";
 
+    const effectiveDensity: "less" | "medium" | "more" | "dense" =
+      body.contentDensity === "less" ||
+      body.contentDensity === "medium" ||
+      body.contentDensity === "more" ||
+      body.contentDensity === "dense"
+        ? body.contentDensity
+        : workingSyllabus.contentDensity || "medium";
+
+    const effectiveLanguage:
+      | "default"
+      | "easy"
+      | "balanced"
+      | "scholarly"
+      | "concise"
+      | "intuitive" =
+      body.languageStyle === "easy" ||
+      body.languageStyle === "balanced" ||
+      body.languageStyle === "scholarly" ||
+      body.languageStyle === "concise" ||
+      body.languageStyle === "intuitive" ||
+      body.languageStyle === "default"
+        ? body.languageStyle
+        : workingSyllabus.languageStyle || "default";
+
+    const densityDirective =
+      effectiveDensity === "less"
+        ? "CONTENT AMOUNT (LESS): Keep <LESSON> ultra-lean and punchy (~150–250 words total). Give 1 crystal-clear core formula/idea, a tight 2-step recipe, and 1 short worked example. Zero fluff."
+        : effectiveDensity === "more"
+        ? "CONTENT AMOUNT (MORE): Make <LESSON> thorough (~600–850 words). Explain intuition + edge cases, include a full 3-step recipe, and walk through 2 detailed worked examples."
+        : effectiveDensity === "dense"
+        ? "CONTENT AMOUNT (DENSE): Make <LESSON> comprehensive textbook/lecture-grade (~900–1300 words). Include formal definitions/theorems, derivations or geometric meaning, edge cases/common traps, and 2–3 rigorous worked examples with full intermediate steps."
+        : "CONTENT AMOUNT (MEDIUM): Balanced clarity (~350–500 words) with core concept/formula, 3-step recipe, and 1–2 concrete worked examples.";
+
+    const languageDirective =
+      effectiveLanguage === "easy"
+        ? "LANGUAGE STYLE (EASY): Use warm, plain everyday English and simple analogies first—avoid unnecessary jargon and translate every symbol into plain words."
+        : effectiveLanguage === "balanced"
+        ? "LANGUAGE STYLE (BALANCED): Use crisp, natural university-tutor prose that balances intuition and formal terminology."
+        : effectiveLanguage === "scholarly"
+        ? "LANGUAGE STYLE (SCHOLARLY): Use formal academic register, precise mathematical/scientific terminology, and theorem-level rigor."
+        : effectiveLanguage === "concise"
+        ? "LANGUAGE STYLE (CONCISE): High-signal, minimal prose—use tight, scannable statements and equations with zero filler."
+        : effectiveLanguage === "intuitive"
+        ? "LANGUAGE STYLE (INTUITIVE): Lead with geometric, visual, or real-world intuition before introducing symbolic formulas."
+        : "";
+
     const toneNote =
       (tone === "killer_bee"
         ? "Flavor note: Add subtle Killer Bee rhyming swagger at the very start/end while keeping all math, formulas, worked examples, and checkpoints 100% rigorous and crystal clear."
         : tone === "naruto"
         ? "Flavor note: Bring encouraging Naruto energy ('Believe it!') while keeping all math, formulas, worked examples, and checkpoints 100% rigorous and clear."
-        : "") + cursingNote;
+        : "") +
+      `\n${densityDirective}` +
+      (languageDirective ? `\n${languageDirective}` : "") +
+      cursingNote;
 
     let turnDirective = "";
     if (
