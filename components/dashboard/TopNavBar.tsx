@@ -12,6 +12,7 @@ import {
 } from "@/types/taskit";
 import {
   BarChart3,
+  Bell,
   CalendarClock,
   Check,
   ChevronDown,
@@ -367,6 +368,25 @@ export const TopNavBar: React.FC<TopNavBarProps> = React.memo(({
                 }`}
               />
               <span className="whitespace-nowrap">my map</span>
+            </button>
+
+            <button
+              type="button"
+              role="tab"
+              aria-selected={activeTab === "notifications"}
+              onClick={() => onSelectTab("notifications")}
+              className={`inline-flex items-center gap-1 sm:gap-1.5 rounded-full px-2.5 sm:px-3.5 py-1 text-xs font-semibold transition-colors ${
+                activeTab === "notifications"
+                  ? "bg-white/15 text-white shadow-sm border border-white/15"
+                  : "text-white/60 hover:text-white border border-transparent"
+              }`}
+            >
+              <Bell
+                className={`w-3.5 h-3.5 ${
+                  activeTab === "notifications" ? "text-primary" : "text-white/50"
+                }`}
+              />
+              <span className="whitespace-nowrap">my alerts</span>
             </button>
           </div>
         )}

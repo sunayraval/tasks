@@ -99,6 +99,14 @@ const KiteGraphView = dynamic(
   { ssr: false, loading: TabLoader }
 );
 
+const NotificationsView = dynamic(
+  () =>
+    import("@/components/notifications/NotificationsView").then(
+      (m) => m.NotificationsView
+    ),
+  { ssr: false, loading: TabLoader }
+);
+
 const MyViewOverlay = dynamic(
   () =>
     import("@/components/myview/MyViewOverlay").then((m) => m.MyViewOverlay),
@@ -2282,6 +2290,108 @@ export default function KiteWorkspacePage() {
     ]
   );
 
+  const handleImportCalendarDeadlines = useCallback(async (): Promise<{
+    imported: number;
+    skipped: number;
+  }> => {
+    type CalDeadline = {
+      externalId: string;
+      title: string;
+      dueDate: string;
+      description: string;
+      priority: "Urgent" | "High" | "Medium";
+      type: string;
+      estimatedMinutes: number;
+    };
+
+    const collected: CalDeadline[] = [];
+
+    try {
+      const gRes = await fetch("/api/calendar/google?mode=deadlines&days=21");
+      if (gRes.ok) {
+        const gData = await gRes.json();
+        if (Array.isArray(gData.deadlines)) {
+          collected.push(...gData.deadlines);
+        }
+      }
+    } catch {}
+
+    if (workspaceConfig.calendarIcsUrl) {
+      try {
+        const icsRes = await fetch("/api/calendar/import-ics", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            icsUrl: workspaceConfig.calendarIcsUrl,
+            days: 21,
+            tzOffsetMin: new Date().getTimezoneOffset(),
+          }),
+        });
+        if (icsRes.ok) {
+          const icsData = await icsRes.json();
+          if (Array.isArray(icsData.deadlines)) {
+            collected.push(...icsData.deadlines);
+          }
+        }
+      } catch {}
+    }
+
+    const existingExternalIds = new Set(
+      tasks
+        .map((t) => t.custom_properties?.calendarEventId)
+        .filter((id): id is string => typeof id === "string")
+    );
+    const existingTitles = new Set(
+      tasks.map((t) => t.title.trim().toLowerCase())
+    );
+
+    let imported = 0;
+    let skipped = 0;
+    const defaultStatus = workspaceConfig.statuses[0]?.label || "To Do";
+
+    for (const item of collected) {
+      if (
+        existingExternalIds.has(item.externalId) ||
+        existingTitles.has(item.title.trim().toLowerCase())
+      ) {
+        skipped++;
+        continue;
+      }
+
+      handleCreateTask({
+        user_id: profile.id,
+        title: item.title,
+        content: item.description ? `<p>${item.description}</p>` : "",
+        status: defaultStatus,
+        type: item.type || "Personal",
+        priority: item.priority || "High",
+        due_date: item.dueDate,
+        estimated_minutes: item.estimatedMinutes || 45,
+        tags: ["#Calendar"],
+        notes: item.description || "Imported from Calendar",
+        subtasks: [],
+        is_canvas_assignment: false,
+        canvas_course_code: null,
+        custom_properties: {
+          calendarEventId: item.externalId,
+        },
+        section_group: "TODAY",
+        order_index: tasks.length + imported,
+        completed_at: null,
+      });
+      existingExternalIds.add(item.externalId);
+      imported++;
+    }
+
+    return { imported, skipped };
+  }, [
+    workspaceConfig.calendarIcsUrl,
+    workspaceConfig.statuses,
+    tasks,
+    handleCreateTask,
+    profile.id,
+  ]);
+
   const effectiveTab: WorkspaceTab =
     aiTemporarilyDisabled && activeTab === "chat" ? "tasks" : activeTab;
 
@@ -2530,6 +2640,16 @@ export default function KiteWorkspacePage() {
                     onOpenMyViewForTask={handleOpenMyViewForTask}
                     onResumeSnapshot={handleResumeTaskSnapshot}
                     onSelectTab={setActiveTab}
+                    onShowToast={showToast}
+                  />
+                ) : effectiveTab === "notifications" ? (
+                  /* my alerts: ntfy Daily Briefs & Inbound Calendar Deadline Sync */
+                  <NotificationsView
+                    profile={profile}
+                    tasks={visibleBoardTasks}
+                    workspaceConfig={workspaceConfig}
+                    onUpdateWorkspaceConfig={handleUpdateWorkspaceConfig}
+                    onImportCalendarDeadlines={handleImportCalendarDeadlines}
                     onShowToast={showToast}
                   />
                 ) : (

@@ -11,9 +11,24 @@ export interface GoogleCalendarBusySlot {
   allDay?: boolean;
 }
 
+export interface GoogleCalendarDeadlineItem {
+  externalId: string;
+  title: string;
+  dueDate: string; // ISO
+  description: string;
+  priority: "Urgent" | "High" | "Medium";
+  type: "School" | "Work" | "Personal";
+  estimatedMinutes: number;
+}
+
+const DEADLINE_RE =
+  /\b(due|deadline|exam|midterm|final|quiz|test|homework|hw|assignment|project|lab|paper|essay|submit|submission|presentation|interview)\b/i;
+
 export async function GET(request: Request) {
   try {
     const url = new URL(request.url);
+    const mode = url.searchParams.get("mode") || "busy";
+    const days = Math.min(60, Math.max(1, Number(url.searchParams.get("days") || 21)));
     const dateParam =
       url.searchParams.get("date") || new Date().toISOString().slice(0, 10);
     const tzOffsetMin = Number(url.searchParams.get("tzOffsetMin") || 0);
@@ -34,7 +49,70 @@ export async function GET(request: Request) {
     }
 
     if (!providerToken) {
-      return NextResponse.json({ connected: false, events: [] });
+      return NextResponse.json({
+        connected: false,
+        events: [],
+        deadlines: [],
+      });
+    }
+
+    if (mode === "deadlines") {
+      const now = new Date();
+      const timeMin = new Date(now.getTime() - 12 * 3600000).toISOString();
+      const timeMax = new Date(now.getTime() + days * 86400000).toISOString();
+
+      const calUrl = new URL(
+        "https://www.googleapis.com/calendar/v3/calendars/primary/events"
+      );
+      calUrl.searchParams.set("singleEvents", "true");
+      calUrl.searchParams.set("orderBy", "startTime");
+      calUrl.searchParams.set("timeMin", timeMin);
+      calUrl.searchParams.set("timeMax", timeMax);
+      calUrl.searchParams.set("maxResults", "80");
+
+      const res = await fetch(calUrl.toString(), {
+        headers: { Authorization: `Bearer ${providerToken}` },
+        cache: "no-store",
+      });
+      if (!res.ok) {
+        return NextResponse.json({ connected: false, deadlines: [] });
+      }
+      const json = await res.json();
+      const rawItems = Array.isArray(json.items) ? json.items : [];
+      const deadlines: GoogleCalendarDeadlineItem[] = [];
+
+      for (const ev of rawItems) {
+        if (!ev || ev.status === "cancelled") continue;
+        const summary = String(ev.summary || "").trim();
+        if (!summary || summary.startsWith("[kite •")) continue;
+        const desc = String(ev.description || "").trim();
+        const isAllDay = Boolean(ev.start?.date && !ev.start?.dateTime);
+        const matchesDeadline = DEADLINE_RE.test(`${summary} ${desc}`);
+        if (!matchesDeadline && !isAllDay) continue;
+        if (isAllDay && /\b(birthday|holiday|ooo|out of office|vacation)\b/i.test(summary)) {
+          continue;
+        }
+
+        const rawDate = ev.end?.dateTime || ev.start?.dateTime || ev.start?.date;
+        if (!rawDate) continue;
+        const dueIso = rawDate.length === 10 ? `${rawDate}T23:59:00.000Z` : new Date(rawDate).toISOString();
+        const isUrgent = /\b(exam|midterm|final|interview|urgent)\b/i.test(summary);
+        const isSchool = /\b(exam|midterm|final|quiz|hw|homework|assignment|lab|paper|essay|class|lecture|math|cs|bio)\b/i.test(
+          `${summary} ${desc}`
+        );
+
+        deadlines.push({
+          externalId: String(ev.id || `${summary}-${dueIso}`),
+          title: summary,
+          dueDate: dueIso,
+          description: desc.slice(0, 500),
+          priority: isUrgent ? "Urgent" : matchesDeadline ? "High" : "Medium",
+          type: isSchool ? "School" : "Personal",
+          estimatedMinutes: isUrgent ? 60 : 45,
+        });
+      }
+
+      return NextResponse.json({ connected: true, deadlines });
     }
 
     const [y, m, d] = dateParam.split("-").map(Number);

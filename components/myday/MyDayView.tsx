@@ -585,20 +585,53 @@ export const MyDayView: React.FC<MyDayViewProps> = ({
     let active = true;
     const todayYMD = getLocalDateYMD();
     const tzOffsetMin = new Date().getTimezoneOffset();
-    fetch(`/api/calendar/google?date=${encodeURIComponent(todayYMD)}&tzOffsetMin=${tzOffsetMin}`)
-      .then((r) => (r.ok ? r.json() : null))
-      .then((data) => {
-        if (!active || !data) return;
-        setCalendarConnected(Boolean(data.connected));
-        if (Array.isArray(data.events)) {
-          setCalendarEvents(data.events);
+
+    const loadCalendars = async () => {
+      const collected: CalendarBusySlot[] = [];
+      let gConnected = false;
+
+      try {
+        const res = await fetch(
+          `/api/calendar/google?date=${encodeURIComponent(todayYMD)}&tzOffsetMin=${tzOffsetMin}`
+        );
+        if (res.ok) {
+          const data = await res.json();
+          gConnected = Boolean(data.connected);
+          if (Array.isArray(data.events)) {
+            collected.push(...data.events);
+          }
         }
-      })
-      .catch(() => {});
+      } catch {}
+
+      if (workspaceConfig.calendarIcsUrl) {
+        try {
+          const res = await fetch("/api/calendar/import-ics", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+              icsUrl: workspaceConfig.calendarIcsUrl,
+              tzOffsetMin,
+            }),
+          });
+          if (res.ok) {
+            const data = await res.json();
+            if (Array.isArray(data.todayEvents)) {
+              collected.push(...data.todayEvents);
+            }
+          }
+        } catch {}
+      }
+
+      if (!active) return;
+      setCalendarConnected(gConnected || Boolean(workspaceConfig.calendarIcsUrl));
+      setCalendarEvents(collected);
+    };
+
+    void loadCalendars();
     return () => {
       active = false;
     };
-  }, []);
+  }, [workspaceConfig.calendarIcsUrl]);
 
   const peakWindow = useMemo(
     () => detectPeakProductivityWindow(tasks),

@@ -256,6 +256,19 @@ export interface TaskContextSnapshot {
   savedAt: string;
 }
 
+export interface NtfyBriefSettings {
+  enabled: boolean;
+  topic: string;
+  serverUrl: string;
+  briefTime: string; // "HH:mm" 24h
+  timezone: string;
+  includeTasks: boolean;
+  includeCalendar: boolean;
+  includeDecayRadar: boolean;
+  includeBottleneck: boolean;
+  lastSentDate?: string | null; // YYYY-MM-DD in user's timezone
+}
+
 export interface WorkspaceConfig {
   workspaceTitle: string;
   workspaceSubtitle: string;
@@ -284,6 +297,8 @@ export interface WorkspaceConfig {
   spotifyClientId?: string | null;
   spotifyDjPrefs?: import("./spotify").SpotifyDJPreferences;
   taskSnapshots?: Record<string, TaskContextSnapshot>;
+  calendarIcsUrl?: string | null;
+  ntfySettings?: NtfyBriefSettings;
 }
 
 export type NavPosition = "left" | "top";
@@ -297,7 +312,8 @@ export type WorkspaceTab =
   | "player"
   | "stats"
   | "study"
-  | "map";
+  | "map"
+  | "notifications";
 
 export type AIModelChoice = "lite" | "flash" | "pro";
 
@@ -807,6 +823,19 @@ export const DEFAULT_WORKSPACE_CONFIG: WorkspaceConfig = {
   journeyState: null,
   cursingMode: false,
   taskSnapshots: {},
+  calendarIcsUrl: null,
+  ntfySettings: {
+    enabled: false,
+    topic: "",
+    serverUrl: "https://ntfy.sh",
+    briefTime: "08:00",
+    timezone: "America/New_York",
+    includeTasks: true,
+    includeCalendar: true,
+    includeDecayRadar: true,
+    includeBottleneck: true,
+    lastSentDate: null,
+  },
 };
 
 export function getWorkspaceConfig(profile: UserProfile): WorkspaceConfig {
@@ -913,6 +942,15 @@ export function getWorkspaceConfig(profile: UserProfile): WorkspaceConfig {
       raw.taskSnapshots && typeof raw.taskSnapshots === "object"
         ? (raw.taskSnapshots as Record<string, TaskContextSnapshot>)
         : {},
+    calendarIcsUrl:
+      typeof raw.calendarIcsUrl === "string" ? raw.calendarIcsUrl : null,
+    ntfySettings:
+      raw.ntfySettings && typeof raw.ntfySettings === "object"
+        ? {
+            ...DEFAULT_WORKSPACE_CONFIG.ntfySettings!,
+            ...(raw.ntfySettings as Partial<NtfyBriefSettings>),
+          }
+        : DEFAULT_WORKSPACE_CONFIG.ntfySettings,
     spotifyClientId:
       typeof raw.spotifyClientId === "string" ? raw.spotifyClientId : null,
     spotifyDjPrefs:
