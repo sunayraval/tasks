@@ -312,8 +312,7 @@ export type WorkspaceTab =
   | "player"
   | "stats"
   | "study"
-  | "map"
-  | "notifications";
+  | "map";
 
 export type AIModelChoice = "lite" | "flash" | "pro";
 

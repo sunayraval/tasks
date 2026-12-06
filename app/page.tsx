@@ -99,14 +99,6 @@ const KiteGraphView = dynamic(
   { ssr: false, loading: TabLoader }
 );
 
-const NotificationsView = dynamic(
-  () =>
-    import("@/components/notifications/NotificationsView").then(
-      (m) => m.NotificationsView
-    ),
-  { ssr: false, loading: TabLoader }
-);
-
 const MyViewOverlay = dynamic(
   () =>
     import("@/components/myview/MyViewOverlay").then((m) => m.MyViewOverlay),
@@ -2642,16 +2634,6 @@ export default function KiteWorkspacePage() {
                     onSelectTab={setActiveTab}
                     onShowToast={showToast}
                   />
-                ) : effectiveTab === "notifications" ? (
-                  /* my alerts: ntfy Daily Briefs & Inbound Calendar Deadline Sync */
-                  <NotificationsView
-                    profile={profile}
-                    tasks={visibleBoardTasks}
-                    workspaceConfig={workspaceConfig}
-                    onUpdateWorkspaceConfig={handleUpdateWorkspaceConfig}
-                    onImportCalendarDeadlines={handleImportCalendarDeadlines}
-                    onShowToast={showToast}
-                  />
                 ) : (
                   /* my tasks: Telemetry Header + Document-Style Resizable Task Table */
                   <div className="space-y-5">
@@ -2744,6 +2726,8 @@ export default function KiteWorkspacePage() {
           onCustomVideoUploaded={() => setCustomVideoVersion((v) => v + 1)}
           onOpenCanvasSync={handleOpenCanvasSyncModal}
           onSyncCanvasTasks={handleSyncCanvasTasks}
+          onImportCalendarDeadlines={handleImportCalendarDeadlines}
+          onShowToast={showToast}
         />
       )}
 

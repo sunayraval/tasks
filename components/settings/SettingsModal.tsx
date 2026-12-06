@@ -29,8 +29,10 @@ import {
 } from "@/components/background/VideoBackground";
 import { SharinganIcon } from "@/components/ui/SharinganIcon";
 import { SakuraIcon } from "@/components/ui/SakuraIcon";
+import { NotificationsView } from "@/components/notifications/NotificationsView";
 import {
   AlertCircle,
+  Bell,
   Bot,
   Brain,
   Calendar,
@@ -63,7 +65,8 @@ export type SettingsTabId =
   | "view"
   | "ai"
   | "memory"
-  | "integrations";
+  | "integrations"
+  | "alerts";
 
 interface SettingsModalProps {
   isOpen: boolean;
@@ -88,6 +91,11 @@ interface SettingsModalProps {
     count: number;
     usedDemoFeed: boolean;
   }>;
+  onImportCalendarDeadlines?: () => Promise<{
+    imported: number;
+    skipped: number;
+  }>;
+  onShowToast?: (msg: string) => void;
 }
 
 // Reusable Option List Editor for Tags, Categories, Statuses, Priorities
@@ -260,6 +268,8 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   onCustomVideoUploaded,
   onOpenCanvasSync,
   onSyncCanvasTasks,
+  onImportCalendarDeadlines,
+  onShowToast,
 }) => {
   const [activeTab, setActiveTab] = useState<SettingsTabId>(initialTab);
   const [uploadStatus, setUploadStatus] = useState<string>("");
@@ -558,6 +568,13 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
           shortLabel: "Sync",
           desc: "Canvas LMS feed, Google & Apple Calendar",
           icon: Calendar,
+        },
+        {
+          id: "alerts",
+          label: "My Alerts & Briefs",
+          shortLabel: "Alerts",
+          desc: "ntfy morning briefs & calendar deadline sync",
+          icon: Bell,
         },
       ],
     },
@@ -2430,6 +2447,20 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 </div>
               </div>
             </div>
+          )}
+
+          {activeTab === "alerts" && (
+            <NotificationsView
+              profile={profile}
+              tasks={tasks}
+              workspaceConfig={workspaceConfig}
+              onUpdateWorkspaceConfig={onUpdateWorkspaceConfig}
+              onImportCalendarDeadlines={
+                onImportCalendarDeadlines ||
+                (async () => ({ imported: 0, skipped: 0 }))
+              }
+              onShowToast={onShowToast || (() => {})}
+            />
           )}
         </div>
 

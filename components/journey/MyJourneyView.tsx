@@ -1081,7 +1081,7 @@ export const MyJourneyView: React.FC<MyJourneyViewProps> = ({
       {/* ================================================================ */}
       <section aria-label="My Journey Visual Roadmap" className="min-w-0 space-y-5">
         {/* Clean Header Card */}
-        <div className="relative overflow-hidden rounded-2xl border theme-panel p-5 sm:p-6">
+        <div className="relative overflow-visible rounded-2xl border theme-panel p-5 sm:p-6">
           <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-4">
             <div className="min-w-0 flex-1">
               {/* Top tiny label + Journey switcher */}
@@ -1107,7 +1107,7 @@ export const MyJourneyView: React.FC<MyJourneyViewProps> = ({
                   </button>
 
                   {journeySwitcherOpen && (
-                    <div className="absolute left-0 mt-1.5 w-64 rounded-xl border theme-popover p-1.5 shadow-2xl z-40">
+                    <div className="absolute left-0 mt-1.5 w-64 rounded-xl border theme-popover p-1.5 shadow-2xl z-50">
                       <div className="px-2 py-1 text-[10px] font-bold uppercase tracking-wider text-white/45">
                         Your Journeys
                       </div>
