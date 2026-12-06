@@ -35,7 +35,6 @@ import type {
   StudyLanguageStyle,
   StudyLessonGranularity,
 } from "@/types/study";
-import { StudyMatrixTool } from "@/components/study/StudyMatrixTool";
 import { DecayRadarCard } from "@/components/study/DecayRadarCard";
 import { getDecayRadarQueue } from "@/utils/decayRadar";
 import { StudyObsidianSyncModal } from "@/components/study/StudyObsidianSyncModal";
@@ -80,7 +79,6 @@ import {
   Flame,
   FolderSync,
   GraduationCap,
-  Grid3X3,
   HelpCircle,
   KeyRound,
   Layers,
@@ -206,7 +204,6 @@ export const StudyModeView: React.FC<StudyModeViewProps> = ({
     useState<StudyLanguageStyle>("default");
   const [customizeOpen, setCustomizeOpen] = useState<boolean>(false);
   const [lessonStyleOpen, setLessonStyleOpen] = useState<boolean>(false);
-  const [matrixToolOpen, setMatrixToolOpen] = useState<boolean>(false);
   const [obsidianSyncOpen, setObsidianSyncOpen] = useState<boolean>(false);
   const [attachments, setAttachments] = useState<StudyAttachment[]>([]);
   const [isDraggingFiles, setIsDraggingFiles] = useState<boolean>(false);
@@ -2105,26 +2102,15 @@ export const StudyModeView: React.FC<StudyModeViewProps> = ({
 
             <div className="flex items-center gap-1.5">
               {homeSection === "courses" && (
-                <>
-                  <button
-                    type="button"
-                    onClick={() => setMatrixToolOpen(true)}
-                    className="inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-xs text-white/45 hover:text-white hover:bg-white/[0.04] transition-colors"
-                    title="Format matrices & compute RREF/det"
-                  >
-                    <Grid3X3 className="h-3.5 w-3.5" />
-                    <span className="hidden sm:inline">Matrix</span>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setObsidianSyncOpen(true)}
-                    className="inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-xs text-white/45 hover:text-violet-200 hover:bg-white/[0.04] transition-colors"
-                    title="Sync study notes to Obsidian vault"
-                  >
-                    <FolderSync className="h-3.5 w-3.5" />
-                    <span className="hidden sm:inline">Obsidian</span>
-                  </button>
-                </>
+                <button
+                  type="button"
+                  onClick={() => setObsidianSyncOpen(true)}
+                  className="inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-xs text-white/45 hover:text-violet-200 hover:bg-white/[0.04] transition-colors"
+                  title="Sync study notes to Obsidian vault"
+                >
+                  <FolderSync className="h-3.5 w-3.5" />
+                  <span className="hidden sm:inline">Obsidian</span>
+                </button>
               )}
               {ModelSelectorDropdown}
             </div>
@@ -3503,16 +3489,6 @@ export const StudyModeView: React.FC<StudyModeViewProps> = ({
                     <div className="flex flex-wrap items-center gap-2 relative">
                       <button
                         type="button"
-                        onClick={() => setMatrixToolOpen(true)}
-                        className="inline-flex items-center gap-1.5 rounded-xl border border-white/10 bg-white/[0.04] px-3 py-1.5 text-xs font-medium text-white/80 hover:border-primary/45 hover:text-white transition-colors"
-                        title="Open Linear Algebra Matrix Formatter"
-                      >
-                        <Grid3X3 className="h-3.5 w-3.5 text-primary" />
-                        <span>Matrix Tool</span>
-                      </button>
-
-                      <button
-                        type="button"
                         onClick={() => setObsidianSyncOpen(true)}
                         className="inline-flex items-center gap-1.5 rounded-xl border border-violet-400/25 bg-violet-500/[0.08] px-3 py-1.5 text-xs font-medium text-violet-200 hover:bg-violet-500/15 hover:text-white transition-colors"
                         title="Sync this course directly to your Obsidian vault with [[wikilinks]]"
@@ -3804,18 +3780,6 @@ export const StudyModeView: React.FC<StudyModeViewProps> = ({
           </div>
         </div>
       )}
-      <StudyMatrixTool
-        open={matrixToolOpen}
-        onClose={() => setMatrixToolOpen(false)}
-        onAskFlo={(latexPrompt) => {
-          if (floSubView === "lesson" && syllabus) {
-            setChatInput(latexPrompt);
-          } else {
-            setTopicInput(latexPrompt);
-          }
-        }}
-      />
-
       <StudyObsidianSyncModal
         open={obsidianSyncOpen}
         onClose={() => setObsidianSyncOpen(false)}
