@@ -419,18 +419,29 @@ export const NotificationsView: React.FC<NotificationsViewProps> = React.memo(
               </div>
 
               <div className="rounded-2xl border border-white/[0.07] bg-white/[0.02] p-4 space-y-2 text-xs text-white/60 leading-relaxed">
-                <div className="font-semibold text-white/85 flex items-center gap-1.5">
-                  <CalendarPlus className="w-3.5 h-3.5 text-primary" />
-                  <span>Automatic Daily Trigger</span>
+                <div className="flex items-center justify-between gap-2">
+                  <div className="font-semibold text-white/85 flex items-center gap-1.5">
+                    <CalendarPlus className="w-3.5 h-3.5 text-primary" />
+                    <span>Automatic Delivery</span>
+                  </div>
+                  {ntfy.lastSentDate && (
+                    <span className="font-mono text-[10.5px] text-emerald-300/80">
+                      Last sent {ntfy.lastSentDate}
+                    </span>
+                  )}
                 </div>
                 <p>
-                  To fire automatically every morning at{" "}
-                  <strong className="text-white">{ntfy.briefTime}</strong>, point a free scheduler (e.g.{" "}
-                  <strong>cron-job.org</strong> or GitHub Actions) every 15–20 min to:
+                  <strong className="text-white/85">Built-in:</strong> Sends on its own at{" "}
+                  <strong className="text-white">{ntfy.briefTime}</strong> whenever Kite is open (once per day).
                 </p>
-                <code className="block rounded-lg bg-black/60 border border-white/10 px-2.5 py-1.5 font-mono text-[11px] text-highlight break-all">
-                  GET {typeof window !== "undefined" ? window.location.origin : ""}/api/cron/daily-brief
-                </code>
+                <p className="text-[11px] text-white/45">
+                  To also send when your browser is closed, point a free cron (e.g.{" "}
+                  <strong>cron-job.org</strong>) every 15–20 min to{" "}
+                  <code className="text-highlight break-all">
+                    {typeof window !== "undefined" ? window.location.origin : ""}/api/cron/daily-brief
+                  </code>
+                  .
+                </p>
               </div>
             </section>
           </div>

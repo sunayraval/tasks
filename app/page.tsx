@@ -33,9 +33,15 @@ import {
   getRoundedNowTime,
   isTaskDoneStatus,
   makeBlockId,
+  parseTimeToMinutes,
   pruneAndSyncMyDaySchedule,
   syncTasksWithHeadersAndFilter,
 } from "@/utils/myDayUtils";
+import {
+  buildMorningBriefPayload,
+  getMinutesInTimezone,
+  getTodayYmdInTimezone,
+} from "@/utils/dailyBrief";
 import { KiteFlyingLoader } from "@/components/ui/KiteBrand";
 import { SpotifyProvider } from "@/components/player/SpotifyProvider";
 import { MiniPlayerBar } from "@/components/player/MiniPlayerBar";
@@ -2386,6 +2392,89 @@ export default function KiteWorkspacePage() {
 
   const effectiveTab: WorkspaceTab =
     aiTemporarilyDisabled && activeTab === "chat" ? "tasks" : activeTab;
+
+  // Built-in automatic daily brief scheduler (sends on its own while Kite is open)
+  const autoBriefSendingRef = useRef(false);
+  useEffect(() => {
+    if (!canAccessWorkspace) return;
+
+    const checkAndSendDailyBrief = async () => {
+      const ntfy = workspaceConfig.ntfySettings;
+      if (!ntfy?.enabled || !ntfy.topic?.trim()) return;
+      if (autoBriefSendingRef.current) return;
+
+      const now = new Date();
+      const tz =
+        ntfy.timezone ||
+        (typeof Intl !== "undefined"
+          ? Intl.DateTimeFormat().resolvedOptions().timeZone
+          : "") ||
+        "America/New_York";
+      const todayLocal = getTodayYmdInTimezone(tz, now);
+
+      if (ntfy.lastSentDate === todayLocal) return;
+
+      const nowMin = getMinutesInTimezone(tz, now);
+      const targetMin = parseTimeToMinutes(ntfy.briefTime || "08:00");
+      if (nowMin < targetMin) return;
+
+      autoBriefSendingRef.current = true;
+      try {
+        const payload = buildMorningBriefPayload({
+          tasks: visibleBoardTasks,
+          workspaceConfig,
+          settings: ntfy,
+          now,
+        });
+
+        const res = await fetch("/api/notifications/ntfy", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            topic: ntfy.topic.trim(),
+            serverUrl: ntfy.serverUrl || "https://ntfy.sh",
+            title: payload.title,
+            message: payload.message,
+            priority: payload.priority,
+            clickUrl:
+              typeof window !== "undefined" ? window.location.origin : "",
+          }),
+        });
+
+        if (res.ok) {
+          handleUpdateWorkspaceConfig({
+            ntfySettings: {
+              ...ntfy,
+              lastSentDate: todayLocal,
+            },
+          });
+        }
+      } catch {
+        // Ignore transient network errors; next tick will retry
+      } finally {
+        autoBriefSendingRef.current = false;
+      }
+    };
+
+    void checkAndSendDailyBrief();
+    const intervalId = window.setInterval(checkAndSendDailyBrief, 60_000);
+    const onVisible = () => {
+      if (document.visibilityState === "visible") {
+        void checkAndSendDailyBrief();
+      }
+    };
+    document.addEventListener("visibilitychange", onVisible);
+
+    return () => {
+      window.clearInterval(intervalId);
+      document.removeEventListener("visibilitychange", onVisible);
+    };
+  }, [
+    canAccessWorkspace,
+    workspaceConfig,
+    visibleBoardTasks,
+    handleUpdateWorkspaceConfig,
+  ]);
 
   // Toggle "my view" screensaver dashboard with Shift+V
   useEffect(() => {
