@@ -1947,15 +1947,15 @@ export const StudyModeView: React.FC<StudyModeViewProps> = ({
     progress.activeSubtopic?.nodeType === "unit_test";
 
   return (
-    <div className="mx-auto w-full max-w-5xl py-2 sm:py-4">
+    <div className="mx-auto w-full max-w-6xl py-3 sm:py-6 px-1 sm:px-2">
       {/* =====================================================================
           VIEW 1: CLEAN "What do you want to learn?" HOME VIEW
          ===================================================================== */}
       {floSubView === "home" || !syllabus ? (
-        <div className="space-y-6">
+        <div className="mx-auto max-w-4xl space-y-8">
           {/* Home Mode Toggle: Courses | Stuck on a Problem Solver */}
           <div className="flex flex-wrap items-center justify-between gap-3">
-            <div className="inline-flex items-center gap-1 rounded-2xl border theme-panel p-1">
+            <div className="inline-flex items-center gap-1 rounded-2xl border border-white/[0.08] bg-white/[0.03] backdrop-blur-md p-1">
               <button
                 type="button"
                 onClick={() => setHomeSection("courses")}
@@ -2115,21 +2115,21 @@ export const StudyModeView: React.FC<StudyModeViewProps> = ({
             />
           ) : (
             <>
-          {/* Clean Focused Prompt Card */}
-          <div className="rounded-3xl border theme-panel p-6 sm:p-8 shadow-2xl space-y-5">
+          {/* Clean Focused Editorial Hero + Prompt */}
+          <div className="space-y-5">
             {/* Header Row */}
-            <div className="flex flex-wrap items-center justify-between gap-3">
-              <div className="flex items-center gap-3">
-                <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full border border-primary/35 bg-primary/15">
+            <div className="flex flex-wrap items-center justify-between gap-4 px-1">
+              <div className="flex items-center gap-3.5">
+                <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-2xl border border-primary/30 bg-primary/12 shadow-inner">
                   <Sparkles className="h-5 w-5 text-primary" />
                 </div>
                 <div>
-                  <h1 className="text-xl sm:text-2xl font-bold text-white tracking-tight">
+                  <h1 className="text-2xl sm:text-3xl font-semibold text-white tracking-tight">
                     What do you want to learn?
                   </h1>
-                  <p className="text-xs text-white/55">
+                  <p className="text-xs sm:text-sm text-white/50 mt-0.5">
                     Enter any topic or paste your syllabus —{" "}
-                    <strong className="text-white">flo</strong> breaks it down
+                    <span className="text-white/85 font-medium">flo</span> breaks it down
                     and teaches you step-by-step.
                   </p>
                 </div>
@@ -2537,9 +2537,9 @@ export const StudyModeView: React.FC<StudyModeViewProps> = ({
         /* ===================================================================
            VIEW 2: CLEAN, FOCUSED LESSON WORKSPACE
            =================================================================== */
-        <div className="space-y-4">
+        <div className="space-y-5">
           {/* Single Compact Top Bar */}
-          <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border theme-panel px-4 py-2.5">
+          <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-white/[0.08] bg-[#0c0e14]/80 backdrop-blur-xl px-4 py-3 shadow-lg">
             <div className="flex items-center gap-2 min-w-0">
               <button
                 type="button"
@@ -2709,7 +2709,7 @@ export const StudyModeView: React.FC<StudyModeViewProps> = ({
           </div>
 
           {/* 8-Mode Study Workspace Switcher */}
-          <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar rounded-2xl border theme-panel p-1.5">
+          <div className="flex items-center gap-1 overflow-x-auto no-scrollbar rounded-2xl border border-white/[0.08] bg-[#0c0e14]/75 backdrop-blur-xl p-1.5">
             {(
               [
                 { id: "learn", label: "Learn", icon: BookOpen },
@@ -2758,7 +2758,7 @@ export const StudyModeView: React.FC<StudyModeViewProps> = ({
           </div>
 
           {/* Khan Academy Mastery Telemetry Strip */}
-          <div className="rounded-2xl border theme-panel px-4 py-3 space-y-2">
+          <div className="rounded-2xl border border-white/[0.08] bg-[#0c0e14]/70 backdrop-blur-xl px-4 py-3 space-y-2">
             <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
               <div className="flex flex-wrap items-center gap-3">
                 <span className="inline-flex items-center gap-1.5 font-bold text-white">
@@ -2865,7 +2865,7 @@ export const StudyModeView: React.FC<StudyModeViewProps> = ({
           )}
 
           {/* 2-Column Workspace: Left Checklist + Right Active Lesson */}
-          <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 items-start">
+          <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
             {/* Left 4 Cols: Clean Syllabus Checklist */}
             <div className="hidden lg:block lg:col-span-4 sticky top-20">
               <StudySyllabusSidebar
