@@ -37,6 +37,7 @@ import type {
 } from "@/types/study";
 import { StudyMatrixTool } from "@/components/study/StudyMatrixTool";
 import { DecayRadarCard } from "@/components/study/DecayRadarCard";
+import { StudyObsidianSyncModal } from "@/components/study/StudyObsidianSyncModal";
 import { isTaskDoneStatus } from "@/utils/myDayUtils";
 import { StudySyllabusSidebar } from "@/components/study/StudySyllabusSidebar";
 import {
@@ -76,6 +77,7 @@ import {
   FileText,
   FileUp,
   Flame,
+  FolderSync,
   GraduationCap,
   Grid3X3,
   HelpCircle,
@@ -204,6 +206,7 @@ export const StudyModeView: React.FC<StudyModeViewProps> = ({
   const [customizeOpen, setCustomizeOpen] = useState<boolean>(false);
   const [lessonStyleOpen, setLessonStyleOpen] = useState<boolean>(false);
   const [matrixToolOpen, setMatrixToolOpen] = useState<boolean>(false);
+  const [obsidianSyncOpen, setObsidianSyncOpen] = useState<boolean>(false);
   const [attachments, setAttachments] = useState<StudyAttachment[]>([]);
   const [isDraggingFiles, setIsDraggingFiles] = useState<boolean>(false);
   const [streamingLessonText, setStreamingLessonText] = useState<string>("");
@@ -2408,6 +2411,16 @@ export const StudyModeView: React.FC<StudyModeViewProps> = ({
                     <Grid3X3 className="h-3.5 w-3.5 text-primary" />
                     <span>Matrix Tool</span>
                   </button>
+
+                  <button
+                    type="button"
+                    onClick={() => setObsidianSyncOpen(true)}
+                    className="inline-flex items-center gap-1.5 rounded-xl border border-violet-400/25 bg-violet-500/[0.08] px-3 py-1.5 text-xs font-medium text-violet-200 hover:bg-violet-500/15 hover:text-white transition-colors"
+                    title="Sync study courses & lessons with [[wikilinks]] directly to your Obsidian vault"
+                  >
+                    <FolderSync className="h-3.5 w-3.5 text-violet-300" />
+                    <span>Obsidian Sync</span>
+                  </button>
                 </div>
 
                 <div className="flex flex-wrap items-center gap-1">
@@ -3496,6 +3509,16 @@ export const StudyModeView: React.FC<StudyModeViewProps> = ({
 
                       <button
                         type="button"
+                        onClick={() => setObsidianSyncOpen(true)}
+                        className="inline-flex items-center gap-1.5 rounded-xl border border-violet-400/25 bg-violet-500/[0.08] px-3 py-1.5 text-xs font-medium text-violet-200 hover:bg-violet-500/15 hover:text-white transition-colors"
+                        title="Sync this course directly to your Obsidian vault with [[wikilinks]]"
+                      >
+                        <FolderSync className="h-3.5 w-3.5 text-violet-300" />
+                        <span>Obsidian</span>
+                      </button>
+
+                      <button
+                        type="button"
                         onClick={() => setLessonStyleOpen((v) => !v)}
                         className={`inline-flex items-center gap-1.5 rounded-xl border px-3 py-1.5 text-xs font-medium transition-colors ${
                           lessonStyleOpen
@@ -3787,6 +3810,15 @@ export const StudyModeView: React.FC<StudyModeViewProps> = ({
             setTopicInput(latexPrompt);
           }
         }}
+      />
+
+      <StudyObsidianSyncModal
+        open={obsidianSyncOpen}
+        onClose={() => setObsidianSyncOpen(false)}
+        activeSyllabus={syllabus}
+        activeTurns={turns}
+        savedCourses={savedCourses}
+        onShowToast={onShowToast}
       />
     </div>
   );
