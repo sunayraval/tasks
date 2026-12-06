@@ -200,6 +200,8 @@ export interface StudySubtopic {
   masteryScore?: number;
   quizAttempts?: number;
   lastQuizScorePct?: number;
+  lastReviewedAt?: string;
+  reviewCount?: number;
 }
 
 export interface StudyModule {
@@ -803,4 +805,11 @@ export function computeMasteryAnalytics(
     stats,
     accuracyPct,
   };
+}
+
+export interface QueuedStudyJump {
+  courseId: string;
+  subtopicId?: string;
+  mode?: StudyWorkspaceMode;
+  nonce: number;
 }

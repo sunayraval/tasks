@@ -110,6 +110,7 @@ export interface MyDayBlock {
   notes?: string;
   completed?: boolean;
   isBreak?: boolean;
+  isCalendarEvent?: boolean;
 }
 
 export interface MyDaySchedule {
@@ -241,6 +242,20 @@ export * from "@/types/journey";
 export * from "@/types/mail";
 export * from "@/types/spotify";
 
+export interface TaskContextSnapshot {
+  taskId: string;
+  breadcrumb: string;
+  studyCourseId?: string | null;
+  studySubtopicId?: string | null;
+  studyMode?: import("./study").StudyWorkspaceMode | null;
+  studyLabel?: string | null;
+  timerRemainingSec?: number | null;
+  timerTotalSec?: number | null;
+  djVibePrompt?: string | null;
+  trackSummary?: string | null;
+  savedAt: string;
+}
+
 export interface WorkspaceConfig {
   workspaceTitle: string;
   workspaceSubtitle: string;
@@ -268,6 +283,7 @@ export interface WorkspaceConfig {
   navPosition?: NavPosition;
   spotifyClientId?: string | null;
   spotifyDjPrefs?: import("./spotify").SpotifyDJPreferences;
+  taskSnapshots?: Record<string, TaskContextSnapshot>;
 }
 
 export type NavPosition = "left" | "top";
@@ -280,7 +296,8 @@ export type WorkspaceTab =
   | "mail"
   | "player"
   | "stats"
-  | "study";
+  | "study"
+  | "map";
 
 export type AIModelChoice = "lite" | "flash" | "pro";
 
@@ -789,6 +806,7 @@ export const DEFAULT_WORKSPACE_CONFIG: WorkspaceConfig = {
   studySession: null,
   journeyState: null,
   cursingMode: false,
+  taskSnapshots: {},
 };
 
 export function getWorkspaceConfig(profile: UserProfile): WorkspaceConfig {
@@ -891,6 +909,10 @@ export function getWorkspaceConfig(profile: UserProfile): WorkspaceConfig {
     journeyState: raw.journeyState || null,
     cursingMode: Boolean(raw.cursingMode),
     navPosition: raw.navPosition === "top" ? "top" : "left",
+    taskSnapshots:
+      raw.taskSnapshots && typeof raw.taskSnapshots === "object"
+        ? (raw.taskSnapshots as Record<string, TaskContextSnapshot>)
+        : {},
     spotifyClientId:
       typeof raw.spotifyClientId === "string" ? raw.spotifyClientId : null,
     spotifyDjPrefs:

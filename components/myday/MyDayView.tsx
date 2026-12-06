@@ -21,10 +21,19 @@ import { CSS } from "@dnd-kit/utilities";
 import {
   MyDayBlock,
   MyDaySchedule,
+  QueuedStudyJump,
+  TaskContextSnapshot,
   TaskItem,
   UserProfile,
   WorkspaceConfig,
 } from "@/types/taskit";
+import {
+  buildAutoBlockedSchedule,
+  CalendarBusySlot,
+  detectPeakProductivityWindow,
+} from "@/utils/autoBlockMyDay";
+import { getDecayRadarQueue } from "@/utils/decayRadar";
+import { DecayRadarCard } from "@/components/study/DecayRadarCard";
 import {
   addMinutesToTime,
   cascadeFromBlockIndex,
@@ -64,6 +73,8 @@ import {
   Pencil,
   Play,
   Plus,
+  RefreshCw,
+  RotateCcw,
   Search,
   Sparkles,
   Trash2,
@@ -83,6 +94,8 @@ interface MyDayViewProps {
   onOpenApiKeySetup: () => void;
   onShowToast: (msg: string) => void;
   onLaunchGuidedDayPlan?: () => void;
+  onJumpToStudy?: (jump: QueuedStudyJump) => void;
+  onResumeTaskSnapshot?: (taskId: string) => void;
 }
 
 interface SortableBlockCardProps {
@@ -90,6 +103,8 @@ interface SortableBlockCardProps {
   totalBlocks: number;
   swapSourceId: string | null;
   isEditing: boolean;
+  snapshot?: TaskContextSnapshot;
+  onResumeSnapshot?: (taskId: string) => void;
   onStartSwap: (id: string) => void;
   onCompleteSwap: (targetId: string) => void;
   onCancelSwap: () => void;
@@ -117,6 +132,8 @@ const SortableScheduleBlockCard: React.FC<SortableBlockCardProps> = React.memo(
     totalBlocks,
     swapSourceId,
     isEditing,
+    snapshot,
+    onResumeSnapshot,
     onStartSwap,
     onCompleteSwap,
     onCancelSwap,
@@ -269,8 +286,14 @@ const SortableScheduleBlockCard: React.FC<SortableBlockCardProps> = React.memo(
               )}
 
               {block.category && (
-                <span className="rounded-md border border-white/10 bg-white/[0.03] px-2 py-0.5 text-[10px] text-white/55">
-                  {block.category}
+                <span
+                  className={`rounded-md border px-2 py-0.5 text-[10px] ${
+                    block.isCalendarEvent
+                      ? "border-sky-400/30 bg-sky-500/10 text-sky-200"
+                      : "border-white/10 bg-white/[0.03] text-white/55"
+                  }`}
+                >
+                  {block.isCalendarEvent ? "Google Calendar" : block.category}
                 </span>
               )}
             </div>
@@ -289,6 +312,25 @@ const SortableScheduleBlockCard: React.FC<SortableBlockCardProps> = React.memo(
               <p className="mt-1 text-xs text-white/50 line-clamp-2">
                 {block.notes}
               </p>
+            )}
+
+            {snapshot && !block.isCompleted && !isEditing && (
+              <div className="mt-2 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-white/[0.08] bg-white/[0.03] px-3 py-1.5 text-[11px]">
+                <span className="text-white/70 truncate min-w-0 flex-1">
+                  <span className="text-primary font-medium">Left off:</span>{" "}
+                  {snapshot.breadcrumb}
+                </span>
+                {onResumeSnapshot && block.taskId && (
+                  <button
+                    type="button"
+                    onClick={() => onResumeSnapshot(block.taskId!)}
+                    className="inline-flex items-center gap-1 rounded-lg bg-primary/15 border border-primary/35 hover:bg-primary/25 px-2 py-0.5 text-[10.5px] font-semibold text-highlight shrink-0 transition-colors"
+                  >
+                    <Play className="w-2.5 h-2.5" />
+                    <span>Resume</span>
+                  </button>
+                )}
+              </div>
             )}
 
             {/* Live Mini Bar when Active */}
@@ -528,10 +570,40 @@ export const MyDayView: React.FC<MyDayViewProps> = ({
   onOpenApiKeySetup,
   onShowToast,
   onLaunchGuidedDayPlan,
+  onJumpToStudy,
+  onResumeTaskSnapshot,
 }) => {
   const schedule = workspaceConfig.myDaySchedule || null;
   const blocks = useMemo(() => schedule?.blocks || [], [schedule]);
   const autoCascadeTimes = schedule?.autoCascadeTimes ?? true;
+
+  const [calendarEvents, setCalendarEvents] = useState<CalendarBusySlot[]>([]);
+  const [calendarConnected, setCalendarConnected] = useState<boolean>(false);
+  const [undoAutoBlockSnapshot, setUndoAutoBlockSnapshot] = useState<MyDaySchedule | null>(null);
+
+  useEffect(() => {
+    let active = true;
+    const todayYMD = getLocalDateYMD();
+    const tzOffsetMin = new Date().getTimezoneOffset();
+    fetch(`/api/calendar/google?date=${encodeURIComponent(todayYMD)}&tzOffsetMin=${tzOffsetMin}`)
+      .then((r) => (r.ok ? r.json() : null))
+      .then((data) => {
+        if (!active || !data) return;
+        setCalendarConnected(Boolean(data.connected));
+        if (Array.isArray(data.events)) {
+          setCalendarEvents(data.events);
+        }
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  const peakWindow = useMemo(
+    () => detectPeakProductivityWindow(tasks),
+    [tasks]
+  );
 
   // Live tick so active block highlighting in timeline stays synced every 10s (pauses when tab is hidden)
   const [nowTick, setNowTick] = useState<Date>(() => new Date());
@@ -784,18 +856,64 @@ export const MyDayView: React.FC<MyDayViewProps> = ({
       onShowToast("Select at least one task to arrange.");
       return;
     }
-    const { blocks: arranged, summary } = smartHeuristicArrange({
-      tasks: selectedTasks,
-      startTime: aiStartTime,
-      endTime: aiEndTime,
-      includeBreaks: aiIncludeBreaks,
+    const prevSnapshot: MyDaySchedule | null = schedule
+      ? { ...schedule, blocks: [...schedule.blocks] }
+      : null;
+    setUndoAutoBlockSnapshot(prevSnapshot);
+
+    const decaying = getDecayRadarQueue(workspaceConfig, 3);
+    const { blocks: arranged, summary } = buildAutoBlockedSchedule({
+      tasks: tableTasks,
+      existingSchedule: schedule,
+      calendarEvents,
+      mode: "full_day",
+      dayStartTime: aiStartTime,
+      dayEndTime: aiEndTime,
+      decayingItems: decaying,
     });
     saveSchedule(arranged, {
       dayStartTime: aiStartTime,
       dayEndTime: aiEndTime,
       aiSummary: summary,
     });
-    onShowToast(`Arranged ${arranged.length} blocks into your day!`);
+    onShowToast(summary);
+  };
+
+  const handleOneClickAutoBlock = (mode: "full_day" | "reflow_remaining") => {
+    const prevSnapshot: MyDaySchedule | null = schedule
+      ? { ...schedule, blocks: [...schedule.blocks] }
+      : null;
+    setUndoAutoBlockSnapshot(prevSnapshot);
+
+    const decaying = getDecayRadarQueue(workspaceConfig, 3);
+    const startW = schedule?.dayStartTime || aiStartTime || "09:00";
+    const endW = schedule?.dayEndTime || aiEndTime || "21:00";
+    const { blocks: arranged, summary } = buildAutoBlockedSchedule({
+      tasks: tableTasks,
+      existingSchedule: schedule,
+      calendarEvents,
+      mode,
+      dayStartTime: startW,
+      dayEndTime: endW,
+      decayingItems: decaying,
+    });
+    if (arranged.length === 0) {
+      onShowToast("Add active tasks or calendar events first to auto-block.");
+      return;
+    }
+    saveSchedule(arranged, {
+      dayStartTime: startW,
+      dayEndTime: endW,
+      aiSummary: summary,
+    });
+    onShowToast(summary);
+  };
+
+  const handleUndoAutoBlock = () => {
+    if (!undoAutoBlockSnapshot) return;
+    onUpdateWorkspaceConfig({ myDaySchedule: undoAutoBlockSnapshot });
+    setUndoAutoBlockSnapshot(null);
+    onShowToast("Restored your previous My Day schedule.");
   };
 
   const handleAiAutoArrange = async () => {
@@ -1002,6 +1120,75 @@ export const MyDayView: React.FC<MyDayViewProps> = ({
         workspaceConfig={workspaceConfig}
         variant="hero"
         onToggleBlockComplete={handleToggleBlockComplete}
+      />
+
+      {/* 1B. AUTOPILOT BAR (1-CLICK AUTO-BLOCK + RE-FLOW) & DECAY RADAR */}
+      <div className="rounded-3xl border border-white/[0.08] bg-[#0b0d12]/85 backdrop-blur-2xl px-5 py-3.5 shadow-[inset_0_1px_0_0_rgba(255,255,255,0.05)] flex flex-wrap items-center justify-between gap-3">
+        <div className="flex flex-wrap items-center gap-2.5 text-xs">
+          <span className="inline-flex items-center gap-1.5 font-semibold text-white">
+            <Sparkles className="w-3.5 h-3.5 text-primary" />
+            My Day Autopilot
+          </span>
+          <span className="rounded-full border border-white/[0.09] bg-white/[0.04] px-2.5 py-0.5 text-[11px] text-white/65">
+            {peakWindow.label}
+          </span>
+          <span className="rounded-full border border-white/[0.08] bg-white/[0.03] px-2.5 py-0.5 text-[11px] text-white/55">
+            {calendarConnected
+              ? `Calendar: ${calendarEvents.length} event${calendarEvents.length === 1 ? "" : "s"} synced`
+              : "Calendar: Tasks & deadlines"}
+          </span>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            onClick={() => handleOneClickAutoBlock("full_day")}
+            className="inline-flex items-center gap-1.5 rounded-xl bg-primary px-3.5 py-1.5 text-xs font-semibold text-black hover:brightness-110 transition-all"
+          >
+            <Wand2 className="w-3.5 h-3.5" />
+            <span>Auto-Block My Day</span>
+          </button>
+
+          {blocks.length > 0 && (
+            <button
+              type="button"
+              onClick={() => handleOneClickAutoBlock("reflow_remaining")}
+              className={`inline-flex items-center gap-1.5 rounded-xl border px-3 py-1.5 text-xs font-medium transition-colors ${
+                telemetry.overdueBlocks.length > 0
+                  ? "border-amber-400/45 bg-amber-500/15 text-amber-200 hover:bg-amber-500/25"
+                  : "border-white/12 bg-white/[0.04] text-white/80 hover:text-white hover:bg-white/[0.08]"
+              }`}
+              title="Keep completed blocks and re-pack slipped + remaining tasks from now onward"
+            >
+              <RefreshCw className="w-3.5 h-3.5" />
+              <span>
+                Re-flow Rest of Day
+                {telemetry.overdueBlocks.length > 0
+                  ? ` (${telemetry.overdueBlocks.length} slipped)`
+                  : ""}
+              </span>
+            </button>
+          )}
+
+          {undoAutoBlockSnapshot && (
+            <button
+              type="button"
+              onClick={handleUndoAutoBlock}
+              className="inline-flex items-center gap-1 rounded-xl border border-white/12 bg-white/[0.04] px-2.5 py-1.5 text-xs text-white/75 hover:text-white transition-colors"
+            >
+              <RotateCcw className="w-3 h-3" />
+              <span>Undo</span>
+            </button>
+          )}
+        </div>
+      </div>
+
+      <DecayRadarCard
+        compact
+        workspaceConfig={workspaceConfig}
+        onUpdateWorkspaceConfig={onUpdateWorkspaceConfig}
+        onJumpToStudy={onJumpToStudy}
+        onShowToast={onShowToast}
       />
 
       {/* 2. WORKSPACE GRID: BUILDER PANEL (LEFT) + SWAPPABLE/EDITABLE TIMELINE (RIGHT) */}
@@ -1687,6 +1874,12 @@ export const MyDayView: React.FC<MyDayViewProps> = ({
                       totalBlocks={telemetry.enrichedBlocks.length}
                       swapSourceId={swapSourceId}
                       isEditing={editingBlockId === b.id}
+                      snapshot={
+                        b.taskId
+                          ? workspaceConfig.taskSnapshots?.[b.taskId]
+                          : undefined
+                      }
+                      onResumeSnapshot={onResumeTaskSnapshot}
                       onStartSwap={(id) => setSwapSourceId(id)}
                       onCompleteSwap={handleCompleteSwap}
                       onCancelSwap={() => setSwapSourceId(null)}

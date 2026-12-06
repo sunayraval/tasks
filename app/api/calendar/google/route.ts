@@ -2,6 +2,114 @@ import { NextResponse } from "next/server";
 import { createClient } from "@/utils/supabase/server";
 import { isSupabaseConfigured } from "@/utils/supabase/client";
 
+export interface GoogleCalendarBusySlot {
+  id: string;
+  title: string;
+  startTime: string; // "HH:mm"
+  endTime: string; // "HH:mm"
+  durationMinutes: number;
+  allDay?: boolean;
+}
+
+export async function GET(request: Request) {
+  try {
+    const url = new URL(request.url);
+    const dateParam =
+      url.searchParams.get("date") || new Date().toISOString().slice(0, 10);
+    const tzOffsetMin = Number(url.searchParams.get("tzOffsetMin") || 0);
+
+    let providerToken: string | null = null;
+    if (isSupabaseConfigured()) {
+      try {
+        const supabase = createClient();
+        const {
+          data: { session },
+        } = await supabase.auth.getSession();
+        if (session?.provider_token) {
+          providerToken = session.provider_token;
+        }
+      } catch {
+        // Ignore session errors
+      }
+    }
+
+    if (!providerToken) {
+      return NextResponse.json({ connected: false, events: [] });
+    }
+
+    const [y, m, d] = dateParam.split("-").map(Number);
+    if (!y || !m || !d) {
+      return NextResponse.json({ connected: true, events: [] });
+    }
+
+    // Compute UTC bounds corresponding to the user's local midnight..23:59
+    const localStartUtcMs = Date.UTC(y, m - 1, d, 0, 0, 0) + tzOffsetMin * 60000;
+    const localEndUtcMs = localStartUtcMs + 24 * 60 * 60 * 1000 - 1000;
+
+    const calUrl = new URL(
+      "https://www.googleapis.com/calendar/v3/calendars/primary/events"
+    );
+    calUrl.searchParams.set("singleEvents", "true");
+    calUrl.searchParams.set("orderBy", "startTime");
+    calUrl.searchParams.set("timeMin", new Date(localStartUtcMs).toISOString());
+    calUrl.searchParams.set("timeMax", new Date(localEndUtcMs).toISOString());
+    calUrl.searchParams.set("maxResults", "30");
+
+    const res = await fetch(calUrl.toString(), {
+      headers: { Authorization: `Bearer ${providerToken}` },
+      cache: "no-store",
+    });
+
+    if (!res.ok) {
+      return NextResponse.json({ connected: false, events: [] });
+    }
+
+    const json = await res.json();
+    const rawItems = Array.isArray(json.items) ? json.items : [];
+    const events: GoogleCalendarBusySlot[] = [];
+
+    for (const ev of rawItems) {
+      if (!ev || ev.status === "cancelled") continue;
+      const summary = String(ev.summary || "Calendar Event").trim();
+      // Skip events synced out from Kite to avoid self-blocking loops
+      if (summary.startsWith("[kite •")) continue;
+
+      if (!ev.start?.dateTime || !ev.end?.dateTime) continue;
+
+      const startLocalMs = new Date(ev.start.dateTime).getTime() - tzOffsetMin * 60000;
+      const endLocalMs = new Date(ev.end.dateTime).getTime() - tzOffsetMin * 60000;
+      if (!Number.isFinite(startLocalMs) || !Number.isFinite(endLocalMs)) continue;
+
+      const startDayStart = Date.UTC(y, m - 1, d, 0, 0, 0);
+      const startMin = Math.max(
+        0,
+        Math.min(1435, Math.round((startLocalMs - startDayStart) / 60000))
+      );
+      const endMin = Math.max(
+        startMin + 15,
+        Math.min(1439, Math.round((endLocalMs - startDayStart) / 60000))
+      );
+
+      const fmt = (mins: number) =>
+        `${String(Math.floor(mins / 60)).padStart(2, "0")}:${String(
+          mins % 60
+        ).padStart(2, "0")}`;
+
+      events.push({
+        id: String(ev.id || `gcal-${events.length}`),
+        title: summary,
+        startTime: fmt(startMin),
+        endTime: fmt(endMin),
+        durationMinutes: Math.max(15, endMin - startMin),
+      });
+    }
+
+    return NextResponse.json({ connected: true, events });
+  } catch {
+    return NextResponse.json({ connected: false, events: [] });
+  }
+}
+
 export async function POST(request: Request) {
   try {
     const body = await request.json();

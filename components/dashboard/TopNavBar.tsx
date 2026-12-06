@@ -21,6 +21,7 @@ import {
   LogOut,
   Mail,
   Music,
+  Network,
   Palette,
   RefreshCw,
   Settings,
@@ -347,6 +348,25 @@ export const TopNavBar: React.FC<TopNavBarProps> = React.memo(({
                   %
                 </span>
               )}
+            </button>
+
+            <button
+              type="button"
+              role="tab"
+              aria-selected={activeTab === "map"}
+              onClick={() => onSelectTab("map")}
+              className={`inline-flex items-center gap-1 sm:gap-1.5 rounded-full px-2.5 sm:px-3.5 py-1 text-xs font-semibold transition-colors ${
+                activeTab === "map"
+                  ? "bg-white/15 text-white shadow-sm border border-white/15"
+                  : "text-white/60 hover:text-white border border-transparent"
+              }`}
+            >
+              <Network
+                className={`w-3.5 h-3.5 ${
+                  activeTab === "map" ? "text-primary" : "text-white/50"
+                }`}
+              />
+              <span className="whitespace-nowrap">my map</span>
             </button>
           </div>
         )}

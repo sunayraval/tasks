@@ -30,11 +30,13 @@ import {
   normalizeSyllabusStates,
 } from "@/types/taskit";
 import type {
+  QueuedStudyJump,
   StudyContentDensity,
   StudyLanguageStyle,
   StudyLessonGranularity,
 } from "@/types/study";
 import { StudyMatrixTool } from "@/components/study/StudyMatrixTool";
+import { DecayRadarCard } from "@/components/study/DecayRadarCard";
 import { isTaskDoneStatus } from "@/utils/myDayUtils";
 import { StudySyllabusSidebar } from "@/components/study/StudySyllabusSidebar";
 import {
@@ -157,6 +159,8 @@ interface StudyModeViewProps {
   tasks?: TaskItem[];
   queuedStudyTask?: TaskItem | null;
   onConsumeQueuedStudyTask?: () => void;
+  queuedStudyJump?: QueuedStudyJump | null;
+  onConsumeQueuedStudyJump?: () => void;
   onScheduleStudyBlock?: (
     title: string,
     durationMinutes?: number,
@@ -175,6 +179,8 @@ export const StudyModeView: React.FC<StudyModeViewProps> = ({
   tasks = [],
   queuedStudyTask,
   onConsumeQueuedStudyTask,
+  queuedStudyJump,
+  onConsumeQueuedStudyJump,
   onScheduleStudyBlock,
   onUpdateWorkspaceConfig,
   onOpenApiKeySetup,
@@ -575,7 +581,7 @@ export const StudyModeView: React.FC<StudyModeViewProps> = ({
           return;
         }
 
-        const returnedSyllabus: StudySyllabus =
+        let returnedSyllabus: StudySyllabus =
           data.syllabus || currentSyllabus;
         const assistantTurn: StudyLessonTurn = data.turn;
 
@@ -584,6 +590,24 @@ export const StudyModeView: React.FC<StudyModeViewProps> = ({
           checkpointSubmission &&
           assistantTurn.evaluationResult
         ) {
+          if (assistantTurn.evaluationResult.passed) {
+            const nowIso = new Date().toISOString();
+            returnedSyllabus = {
+              ...returnedSyllabus,
+              modules: returnedSyllabus.modules.map((m) => ({
+                ...m,
+                subtopics: m.subtopics.map((s) =>
+                  s.id === checkpointSubmission.subtopicId
+                    ? {
+                        ...s,
+                        lastReviewedAt: nowIso,
+                        reviewCount: (s.reviewCount || 0) + 1,
+                      }
+                    : s
+                ),
+              })),
+            };
+          }
           updatedTurns = updatedTurns.map((t) => {
             if (
               t.checkpoint &&
@@ -858,6 +882,70 @@ export const StudyModeView: React.FC<StudyModeViewProps> = ({
     }
   }, [queuedStudyTask, handleStudyFromTask, onConsumeQueuedStudyTask]);
 
+  useEffect(() => {
+    if (!queuedStudyJump) return;
+    const matchCourse =
+      savedCourses.find((c) => c.id === queuedStudyJump.courseId) ||
+      (syllabus?.id === queuedStudyJump.courseId
+        ? {
+            id: syllabus.id,
+            syllabus,
+            turns,
+            sessionStarted,
+            updatedAt: syllabus.updatedAt,
+          }
+        : null);
+
+    if (matchCourse) {
+      let targetSyl = matchCourse.syllabus;
+      const targetSubId = queuedStudyJump.subtopicId;
+      if (targetSubId) {
+        const reopened: StudySyllabus = {
+          ...targetSyl,
+          modules: targetSyl.modules.map((m) => ({
+            ...m,
+            subtopics: m.subtopics.map((s) => {
+              if (s.id === targetSubId) return { ...s, state: "in_progress" };
+              if (s.state === "in_progress") return { ...s, state: "locked" };
+              return s;
+            }),
+          })),
+        };
+        targetSyl = normalizeSyllabusStates(reopened, targetSubId);
+      }
+
+      const targetSubNode = targetSubId
+        ? targetSyl.modules.flatMap((m) => m.subtopics).find((s) => s.id === targetSubId)
+        : null;
+      const isQuizTarget =
+        targetSubNode?.nodeType === "quiz" ||
+        targetSubNode?.nodeType === "unit_test";
+
+      setSyllabus(targetSyl);
+      setTurns(matchCourse.turns || []);
+      setSessionStarted(true);
+      setWorkspaceMode(queuedStudyJump.mode || "learn");
+      setFloSubView("lesson");
+      persistSession(targetSyl, matchCourse.turns || [], true);
+
+      if (targetSubId && !isQuizTarget && (!queuedStudyJump.mode || queuedStudyJump.mode === "learn")) {
+        const hasTurn = (matchCourse.turns || []).some(
+          (t) => t.role === "assistant" && t.subtopicId === targetSubId && t.content
+        );
+        if (!hasTurn) {
+          requestTutorTurn({
+            currentSyllabus: targetSyl,
+            actionType: "start_or_continue",
+            targetSubtopicId: targetSubId,
+            baseTurns: matchCourse.turns || [],
+          });
+        }
+      }
+    }
+    onConsumeQueuedStudyJump?.();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [queuedStudyJump]);
+
   const studyReadyTasks = React.useMemo(() => {
     const active = tasks.filter(
       (t) => !t.custom_properties?.is_header && !isTaskDoneStatus(t)
@@ -1083,6 +1171,7 @@ export const StudyModeView: React.FC<StudyModeViewProps> = ({
     setTurns(nextTurns);
 
     if (option.isCorrect) {
+      const nowIso = new Date().toISOString();
       const withStat = recordStatsOnSyllabus(syllabus, true);
       const updatedSyllabus = normalizeSyllabusStates({
         ...withStat,
@@ -1100,6 +1189,8 @@ export const StudyModeView: React.FC<StudyModeViewProps> = ({
                       ? s.masteryTier
                       : ("familiar" as const),
                   masteryScore: Math.max(s.masteryScore || 0, 50),
+                  lastReviewedAt: nowIso,
+                  reviewCount: (s.reviewCount || 0) + 1,
                 }
               : s
           ),
@@ -1832,12 +1923,14 @@ export const StudyModeView: React.FC<StudyModeViewProps> = ({
             };
           }
           if (!s.nodeType || s.nodeType === "lesson") {
+            const nowIso = new Date().toISOString();
             if (missedSubIds.has(s.id)) {
               return {
                 ...s,
                 needsReview: true,
                 masteryTier: "attempted" as const,
                 masteryScore: Math.max(s.masteryScore || 0, 25),
+                lastReviewedAt: nowIso,
               };
             }
             if (crownSubIds.has(s.id)) {
@@ -1846,6 +1939,8 @@ export const StudyModeView: React.FC<StudyModeViewProps> = ({
                 needsReview: false,
                 masteryTier: "mastered" as const,
                 masteryScore: 100,
+                lastReviewedAt: nowIso,
+                reviewCount: (s.reviewCount || 0) + 1,
               };
             }
             if (passedSubIds.has(s.id)) {
@@ -1857,6 +1952,8 @@ export const StudyModeView: React.FC<StudyModeViewProps> = ({
                   ? ("mastered" as const)
                   : ("proficient" as const),
                 masteryScore: keepMastered ? 100 : 80,
+                lastReviewedAt: nowIso,
+                reviewCount: (s.reviewCount || 0) + 1,
               };
             }
           }
@@ -1984,6 +2081,51 @@ export const StudyModeView: React.FC<StudyModeViewProps> = ({
 
             {homeSection === "solver" && ModelSelectorDropdown}
           </div>
+
+          {/* Forgetting-Curve Decay Radar (Zero-Cram Daily Refresh) */}
+          {homeSection === "courses" && (
+            <DecayRadarCard
+              workspaceConfig={workspaceConfig}
+              onUpdateWorkspaceConfig={onUpdateWorkspaceConfig}
+              onShowToast={onShowToast}
+              onJumpToStudy={(jump) => {
+                const matchCourse =
+                  savedCourses.find((c) => c.id === jump.courseId) ||
+                  (syllabus?.id === jump.courseId
+                    ? {
+                        id: syllabus.id,
+                        syllabus,
+                        turns,
+                        sessionStarted,
+                        updatedAt: syllabus.updatedAt,
+                      }
+                    : null);
+                if (matchCourse) {
+                  let targetSyl = matchCourse.syllabus;
+                  if (jump.subtopicId) {
+                    const reopened: StudySyllabus = {
+                      ...targetSyl,
+                      modules: targetSyl.modules.map((m) => ({
+                        ...m,
+                        subtopics: m.subtopics.map((s) => {
+                          if (s.id === jump.subtopicId) return { ...s, state: "in_progress" };
+                          if (s.state === "in_progress") return { ...s, state: "locked" };
+                          return s;
+                        }),
+                      })),
+                    };
+                    targetSyl = normalizeSyllabusStates(reopened, jump.subtopicId);
+                  }
+                  setSyllabus(targetSyl);
+                  setTurns(matchCourse.turns || []);
+                  setSessionStarted(true);
+                  setWorkspaceMode(jump.mode || "learn");
+                  setFloSubView("lesson");
+                  persistSession(targetSyl, matchCourse.turns || [], true);
+                }
+              }}
+            />
+          )}
 
           {/* Global Cross-Course "Due Today" Queue */}
           {homeSection === "courses" &&

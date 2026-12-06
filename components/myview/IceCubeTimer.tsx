@@ -9,6 +9,11 @@ export interface IceCubeTimerProps {
   onClearPinnedTask: () => void;
   onCompletePinnedTask: (task: TaskItem) => void;
   onShowToast: (msg: string) => void;
+  onTimerSnapshotEvent?: (state: {
+    remainingSeconds: number;
+    totalSeconds: number;
+    reason: "pause" | "complete" | "break";
+  }) => void;
 }
 
 const PRESETS = [
@@ -57,12 +62,21 @@ function playCrystallineChime(): void {
 }
 
 export const IceCubeTimer: React.FC<IceCubeTimerProps> = React.memo(
-  ({ pinnedTask, onClearPinnedTask, onCompletePinnedTask, onShowToast }) => {
+  ({
+    pinnedTask,
+    onClearPinnedTask,
+    onCompletePinnedTask,
+    onShowToast,
+    onTimerSnapshotEvent,
+  }) => {
     const [totalSeconds, setTotalSeconds] = useState(25 * 60);
     const [remainingSeconds, setRemainingSeconds] = useState(25 * 60);
     const [isRunning, setIsRunning] = useState(false);
     const [isRefreezing, setIsRefreezing] = useState(false);
+    const [completedFocusBlocks, setCompletedFocusBlocks] = useState(0);
     const completedNotifiedRef = useRef(false);
+    const onTimerSnapshotEventRef = useRef(onTimerSnapshotEvent);
+    onTimerSnapshotEventRef.current = onTimerSnapshotEvent;
 
     useEffect(() => {
       if (!isRunning) return;
@@ -73,7 +87,24 @@ export const IceCubeTimer: React.FC<IceCubeTimerProps> = React.memo(
             if (!completedNotifiedRef.current) {
               completedNotifiedRef.current = true;
               playCrystallineChime();
-              onShowToast("Ice melted — focus block complete!");
+              if (totalSeconds >= 10 * 60) {
+                setCompletedFocusBlocks((c) => {
+                  const next = c + 1;
+                  if (next % 3 === 0) {
+                    onShowToast("3 focus blocks down! Long break + Decay Radar refresh ready.");
+                  } else {
+                    onShowToast("Ice melted — focus block complete!");
+                  }
+                  return next;
+                });
+              } else {
+                onShowToast("Break complete — ready to freeze next focus block!");
+              }
+              onTimerSnapshotEventRef.current?.({
+                remainingSeconds: 0,
+                totalSeconds,
+                reason: "complete",
+              });
             }
             return 0;
           }
@@ -81,7 +112,7 @@ export const IceCubeTimer: React.FC<IceCubeTimerProps> = React.memo(
         });
       }, 1000);
       return () => window.clearInterval(id);
-    }, [isRunning, onShowToast]);
+    }, [isRunning, onShowToast, totalSeconds]);
 
     const selectPreset = (minutes: number) => {
       const sec = minutes * 60;
@@ -116,7 +147,16 @@ export const IceCubeTimer: React.FC<IceCubeTimerProps> = React.memo(
         setIsRunning(true);
         return;
       }
-      setIsRunning((r) => !r);
+      if (isRunning) {
+        setIsRunning(false);
+        onTimerSnapshotEvent?.({
+          remainingSeconds,
+          totalSeconds,
+          reason: "pause",
+        });
+      } else {
+        setIsRunning(true);
+      }
     };
 
     const meltProgress =
@@ -394,12 +434,23 @@ export const IceCubeTimer: React.FC<IceCubeTimerProps> = React.memo(
               <button
                 type="button"
                 onClick={() => {
-                  selectPreset(5);
+                  const breakMins =
+                    completedFocusBlocks > 0 && completedFocusBlocks % 3 === 0
+                      ? 15
+                      : 5;
+                  selectPreset(breakMins);
                   setIsRunning(true);
+                  onTimerSnapshotEvent?.({
+                    remainingSeconds: breakMins * 60,
+                    totalSeconds: breakMins * 60,
+                    reason: "break",
+                  });
                 }}
                 className="rounded-xl bg-emerald-500 hover:bg-emerald-400 text-zinc-950 font-bold text-xs py-2 transition-colors"
               >
-                Start 5m Break
+                {completedFocusBlocks > 0 && completedFocusBlocks % 3 === 0
+                  ? "Long Break (15m)"
+                  : "Start 5m Break"}
               </button>
               <button
                 type="button"

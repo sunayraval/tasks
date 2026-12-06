@@ -1,9 +1,17 @@
 "use client";
 
 import React, { useCallback, useEffect, useMemo, useState } from "react";
-import { TaskItem, WorkspaceConfig, WorkspaceTab } from "@/types/taskit";
+import {
+  QueuedStudyJump,
+  TaskContextSnapshot,
+  TaskItem,
+  WorkspaceConfig,
+  WorkspaceTab,
+} from "@/types/taskit";
+import { computeSyllabusProgress } from "@/types/study";
 import { useSpotify } from "@/components/player/SpotifyProvider";
 import { IceCubeTimer } from "@/components/myview/IceCubeTimer";
+import { DecayRadarCard } from "@/components/study/DecayRadarCard";
 import {
   computeMyDayLiveTelemetry,
   EnrichedMyDayBlock,
@@ -48,9 +56,12 @@ export interface MyViewOverlayProps {
   onClose: () => void;
   tasks: TaskItem[];
   workspaceConfig: WorkspaceConfig;
+  initialPinnedTaskId?: string | null;
+  onUpdateWorkspaceConfig: (updates: Partial<WorkspaceConfig>) => void;
   onUpdateTask: (taskId: string, updates: Partial<TaskItem>) => void;
   onToggleMyDayBlockComplete: (block: EnrichedMyDayBlock) => void;
   onSelectTab: (tab: WorkspaceTab) => void;
+  onJumpToStudy?: (jump: QueuedStudyJump) => void;
   onShowToast: (msg: string) => void;
 }
 
@@ -104,9 +115,12 @@ export const MyViewOverlay: React.FC<MyViewOverlayProps> = React.memo(
     onClose,
     tasks,
     workspaceConfig,
+    initialPinnedTaskId,
+    onUpdateWorkspaceConfig,
     onUpdateTask,
     onToggleMyDayBlockComplete,
     onSelectTab,
+    onJumpToStudy,
     onShowToast,
   }) => {
     const {
@@ -133,8 +147,17 @@ export const MyViewOverlay: React.FC<MyViewOverlayProps> = React.memo(
     const [now, setNow] = useState<Date>(() => new Date());
     const [use24Hour, setUse24Hour] = useState(false);
     const [zenMode, setZenMode] = useState(false);
-    const [pinnedTaskId, setPinnedTaskId] = useState<string | null>(null);
+    const [pinnedTaskId, setPinnedTaskId] = useState<string | null>(
+      initialPinnedTaskId || null
+    );
+    const [breadcrumbDraft, setBreadcrumbDraft] = useState("");
     const [isFullscreen, setIsFullscreen] = useState(false);
+
+    useEffect(() => {
+      if (isOpen && initialPinnedTaskId) {
+        setPinnedTaskId(initialPinnedTaskId);
+      }
+    }, [isOpen, initialPinnedTaskId]);
     const [chromeIdle, setChromeIdle] = useState(false);
     const [ambientSound, setAmbientSound] = useState<AmbientSoundType>(() =>
       getAmbientMixer().getSound()
@@ -302,6 +325,86 @@ export const MyViewOverlay: React.FC<MyViewOverlayProps> = React.memo(
             null
           : null,
       [tasks, pinnedTaskId]
+    );
+
+    useEffect(() => {
+      if (pinnedTask) {
+        setBreadcrumbDraft(
+          workspaceConfig.taskSnapshots?.[pinnedTask.id]?.breadcrumb || ""
+        );
+      } else {
+        setBreadcrumbDraft("");
+      }
+    }, [pinnedTask, workspaceConfig.taskSnapshots]);
+
+    const saveContextSnapshot = useCallback(
+      (
+        task: TaskItem,
+        customBreadcrumb?: string,
+        timerInfo?: {
+          remainingSeconds: number;
+          totalSeconds: number;
+          reason: "pause" | "complete" | "break";
+        }
+      ) => {
+        const activeSyl = workspaceConfig.studySession?.syllabus || null;
+        const activeSub = activeSyl
+          ? computeSyllabusProgress(activeSyl).activeSubtopic
+          : null;
+        const trackStr = playback.track
+          ? `${playback.track.name} — ${playback.track.artists[0] || ""}`.trim()
+          : null;
+
+        const parts: string[] = [];
+        if (timerInfo) {
+          const minsLeft = Math.max(1, Math.round(timerInfo.remainingSeconds / 60));
+          parts.push(
+            timerInfo.reason === "complete"
+              ? "Completed focus block"
+              : timerInfo.reason === "break"
+              ? "Started recharge break"
+              : `Paused with ${minsLeft}m left`
+          );
+        }
+        if (activeSub && activeSyl) {
+          parts.push(`Flo: ${activeSub.title}`);
+        }
+        if (trackStr) {
+          parts.push(`Vibe: ${trackStr}`);
+        }
+
+        const autoBreadcrumb =
+          parts.length > 0
+            ? parts.join(" · ")
+            : `Focused on ${task.title}`;
+
+        const snapshot: TaskContextSnapshot = {
+          taskId: task.id,
+          breadcrumb: (customBreadcrumb || "").trim() || autoBreadcrumb,
+          studyCourseId: activeSyl?.id || null,
+          studySubtopicId: activeSub?.id || null,
+          studyMode: "learn",
+          studyLabel: activeSub ? `${activeSyl?.title}: ${activeSub.title}` : null,
+          timerRemainingSec: timerInfo?.remainingSeconds ?? null,
+          timerTotalSec: timerInfo?.totalSeconds ?? null,
+          trackSummary: trackStr,
+          savedAt: new Date().toISOString(),
+        };
+
+        onUpdateWorkspaceConfig({
+          taskSnapshots: {
+            ...(workspaceConfig.taskSnapshots || {}),
+            [task.id]: snapshot,
+          },
+        });
+        setBreadcrumbDraft(snapshot.breadcrumb);
+      },
+      [
+        workspaceConfig.studySession,
+        workspaceConfig.taskSnapshots,
+        playback.track,
+        onUpdateWorkspaceConfig,
+      ]
     );
 
     if (!isOpen) return null;
@@ -507,10 +610,15 @@ export const MyViewOverlay: React.FC<MyViewOverlayProps> = React.memo(
             </div>
 
             {/* Ice Cube Melting Pomodoro */}
-            <div className="md:col-span-5 flex items-center justify-center">
+            <div className="md:col-span-5 flex flex-col items-center justify-center gap-2.5">
               <IceCubeTimer
                 pinnedTask={pinnedTask}
-                onClearPinnedTask={() => setPinnedTaskId(null)}
+                onClearPinnedTask={() => {
+                  if (pinnedTask) {
+                    saveContextSnapshot(pinnedTask, breadcrumbDraft);
+                  }
+                  setPinnedTaskId(null);
+                }}
                 onCompletePinnedTask={(task) => {
                   onUpdateTask(task.id, {
                     status: "Done",
@@ -519,8 +627,41 @@ export const MyViewOverlay: React.FC<MyViewOverlayProps> = React.memo(
                   setPinnedTaskId(null);
                   onShowToast(`Completed "${task.title}"`);
                 }}
+                onTimerSnapshotEvent={(state) => {
+                  if (pinnedTask) {
+                    saveContextSnapshot(pinnedTask, breadcrumbDraft, state);
+                    if (state.reason === "pause") {
+                      onShowToast("Saved context snapshot for Zero-Friction Resume");
+                    }
+                  }
+                }}
                 onShowToast={onShowToast}
               />
+
+              {pinnedTask && (
+                <form
+                  onSubmit={(e) => {
+                    e.preventDefault();
+                    saveContextSnapshot(pinnedTask, breadcrumbDraft);
+                    onShowToast("Saved task context breadcrumb");
+                  }}
+                  className="w-full flex items-center gap-1.5 rounded-xl border border-white/[0.08] bg-black/35 px-2.5 py-1.5"
+                >
+                  <input
+                    type="text"
+                    value={breadcrumbDraft}
+                    onChange={(e) => setBreadcrumbDraft(e.target.value)}
+                    placeholder="Where I left off breadcrumb..."
+                    className="flex-1 min-w-0 bg-transparent text-[11px] text-white/85 placeholder:text-white/35 focus:outline-none"
+                  />
+                  <button
+                    type="submit"
+                    className="rounded-lg border border-white/10 bg-white/[0.06] hover:bg-white/15 px-2 py-0.5 text-[10px] font-semibold text-white/80 shrink-0"
+                  >
+                    Save
+                  </button>
+                </form>
+              )}
             </div>
           </section>
 
@@ -985,6 +1126,23 @@ export const MyViewOverlay: React.FC<MyViewOverlayProps> = React.memo(
                 )}
               </div>
             </section>
+          )}
+
+          {/* WIDGET 5: FORGETTING-CURVE DECAY RADAR (FOR BREAKS & ZERO-CRAM REFRESH) */}
+          {!zenMode && (
+            <div className="lg:col-span-12">
+              <DecayRadarCard
+                compact
+                title="Break Refresh · Decay Radar"
+                workspaceConfig={workspaceConfig}
+                onUpdateWorkspaceConfig={onUpdateWorkspaceConfig}
+                onJumpToStudy={(jump) => {
+                  onJumpToStudy?.(jump);
+                  onClose();
+                }}
+                onShowToast={onShowToast}
+              />
+            </div>
           )}
         </div>
       </div>

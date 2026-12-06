@@ -8,6 +8,7 @@ import TaskItemExtension from "@tiptap/extension-task-item";
 import CodeBlock from "@tiptap/extension-code-block";
 import Placeholder from "@tiptap/extension-placeholder";
 import {
+  TaskContextSnapshot,
   TaskItem,
   TaskPriority,
   TaskStatus,
@@ -44,6 +45,7 @@ import {
   Circle,
   CheckCircle2,
   GraduationCap,
+  Play,
 } from "lucide-react";
 
 interface TaskDocumentEditorProps {
@@ -54,6 +56,8 @@ interface TaskDocumentEditorProps {
   onUpdateTask: (taskId: string, updates: Partial<TaskItem>) => void;
   onDeleteTask: (taskId: string) => void;
   onStudyTask?: (task: TaskItem) => void;
+  onUpdateWorkspaceConfig?: (updates: Partial<WorkspaceConfig>) => void;
+  onResumeSnapshot?: (taskId: string) => void;
 }
 
 export const TaskDocumentEditor: React.FC<TaskDocumentEditorProps> = ({
@@ -64,9 +68,14 @@ export const TaskDocumentEditor: React.FC<TaskDocumentEditorProps> = ({
   onUpdateTask,
   onDeleteTask,
   onStudyTask,
+  onUpdateWorkspaceConfig,
+  onResumeSnapshot,
 }) => {
   const [title, setTitle] = useState(task?.title || "");
   const [notes, setNotes] = useState(task?.notes || "");
+  const [breadcrumbDraft, setBreadcrumbDraft] = useState(
+    task ? workspaceConfig.taskSnapshots?.[task.id]?.breadcrumb || "" : ""
+  );
   const [newTag, setNewTag] = useState("");
   const [newSubtaskTitle, setNewSubtaskTitle] = useState("");
   const [saveIndicator, setSaveIndicator] = useState<"saved" | "saving">(
@@ -77,8 +86,11 @@ export const TaskDocumentEditor: React.FC<TaskDocumentEditorProps> = ({
     if (task) {
       setTitle(task.title);
       setNotes(task.notes || "");
+      setBreadcrumbDraft(
+        workspaceConfig.taskSnapshots?.[task.id]?.breadcrumb || ""
+      );
     }
-  }, [task]);
+  }, [task, workspaceConfig.taskSnapshots]);
 
   const debouncedSaveContent = useCallback(
     (taskId: string, html: string) => {
@@ -314,6 +326,54 @@ export const TaskDocumentEditor: React.FC<TaskDocumentEditorProps> = ({
             className="w-full bg-transparent text-xl sm:text-2xl font-bold text-white placeholder-white/30 focus:outline-none focus:ring-1 focus:ring-primary/50 rounded-lg px-2 py-1 -mx-2"
           />
         </div>
+
+        {/* Context Snapshot ("Where I Left Off") */}
+        {onUpdateWorkspaceConfig && (
+          <div className="rounded-2xl border border-white/[0.08] bg-white/[0.025] px-4 py-3 flex flex-wrap items-center justify-between gap-2.5">
+            <div className="flex items-center gap-2.5 min-w-0 flex-1">
+              <span className="text-[10.5px] font-mono uppercase tracking-wider text-primary shrink-0">
+                Where I Left Off
+              </span>
+              <input
+                type="text"
+                value={breadcrumbDraft}
+                onChange={(e) => setBreadcrumbDraft(e.target.value)}
+                onBlur={() => {
+                  const trimmed = breadcrumbDraft.trim();
+                  const existing = workspaceConfig.taskSnapshots?.[task.id];
+                  if (!trimmed && !existing) return;
+                  const nextSnap: TaskContextSnapshot = {
+                    ...(existing || { taskId: task.id, breadcrumb: trimmed, savedAt: new Date().toISOString() }),
+                    breadcrumb: trimmed || existing?.breadcrumb || `Working on ${task.title}`,
+                    savedAt: new Date().toISOString(),
+                  };
+                  onUpdateWorkspaceConfig({
+                    taskSnapshots: {
+                      ...(workspaceConfig.taskSnapshots || {}),
+                      [task.id]: nextSnap,
+                    },
+                  });
+                }}
+                placeholder="Drop a 1-line breadcrumb (e.g. Finished Q1-Q3, stuck on RREF step)..."
+                className="flex-1 min-w-[180px] bg-transparent text-xs text-white/90 placeholder:text-white/35 focus:outline-none"
+              />
+            </div>
+
+            {onResumeSnapshot && workspaceConfig.taskSnapshots?.[task.id] && (
+              <button
+                type="button"
+                onClick={() => {
+                  onClose();
+                  onResumeSnapshot(task.id);
+                }}
+                className="inline-flex items-center gap-1 rounded-xl border border-primary/35 bg-primary/15 hover:bg-primary/25 px-3 py-1 text-[11px] font-semibold text-highlight shrink-0 transition-colors"
+              >
+                <Play className="w-3 h-3" />
+                <span>Resume Context</span>
+              </button>
+            )}
+          </div>
+        )}
 
         {/* Notion-Style Property Grid */}
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 rounded-xl border border-white/10 bg-white/[0.03] p-4 text-xs">

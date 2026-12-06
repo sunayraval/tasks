@@ -93,6 +93,12 @@ const StudyModeView = dynamic(
   { ssr: false, loading: TabLoader }
 );
 
+const KiteGraphView = dynamic(
+  () =>
+    import("@/components/map/KiteGraphView").then((m) => m.KiteGraphView),
+  { ssr: false, loading: TabLoader }
+);
+
 const MyViewOverlay = dynamic(
   () =>
     import("@/components/myview/MyViewOverlay").then((m) => m.MyViewOverlay),
@@ -233,6 +239,12 @@ export default function KiteWorkspacePage() {
     text: string;
   } | null>(null);
   const [queuedStudyTask, setQueuedStudyTask] = useState<TaskItem | null>(null);
+  const [queuedStudyJump, setQueuedStudyJump] = useState<
+    import("@/types/study").QueuedStudyJump | null
+  >(null);
+  const [pinnedMyViewTaskId, setPinnedMyViewTaskId] = useState<string | null>(
+    null
+  );
   const [localApiKey, setLocalApiKey] = useState<string>("");
   const [aiTemporarilyDisabled, setAiTemporarilyDisabled] =
     useState<boolean>(false);
@@ -2171,6 +2183,105 @@ export default function KiteWorkspacePage() {
     [workspaceConfig.myDaySchedule, handleUpdateWorkspaceConfig, showToast]
   );
 
+  const handleJumpToStudy = useCallback(
+    (jump: import("@/types/study").QueuedStudyJump) => {
+      setQueuedStudyJump(jump);
+      setActiveTab("study");
+    },
+    []
+  );
+
+  const handleOpenTaskNote = useCallback((taskId: string) => {
+    setSelectedTaskId(taskId);
+    setActiveTab("tasks");
+  }, []);
+
+  const handleOpenMyViewForTask = useCallback((taskId: string) => {
+    setPinnedMyViewTaskId(taskId);
+    setMyViewOpen(true);
+  }, []);
+
+  const handleResumeTaskSnapshot = useCallback(
+    (taskId: string) => {
+      const snap = workspaceConfig.taskSnapshots?.[taskId];
+      if (!snap) {
+        setSelectedTaskId(taskId);
+        setActiveTab("tasks");
+        return;
+      }
+      if (snap.studyCourseId) {
+        setQueuedStudyJump({
+          courseId: snap.studyCourseId,
+          subtopicId: snap.studySubtopicId || undefined,
+          mode: snap.studyMode || "learn",
+          nonce: Date.now(),
+        });
+        setActiveTab("study");
+      } else if (snap.timerRemainingSec && snap.timerRemainingSec > 0) {
+        setPinnedMyViewTaskId(taskId);
+        setMyViewOpen(true);
+      } else {
+        setSelectedTaskId(taskId);
+        setActiveTab("tasks");
+      }
+      showToast(`Resumed: ${snap.breadcrumb}`);
+    },
+    [workspaceConfig.taskSnapshots, showToast]
+  );
+
+  const handleAddAndScheduleTaskFromMail = useCallback(
+    (
+      taskInput: Omit<TaskItem, "id" | "created_at" | "updated_at">,
+      durationMinutes = 30
+    ) => {
+      handleCreateTask(taskInput);
+      const todayYMD = getLocalDateYMD();
+      const existing = workspaceConfig.myDaySchedule;
+      const baseBlocks =
+        existing && existing.date === todayYMD ? [...existing.blocks] : [];
+      const lastEnd =
+        baseBlocks.length > 0
+          ? baseBlocks[baseBlocks.length - 1].endTime
+          : getRoundedNowTime();
+      const startTime = lastEnd;
+      const endTime = addMinutesToTime(startTime, durationMinutes);
+
+      handleUpdateWorkspaceConfig({
+        myDaySchedule: {
+          date: todayYMD,
+          dayStartTime: existing?.dayStartTime || "09:00",
+          dayEndTime: existing?.dayEndTime || "21:00",
+          blocks: [
+            ...baseBlocks,
+            {
+              id: makeBlockId(),
+              taskId: null,
+              title: taskInput.title,
+              startTime,
+              endTime,
+              durationMinutes,
+              category: taskInput.type || "Mail",
+              priority: taskInput.priority || "Medium",
+              notes: taskInput.notes || "Triaged from Mail",
+              completed: false,
+              isBreak: false,
+            },
+          ],
+          autoCascadeTimes: existing?.autoCascadeTimes ?? true,
+          aiSummary: existing?.aiSummary ?? null,
+          updatedAt: new Date().toISOString(),
+        },
+      });
+      showToast(`Added "${taskInput.title}" to Tasks & My Day!`);
+    },
+    [
+      handleCreateTask,
+      workspaceConfig.myDaySchedule,
+      handleUpdateWorkspaceConfig,
+      showToast,
+    ]
+  );
+
   const effectiveTab: WorkspaceTab =
     aiTemporarilyDisabled && activeTab === "chat" ? "tasks" : activeTab;
 
@@ -2334,6 +2445,8 @@ export default function KiteWorkspacePage() {
                     onUpdateTask={handleUpdateTask}
                     onOpenApiKeySetup={handleOpenApiKeySetup}
                     onShowToast={showToast}
+                    onJumpToStudy={handleJumpToStudy}
+                    onResumeTaskSnapshot={handleResumeTaskSnapshot}
                     onLaunchGuidedDayPlan={() => {
                       setActiveTab("chat");
                       setQueuedChatPrompt({
@@ -2364,6 +2477,9 @@ export default function KiteWorkspacePage() {
                     onOpenApiKeySetup={handleOpenApiKeySetup}
                     onShowToast={showToast}
                     onAddTaskFromMail={handleCreateTask}
+                    onAddAndScheduleTaskFromMail={
+                      handleAddAndScheduleTaskFromMail
+                    }
                     onLaunchDailyBrief={() => {
                       setActiveTab("chat");
                       setQueuedChatPrompt({
@@ -2395,9 +2511,25 @@ export default function KiteWorkspacePage() {
                     tasks={visibleBoardTasks}
                     queuedStudyTask={queuedStudyTask}
                     onConsumeQueuedStudyTask={() => setQueuedStudyTask(null)}
+                    queuedStudyJump={queuedStudyJump}
+                    onConsumeQueuedStudyJump={() => setQueuedStudyJump(null)}
                     onScheduleStudyBlock={handleScheduleStudyBlock}
                     onUpdateWorkspaceConfig={handleUpdateWorkspaceConfig}
                     onOpenApiKeySetup={handleOpenApiKeySetup}
+                    onShowToast={showToast}
+                  />
+                ) : effectiveTab === "map" ? (
+                  /* my map: Living Mastery & Concept Graph + Critical-Path Dependency Map */
+                  <KiteGraphView
+                    tasks={visibleBoardTasks}
+                    workspaceConfig={workspaceConfig}
+                    onUpdateTask={handleUpdateTask}
+                    onJumpToStudy={handleJumpToStudy}
+                    onScheduleBlock={handleScheduleStudyBlock}
+                    onOpenTaskNote={handleOpenTaskNote}
+                    onOpenMyViewForTask={handleOpenMyViewForTask}
+                    onResumeSnapshot={handleResumeTaskSnapshot}
+                    onSelectTab={setActiveTab}
                     onShowToast={showToast}
                   />
                 ) : (
@@ -2423,6 +2555,7 @@ export default function KiteWorkspacePage() {
                       onInlineCreateHeader={handleInlineCreateHeader}
                       onUpdateWorkspaceConfig={handleUpdateWorkspaceConfig}
                       onStudyTask={handleStudyTaskInFlo}
+                      onResumeSnapshot={handleResumeTaskSnapshot}
                       onOpenSettingsTab={(tab) => {
                         setSettingsTab(tab);
                         setIsSettingsOpen(true);
@@ -2444,9 +2577,12 @@ export default function KiteWorkspacePage() {
                 onClose={() => setMyViewOpen(false)}
                 tasks={visibleBoardTasks}
                 workspaceConfig={workspaceConfig}
+                initialPinnedTaskId={pinnedMyViewTaskId}
+                onUpdateWorkspaceConfig={handleUpdateWorkspaceConfig}
                 onUpdateTask={handleUpdateTask}
                 onToggleMyDayBlockComplete={handleToggleMyDayBlockComplete}
                 onSelectTab={setActiveTab}
+                onJumpToStudy={handleJumpToStudy}
                 onShowToast={showToast}
               />
             )}

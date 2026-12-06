@@ -78,6 +78,7 @@ interface TaskTableProps {
   onInlineCreateHeader: (afterRowId?: string, defaultTitle?: string) => string;
   onUpdateWorkspaceConfig: (updates: Partial<WorkspaceConfig>) => void;
   onStudyTask?: (task: TaskItem) => void;
+  onResumeSnapshot?: (taskId: string) => void;
   onOpenSettingsTab: (
     tab: "appearance" | "customize" | "view" | "ai" | "integrations"
   ) => void;
@@ -671,6 +672,7 @@ export const TaskTable: React.FC<TaskTableProps> = ({
   onInlineCreateHeader,
   onUpdateWorkspaceConfig,
   onStudyTask,
+  onResumeSnapshot,
   onOpenSettingsTab,
 }) => {
   const [globalFilter, setGlobalFilter] = useState("");
@@ -2526,6 +2528,8 @@ export const TaskTable: React.FC<TaskTableProps> = ({
                                   onUpdateTask={onUpdateTask}
                                   onDeleteTask={onDeleteTask}
                                   onStudyTask={onStudyTask}
+                                  onUpdateWorkspaceConfig={onUpdateWorkspaceConfig}
+                                  onResumeSnapshot={onResumeSnapshot}
                                 />
                               </td>
                             </tr>
@@ -2603,6 +2607,8 @@ export const TaskTable: React.FC<TaskTableProps> = ({
             onUpdateTask={onUpdateTask}
             onDeleteTask={onDeleteTask}
             onStudyTask={onStudyTask}
+            onUpdateWorkspaceConfig={onUpdateWorkspaceConfig}
+            onResumeSnapshot={onResumeSnapshot}
           />
         )}
     </div>

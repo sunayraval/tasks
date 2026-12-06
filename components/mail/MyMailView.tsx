@@ -15,6 +15,7 @@ import {
 } from "@/types/taskit";
 import {
   AlertCircle,
+  CalendarPlus,
   Check,
   CheckCircle2,
   Copy,
@@ -32,6 +33,7 @@ import {
   Unlink,
   X,
 } from "lucide-react";
+import { detectEmailActionTriage } from "@/utils/mail/triage";
 
 interface MyMailViewProps {
   profile: UserProfile;
@@ -42,6 +44,10 @@ interface MyMailViewProps {
   onShowToast: (msg: string) => void;
   onAddTaskFromMail: (
     taskInput: Omit<TaskItem, "id" | "created_at" | "updated_at">
+  ) => void;
+  onAddAndScheduleTaskFromMail?: (
+    taskInput: Omit<TaskItem, "id" | "created_at" | "updated_at">,
+    durationMinutes: number
   ) => void;
   onLaunchDailyBrief: () => void;
 }
@@ -122,6 +128,7 @@ export const MyMailView: React.FC<MyMailViewProps> = React.memo(
     onOpenApiKeySetup,
     onShowToast,
     onAddTaskFromMail,
+    onAddAndScheduleTaskFromMail,
     onLaunchDailyBrief,
   }) => {
     const [connections, setConnections] = useState<MailConnectionPublic[]>([]);
@@ -129,6 +136,9 @@ export const MyMailView: React.FC<MyMailViewProps> = React.memo(
       gmailConfigured: true,
     });
     const [loadingConns, setLoadingConns] = useState(true);
+    const [triageTitleDraft, setTriageTitleDraft] = useState("");
+    const [triageDuration, setTriageDuration] = useState(30);
+    const [triagedIds, setTriagedIds] = useState<Set<string>>(new Set());
 
     // Search & filter state
     const [messages, setMessages] = useState<MailMessageSummary[]>([]);
@@ -416,22 +426,35 @@ export const MyMailView: React.FC<MyMailViewProps> = React.memo(
       setAddedActionIds((prev) => new Set(prev).add(item.id));
     };
 
-    const handleTurnEmailIntoTask = (msg: MailMessageSummary) => {
+    const handleTurnEmailIntoTask = (
+      msg: MailMessageSummary,
+      options?: {
+        scheduleNow?: boolean;
+        overrideTitle?: string;
+        overrideDuration?: number;
+        dueDate?: string | null;
+        priority?: "Urgent" | "High" | "Medium" | "Low";
+        type?: string;
+      }
+    ) => {
       const defaultStatus = workspaceConfig.statuses[0]?.label || "To Do";
       const sender = cleanSenderName(msg.from);
-      onAddTaskFromMail({
+      const duration = options?.overrideDuration || 20;
+      const taskPayload: Omit<TaskItem, "id" | "created_at" | "updated_at"> = {
         user_id: profile.id,
-        title: `Follow up: ${msg.subject}`,
+        title: (options?.overrideTitle || "").trim() || `Follow up: ${msg.subject}`,
         content: `<p><strong>From:</strong> ${msg.from}</p><p>${
           readerDetail?.bodyText
             ? readerDetail.bodyText.slice(0, 1200).replace(/\n/g, "<br/>")
             : msg.snippet
         }</p>`,
         status: defaultStatus,
-        type: "General",
-        priority: "Medium",
-        due_date: null,
-        estimated_minutes: 20,
+        type: options?.type || "General",
+        priority: options?.priority || "Medium",
+        due_date: options?.dueDate
+          ? new Date(`${options.dueDate}T17:00:00`).toISOString()
+          : null,
+        estimated_minutes: duration,
         tags: ["#Mail"],
         notes: `Email from ${sender}`,
         subtasks: [],
@@ -441,7 +464,45 @@ export const MyMailView: React.FC<MyMailViewProps> = React.memo(
         section_group: "TODAY",
         order_index: 0,
         completed_at: null,
-      });
+      };
+      if (options?.scheduleNow && onAddAndScheduleTaskFromMail) {
+        onAddAndScheduleTaskFromMail(taskPayload, duration);
+      } else {
+        onAddTaskFromMail(taskPayload);
+      }
+      setTriagedIds((prev) => new Set(prev).add(msg.id));
+    };
+
+    const handlePushAndScheduleActionItem = (item: MailExtractedActionItem) => {
+      const defaultStatus = workspaceConfig.statuses[0]?.label || "To Do";
+      const duration = item.estimatedMinutes || 30;
+      const payload: Omit<TaskItem, "id" | "created_at" | "updated_at"> = {
+        user_id: profile.id,
+        title: item.title,
+        content: `<p><strong>Source Email:</strong> ${item.sourceSubject}</p><p><strong>From:</strong> ${item.sourceFrom}</p><p>${item.notes}</p>`,
+        status: defaultStatus,
+        type: item.type || "General",
+        priority: item.priority || "Medium",
+        due_date: item.dueDate
+          ? new Date(`${item.dueDate}T17:00:00`).toISOString()
+          : null,
+        estimated_minutes: duration,
+        tags: ["#Mail"],
+        notes: item.notes || `From ${item.sourceFrom}`,
+        subtasks: [],
+        is_canvas_assignment: false,
+        canvas_course_code: null,
+        custom_properties: {},
+        section_group: "TODAY",
+        order_index: 0,
+        completed_at: null,
+      };
+      if (onAddAndScheduleTaskFromMail) {
+        onAddAndScheduleTaskFromMail(payload, duration);
+      } else {
+        onAddTaskFromMail(payload);
+      }
+      setAddedActionIds((prev) => new Set(prev).add(item.id));
     };
 
     const sandboxedSrcDoc = useMemo(() => {
@@ -820,28 +881,41 @@ export const MyMailView: React.FC<MyMailViewProps> = React.memo(
                               {item.notes || item.sourceSubject}
                             </p>
                           </div>
-                          <button
-                            type="button"
-                            disabled={isAdded}
-                            onClick={() => handlePushActionItemToTasks(item)}
-                            className={`inline-flex items-center gap-1 rounded-lg px-2.5 py-1 text-[11px] font-semibold shrink-0 ${
-                              isAdded
-                                ? "bg-emerald-500/20 text-emerald-300"
-                                : "bg-primary/20 hover:bg-primary/30 text-highlight border border-primary/40"
-                            }`}
-                          >
-                            {isAdded ? (
-                              <>
-                                <CheckCircle2 className="w-3 h-3" />
-                                <span>Added</span>
-                              </>
-                            ) : (
-                              <>
-                                <Plus className="w-3 h-3" />
-                                <span>Task</span>
-                              </>
+                          <div className="flex items-center gap-1.5 shrink-0">
+                            <button
+                              type="button"
+                              disabled={isAdded}
+                              onClick={() => handlePushActionItemToTasks(item)}
+                              className={`inline-flex items-center gap-1 rounded-lg px-2.5 py-1 text-[11px] font-semibold ${
+                                isAdded
+                                  ? "bg-emerald-500/20 text-emerald-300"
+                                  : "bg-white/[0.06] hover:bg-white/15 text-white/85 border border-white/12"
+                              }`}
+                            >
+                              {isAdded ? (
+                                <>
+                                  <CheckCircle2 className="w-3 h-3" />
+                                  <span>Added</span>
+                                </>
+                              ) : (
+                                <>
+                                  <Plus className="w-3 h-3" />
+                                  <span>Task</span>
+                                </>
+                              )}
+                            </button>
+                            {!isAdded && onAddAndScheduleTaskFromMail && (
+                              <button
+                                type="button"
+                                onClick={() => handlePushAndScheduleActionItem(item)}
+                                className="inline-flex items-center gap-1 rounded-lg bg-primary/20 hover:bg-primary/30 text-highlight border border-primary/40 px-2.5 py-1 text-[11px] font-semibold"
+                                title="Create task AND schedule it into My Day"
+                              >
+                                <CalendarPlus className="w-3 h-3" />
+                                <span>+ Schedule</span>
+                              </button>
                             )}
-                          </button>
+                          </div>
                         </div>
                       );
                     })}
@@ -888,11 +962,17 @@ export const MyMailView: React.FC<MyMailViewProps> = React.memo(
                   messages.map((msg) => {
                     const isSelected = selectedMsg?.id === msg.id;
                     const sender = cleanSenderName(msg.from);
+                    const triage = detectEmailActionTriage(msg);
                     return (
                       <button
                         key={msg.id}
                         type="button"
-                        onClick={() => handleOpenMessage(msg)}
+                        onClick={() => {
+                          handleOpenMessage(msg);
+                          const t = detectEmailActionTriage(msg);
+                          setTriageTitleDraft(t?.suggestedTitle || msg.subject);
+                          setTriageDuration(t?.estimatedMinutes || 30);
+                        }}
                         className={`w-full text-left px-4 py-3.5 flex items-start gap-3 transition-colors ${
                           isSelected
                             ? "bg-primary/15 border-l-2 border-l-primary"
@@ -942,6 +1022,26 @@ export const MyMailView: React.FC<MyMailViewProps> = React.memo(
                           <p className="text-xs text-white/45 line-clamp-1 leading-relaxed">
                             {msg.snippet}
                           </p>
+                          {triage && (
+                            <div className="pt-0.5 flex items-center gap-1.5">
+                              <span
+                                className={`inline-flex items-center rounded-full border px-2 py-0.5 text-[9.5px] font-medium ${
+                                  triage.badgeLabel === "Hidden Deadline"
+                                    ? "border-rose-400/35 bg-rose-500/12 text-rose-200"
+                                    : triage.badgeLabel === "Course / Prof"
+                                    ? "border-amber-400/30 bg-amber-500/10 text-amber-200"
+                                    : "border-primary/30 bg-primary/10 text-highlight"
+                                }`}
+                              >
+                                {triage.badgeLabel}
+                              </span>
+                              {triage.dueDate && (
+                                <span className="text-[10px] font-mono text-white/45">
+                                  {triage.dueDate}
+                                </span>
+                              )}
+                            </div>
+                          )}
                         </div>
                       </button>
                     );
@@ -1027,6 +1127,101 @@ export const MyMailView: React.FC<MyMailViewProps> = React.memo(
                         </button>
                       </div>
                     </div>
+
+                    {/* Mail-to-Action Triage Banner */}
+                    {(() => {
+                      const activeTriage = detectEmailActionTriage(
+                        selectedMsg,
+                        readerDetail?.bodyText
+                      );
+                      if (!activeTriage) return null;
+                      const alreadyTriaged = triagedIds.has(selectedMsg.id);
+                      return (
+                        <div className="mx-4 sm:mx-5 mt-4 rounded-2xl border border-white/[0.09] bg-[#0b0d12]/80 px-4 py-3 flex flex-wrap items-center justify-between gap-3">
+                          <div className="space-y-1 min-w-0 flex-1">
+                            <div className="flex flex-wrap items-center gap-2">
+                              <span className="rounded-full border border-primary/35 bg-primary/12 px-2.5 py-0.5 text-[10px] font-semibold text-highlight">
+                                {activeTriage.badgeLabel}
+                              </span>
+                              <span className="text-xs text-white/65">
+                                {activeTriage.reason}
+                              </span>
+                            </div>
+                            <input
+                              type="text"
+                              value={triageTitleDraft || activeTriage.suggestedTitle}
+                              onChange={(e) => setTriageTitleDraft(e.target.value)}
+                              className="w-full rounded-lg border border-white/10 bg-white/[0.03] px-2.5 py-1 text-xs font-medium text-white focus:border-primary/50 focus:outline-none"
+                            />
+                          </div>
+
+                          <div className="flex flex-wrap items-center gap-2 shrink-0">
+                            <select
+                              value={triageDuration}
+                              onChange={(e) => setTriageDuration(Number(e.target.value))}
+                              className="rounded-lg border border-white/12 bg-black/50 px-2 py-1.5 text-[11px] text-white"
+                            >
+                              {[15, 30, 45, 60].map((m) => (
+                                <option key={m} value={m}>
+                                  {m}m
+                                </option>
+                              ))}
+                            </select>
+
+                            <button
+                              type="button"
+                              disabled={alreadyTriaged}
+                              onClick={() =>
+                                handleTurnEmailIntoTask(selectedMsg, {
+                                  scheduleNow: true,
+                                  overrideTitle: triageTitleDraft || activeTriage.suggestedTitle,
+                                  overrideDuration: triageDuration,
+                                  dueDate: activeTriage.dueDate,
+                                  priority: activeTriage.priority,
+                                  type: activeTriage.taskType,
+                                })
+                              }
+                              className={`inline-flex items-center gap-1.5 rounded-xl px-3.5 py-1.5 text-xs font-semibold transition-all ${
+                                alreadyTriaged
+                                  ? "border border-emerald-400/35 bg-emerald-500/15 text-emerald-200"
+                                  : "bg-primary text-black hover:brightness-110"
+                              }`}
+                            >
+                              {alreadyTriaged ? (
+                                <>
+                                  <CheckCircle2 className="w-3.5 h-3.5" />
+                                  <span>Task + Scheduled</span>
+                                </>
+                              ) : (
+                                <>
+                                  <CalendarPlus className="w-3.5 h-3.5" />
+                                  <span>Turn into Task + Schedule</span>
+                                </>
+                              )}
+                            </button>
+
+                            {!alreadyTriaged && (
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  handleTurnEmailIntoTask(selectedMsg, {
+                                    scheduleNow: false,
+                                    overrideTitle: triageTitleDraft || activeTriage.suggestedTitle,
+                                    overrideDuration: triageDuration,
+                                    dueDate: activeTriage.dueDate,
+                                    priority: activeTriage.priority,
+                                    type: activeTriage.taskType,
+                                  })
+                                }
+                                className="rounded-xl border border-white/12 bg-white/[0.04] hover:bg-white/10 px-2.5 py-1.5 text-xs text-white/80"
+                              >
+                                Tasks Only
+                              </button>
+                            )}
+                          </div>
+                        </div>
+                      );
+                    })()}
 
                     {/* Reader Body (Sandboxed Formatted HTML or Clean Plain Text) */}
                     <div className="flex-1 min-h-0 overflow-y-auto p-4 sm:p-5">
