@@ -37,6 +37,7 @@ import type {
 } from "@/types/study";
 import { StudyMatrixTool } from "@/components/study/StudyMatrixTool";
 import { DecayRadarCard } from "@/components/study/DecayRadarCard";
+import { getDecayRadarQueue } from "@/utils/decayRadar";
 import { StudyObsidianSyncModal } from "@/components/study/StudyObsidianSyncModal";
 import { isTaskDoneStatus } from "@/utils/myDayUtils";
 import { StudySyllabusSidebar } from "@/components/study/StudySyllabusSidebar";
@@ -216,6 +217,8 @@ export const StudyModeView: React.FC<StudyModeViewProps> = ({
   const [editingExamDate, setEditingExamDate] = useState<boolean>(false);
   const [quickReviewOpen, setQuickReviewOpen] = useState<boolean>(false);
   const [quickReviewFlipped, setQuickReviewFlipped] = useState<boolean>(false);
+  const [reviewTrayOpen, setReviewTrayOpen] = useState<boolean>(false);
+  const [showAllStudyTasks, setShowAllStudyTasks] = useState<boolean>(false);
 
   const [syllabus, setSyllabus] = useState<StudySyllabus | null>(null);
   const [turns, setTurns] = useState<StudyLessonTurn[]>([]);
@@ -2046,208 +2049,86 @@ export const StudyModeView: React.FC<StudyModeViewProps> = ({
     progress.activeSubtopic?.nodeType === "quiz" ||
     progress.activeSubtopic?.nodeType === "unit_test";
 
+  const decayQueueCount = React.useMemo(
+    () => getDecayRadarQueue(workspaceConfig, 3).length,
+    [workspaceConfig]
+  );
+
+  const hasReviewItems =
+    decayQueueCount > 0 ||
+    globalDueQueue.dueCards.length > 0 ||
+    globalDueQueue.totalWeakSpots > 0;
+
+  const hasCustomOptions =
+    academicLevel !== "College level" ||
+    lessonGranularity !== "standard" ||
+    contentDensity !== "medium" ||
+    languageStyle !== "default";
+
+  const visibleStudyTasks = showAllStudyTasks
+    ? studyReadyTasks
+    : studyReadyTasks.slice(0, 4);
+
   return (
     <div className="mx-auto w-full max-w-6xl py-3 sm:py-6 px-1 sm:px-2">
       {/* =====================================================================
-          VIEW 1: CLEAN "What do you want to learn?" HOME VIEW
+          VIEW 1: MINIMALIST "What do you want to learn?" HOME VIEW
          ===================================================================== */}
       {floSubView === "home" || !syllabus ? (
-        <div className="mx-auto max-w-4xl space-y-8">
-          {/* Home Mode Toggle: Courses | Stuck on a Problem Solver */}
+        <div className="mx-auto max-w-3xl space-y-10">
+          {/* Quiet Top Bar: Mode Switcher + Subtle Utilities */}
           <div className="flex flex-wrap items-center justify-between gap-3">
-            <div className="inline-flex items-center gap-1 rounded-2xl border border-white/[0.08] bg-white/[0.03] backdrop-blur-md p-1">
+            <div className="inline-flex items-center gap-1 rounded-xl bg-white/[0.03] p-1 border border-white/[0.06]">
               <button
                 type="button"
                 onClick={() => setHomeSection("courses")}
-                className={`inline-flex items-center gap-1.5 rounded-xl px-3.5 py-1.5 text-xs font-semibold transition-all ${
+                className={`rounded-lg px-3 py-1 text-xs font-medium transition-colors ${
                   homeSection === "courses"
-                    ? "bg-primary text-black font-bold shadow-sm"
-                    : "text-white/70 hover:text-white hover:bg-white/5"
+                    ? "bg-white/[0.10] text-white"
+                    : "text-white/50 hover:text-white/85"
                 }`}
               >
-                <Sparkles className="h-3.5 w-3.5" />
-                <span>Courses &amp; Materials</span>
+                Learn
               </button>
               <button
                 type="button"
                 onClick={() => setHomeSection("solver")}
-                className={`inline-flex items-center gap-1.5 rounded-xl px-3.5 py-1.5 text-xs font-semibold transition-all ${
+                className={`rounded-lg px-3 py-1 text-xs font-medium transition-colors ${
                   homeSection === "solver"
-                    ? "bg-primary text-black font-bold shadow-sm"
-                    : "text-white/70 hover:text-white hover:bg-white/5"
+                    ? "bg-white/[0.10] text-white"
+                    : "text-white/50 hover:text-white/85"
                 }`}
               >
-                <HelpCircle className="h-3.5 w-3.5" />
-                <span>Stuck on a Problem</span>
+                Problem Solver
               </button>
             </div>
 
-            {homeSection === "solver" && ModelSelectorDropdown}
+            <div className="flex items-center gap-1.5">
+              {homeSection === "courses" && (
+                <>
+                  <button
+                    type="button"
+                    onClick={() => setMatrixToolOpen(true)}
+                    className="inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-xs text-white/45 hover:text-white hover:bg-white/[0.04] transition-colors"
+                    title="Format matrices & compute RREF/det"
+                  >
+                    <Grid3X3 className="h-3.5 w-3.5" />
+                    <span className="hidden sm:inline">Matrix</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setObsidianSyncOpen(true)}
+                    className="inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-xs text-white/45 hover:text-violet-200 hover:bg-white/[0.04] transition-colors"
+                    title="Sync study notes to Obsidian vault"
+                  >
+                    <FolderSync className="h-3.5 w-3.5" />
+                    <span className="hidden sm:inline">Obsidian</span>
+                  </button>
+                </>
+              )}
+              {ModelSelectorDropdown}
+            </div>
           </div>
-
-          {/* Forgetting-Curve Decay Radar (Zero-Cram Daily Refresh) */}
-          {homeSection === "courses" && (
-            <DecayRadarCard
-              workspaceConfig={workspaceConfig}
-              onUpdateWorkspaceConfig={onUpdateWorkspaceConfig}
-              onShowToast={onShowToast}
-              onJumpToStudy={(jump) => {
-                const matchCourse =
-                  savedCourses.find((c) => c.id === jump.courseId) ||
-                  (syllabus?.id === jump.courseId
-                    ? {
-                        id: syllabus.id,
-                        syllabus,
-                        turns,
-                        sessionStarted,
-                        updatedAt: syllabus.updatedAt,
-                      }
-                    : null);
-                if (matchCourse) {
-                  let targetSyl = matchCourse.syllabus;
-                  if (jump.subtopicId) {
-                    const reopened: StudySyllabus = {
-                      ...targetSyl,
-                      modules: targetSyl.modules.map((m) => ({
-                        ...m,
-                        subtopics: m.subtopics.map((s) => {
-                          if (s.id === jump.subtopicId) return { ...s, state: "in_progress" };
-                          if (s.state === "in_progress") return { ...s, state: "locked" };
-                          return s;
-                        }),
-                      })),
-                    };
-                    targetSyl = normalizeSyllabusStates(reopened, jump.subtopicId);
-                  }
-                  setSyllabus(targetSyl);
-                  setTurns(matchCourse.turns || []);
-                  setSessionStarted(true);
-                  setWorkspaceMode(jump.mode || "learn");
-                  setFloSubView("lesson");
-                  persistSession(targetSyl, matchCourse.turns || [], true);
-                }
-              }}
-            />
-          )}
-
-          {/* Global Cross-Course "Due Today" Queue */}
-          {homeSection === "courses" &&
-            (globalDueQueue.dueCards.length > 0 ||
-              globalDueQueue.totalWeakSpots > 0) && (
-              <div className="rounded-3xl border border-white/[0.08] bg-[#0b0d12]/85 backdrop-blur-2xl p-5 shadow-[inset_0_1px_0_0_rgba(255,255,255,0.05)] space-y-3">
-                <div className="flex flex-wrap items-center justify-between gap-3">
-                  <div className="flex items-center gap-3">
-                    <div className="flex h-9 w-9 items-center justify-center rounded-2xl bg-white/[0.05] border border-white/[0.09]">
-                      <Layers className="h-4 w-4 text-primary" />
-                    </div>
-                    <div>
-                      <div className="text-xs sm:text-sm font-bold text-white">
-                        Daily Review Queue:{" "}
-                        <span className="text-highlight">
-                          {globalDueQueue.dueCards.length} cards due
-                        </span>
-                        {globalDueQueue.totalWeakSpots > 0 && (
-                          <span className="text-rose-300">
-                            {" "}
-                            · {globalDueQueue.totalWeakSpots} weak spot
-                            {globalDueQueue.totalWeakSpots === 1 ? "" : "s"}
-                          </span>
-                        )}
-                      </div>
-                      <p className="text-[11px] text-white/55">
-                        Cross-course spaced repetition queue across your saved study topics
-                      </p>
-                    </div>
-                  </div>
-
-                  {globalDueQueue.dueCards.length > 0 && (
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setQuickReviewOpen((v) => !v);
-                        setQuickReviewFlipped(false);
-                      }}
-                      className="inline-flex items-center gap-1.5 rounded-xl bg-primary px-3.5 py-1.5 text-xs font-bold text-black hover:brightness-110"
-                    >
-                      <RotateCw className="h-3.5 w-3.5" />
-                      <span>
-                        {quickReviewOpen ? "Close Review" : "Quick 3-Min Review"}
-                      </span>
-                    </button>
-                  )}
-                </div>
-
-                {quickReviewOpen && globalDueQueue.dueCards[0] && (
-                  <div className="rounded-xl border border-white/15 bg-black/50 p-4 space-y-3">
-                    <div className="flex items-center justify-between text-[11px] text-white/55">
-                      <span>
-                        Course: {globalDueQueue.dueCards[0].courseTitle}
-                      </span>
-                      <span className="font-mono">
-                        {globalDueQueue.dueCards.length} remaining
-                      </span>
-                    </div>
-                    <button
-                      type="button"
-                      onClick={() => setQuickReviewFlipped((v) => !v)}
-                      className="w-full rounded-xl border border-white/12 bg-white/[0.03] p-4 text-center text-sm font-semibold text-white hover:border-primary/45"
-                    >
-                      <div className="text-[10px] font-mono uppercase text-primary mb-1">
-                        {quickReviewFlipped ? "Answer" : "Tap to flip"}
-                      </div>
-                      {renderStudyInline(
-                        quickReviewFlipped
-                          ? globalDueQueue.dueCards[0].card.back
-                          : globalDueQueue.dueCards[0].card.front
-                      )}
-                    </button>
-                    {quickReviewFlipped && (
-                      <div className="flex justify-center gap-2">
-                        <button
-                          type="button"
-                          onClick={() =>
-                            handleRateGlobalDueCard(
-                              globalDueQueue.dueCards[0].courseId,
-                              globalDueQueue.dueCards[0].card.id,
-                              "again"
-                            )
-                          }
-                          className="rounded-lg border border-rose-400/45 bg-rose-500/20 px-3 py-1.5 text-xs font-bold text-rose-200"
-                        >
-                          Again
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() =>
-                            handleRateGlobalDueCard(
-                              globalDueQueue.dueCards[0].courseId,
-                              globalDueQueue.dueCards[0].card.id,
-                              "good"
-                            )
-                          }
-                          className="rounded-lg border border-sky-400/45 bg-sky-500/20 px-3 py-1.5 text-xs font-bold text-sky-200"
-                        >
-                          Good
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() =>
-                            handleRateGlobalDueCard(
-                              globalDueQueue.dueCards[0].courseId,
-                              globalDueQueue.dueCards[0].card.id,
-                              "easy"
-                            )
-                          }
-                          className="rounded-lg border border-emerald-400/45 bg-emerald-500/20 px-3 py-1.5 text-xs font-bold text-emerald-200"
-                        >
-                          Easy
-                        </button>
-                      </div>
-                    )}
-                  </div>
-                )}
-              </div>
-            )}
 
           {homeSection === "solver" ? (
             <StudyProblemSolverView
@@ -2260,404 +2141,495 @@ export const StudyModeView: React.FC<StudyModeViewProps> = ({
             />
           ) : (
             <>
-          {/* Clean Focused Editorial Hero + Prompt */}
-          <div className="space-y-5">
-            {/* Header Row */}
-            <div className="flex flex-wrap items-center justify-between gap-4 px-1">
-              <div className="flex items-center gap-3.5">
-                <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-2xl border border-primary/30 bg-primary/12 shadow-inner">
-                  <Sparkles className="h-5 w-5 text-primary" />
-                </div>
-                <div>
-                  <h1 className="text-2xl sm:text-3xl font-semibold text-white tracking-tight">
-                    What do you want to learn?
-                  </h1>
-                  <p className="text-xs sm:text-sm text-white/50 mt-0.5">
-                    Enter any topic or paste your syllabus —{" "}
-                    <span className="text-white/85 font-medium">flo</span> breaks it down
-                    and teaches you step-by-step.
-                  </p>
-                </div>
-              </div>
+              {/* Centered Prompt-First Hero */}
+              <div className="space-y-4 pt-2 sm:pt-6">
+                <h1 className="text-center text-2xl sm:text-3xl font-medium tracking-tight text-white">
+                  What do you want to learn?
+                </h1>
 
-              {ModelSelectorDropdown}
-            </div>
-
-            {!hasApiKey && (
-              <div className="flex items-center justify-between gap-3 rounded-2xl border border-amber-400/35 bg-amber-500/10 px-4 py-2.5 text-xs text-amber-200">
-                <div className="flex items-center gap-2">
-                  <KeyRound className="h-4 w-4 text-amber-400 shrink-0" />
-                  <span>
-                    Connect your free NVIDIA NIM or Google Gemini API key to
-                    start learning.
-                  </span>
-                </div>
-                <button
-                  type="button"
-                  onClick={onOpenApiKeySetup}
-                  className="rounded-lg bg-amber-400 px-3 py-1 font-bold text-black hover:brightness-110 shrink-0"
-                >
-                  Setup Key
-                </button>
-              </div>
-            )}
-
-            {/* Materials Dropzone + Topic Input Box */}
-            <div
-              onDragOver={(e) => {
-                e.preventDefault();
-                setIsDraggingFiles(true);
-              }}
-              onDragLeave={() => setIsDraggingFiles(false)}
-              onDrop={(e) => {
-                e.preventDefault();
-                setIsDraggingFiles(false);
-                if (e.dataTransfer.files?.length) {
-                  handleUploadFiles(e.dataTransfer.files);
-                }
-              }}
-              className={`rounded-3xl border p-5 sm:p-6 transition-all space-y-4 backdrop-blur-2xl shadow-[0_24px_64px_-24px_rgba(0,0,0,0.85),inset_0_1px_0_0_rgba(255,255,255,0.07)] ${
-                isDraggingFiles
-                  ? "border-primary bg-primary/10"
-                  : "border-white/[0.09] bg-[#0b0d12]/90 focus-within:border-white/25"
-              }`}
-            >
-              <textarea
-                id="flo-study-topic-input"
-                value={topicInput}
-                onChange={(e) => setTopicInput(e.target.value)}
-                onKeyDown={(e) => {
-                  if (e.key === "Enter" && !e.shiftKey) {
-                    e.preventDefault();
-                    handleGenerateSyllabus();
-                  }
-                }}
-                rows={3}
-                placeholder="Type a topic, paste lecture notes, or drag & drop PDF slides / homework images here..."
-                className="w-full resize-none bg-transparent text-[15px] sm:text-base text-white placeholder:text-white/35 focus:outline-none leading-relaxed"
-              />
-
-              {/* Attached Materials Pills */}
-              {attachments.length > 0 && (
-                <div className="flex flex-wrap gap-2 pt-1">
-                  {attachments.map((att) => (
-                    <span
-                      key={att.id}
-                      className="inline-flex items-center gap-1.5 rounded-full border border-primary/40 bg-primary/15 px-3 py-1 text-xs text-highlight"
+                {!hasApiKey && (
+                  <div className="flex items-center justify-between gap-3 rounded-xl border border-amber-400/25 bg-amber-500/[0.07] px-4 py-2 text-xs text-amber-200/90">
+                    <div className="flex items-center gap-2">
+                      <KeyRound className="h-3.5 w-3.5 text-amber-400 shrink-0" />
+                      <span>Connect a Gemini or NVIDIA NIM key to start.</span>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={onOpenApiKeySetup}
+                      className="rounded-lg bg-amber-400 px-2.5 py-1 font-semibold text-black hover:brightness-110 shrink-0"
                     >
-                      <FileText className="h-3 w-3 text-primary shrink-0" />
-                      <span className="truncate max-w-[180px]">{att.name}</span>
+                      Setup
+                    </button>
+                  </div>
+                )}
+
+                {/* Single Unified Minimalist Composer */}
+                <div
+                  onDragOver={(e) => {
+                    e.preventDefault();
+                    setIsDraggingFiles(true);
+                  }}
+                  onDragLeave={() => setIsDraggingFiles(false)}
+                  onDrop={(e) => {
+                    e.preventDefault();
+                    setIsDraggingFiles(false);
+                    if (e.dataTransfer.files?.length) {
+                      handleUploadFiles(e.dataTransfer.files);
+                    }
+                  }}
+                  className={`rounded-2xl border p-4 sm:p-5 transition-colors space-y-3 bg-[#0b0d12]/80 backdrop-blur-xl ${
+                    isDraggingFiles
+                      ? "border-primary/70 bg-primary/[0.06]"
+                      : "border-white/[0.08] focus-within:border-white/[0.20]"
+                  }`}
+                >
+                  <textarea
+                    id="flo-study-topic-input"
+                    value={topicInput}
+                    onChange={(e) => setTopicInput(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === "Enter" && !e.shiftKey) {
+                        e.preventDefault();
+                        handleGenerateSyllabus();
+                      }
+                    }}
+                    rows={3}
+                    placeholder="Topic, lecture notes, or drop a PDF..."
+                    className="w-full resize-none bg-transparent text-[15px] text-white placeholder:text-white/30 focus:outline-none leading-relaxed"
+                  />
+
+                  {/* Attached Materials */}
+                  {attachments.length > 0 && (
+                    <div className="flex flex-wrap gap-1.5">
+                      {attachments.map((att) => (
+                        <span
+                          key={att.id}
+                          className="inline-flex items-center gap-1.5 rounded-full border border-white/[0.10] bg-white/[0.04] px-2.5 py-0.5 text-[11px] text-white/80"
+                        >
+                          <FileText className="h-3 w-3 text-primary shrink-0" />
+                          <span className="truncate max-w-[160px]">
+                            {att.name}
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setAttachments((p) =>
+                                p.filter((x) => x.id !== att.id)
+                              )
+                            }
+                            className="text-white/45 hover:text-white"
+                          >
+                            <X className="h-3 w-3" />
+                          </button>
+                        </span>
+                      ))}
+                    </div>
+                  )}
+
+                  {/* Slim Inline Composer Footer */}
+                  <div className="flex items-center justify-between gap-2 pt-2 border-t border-white/[0.06]">
+                    <div className="flex items-center gap-1">
+                      <input
+                        ref={fileInputRef}
+                        type="file"
+                        multiple
+                        accept=".pdf,image/*,.txt,.md"
+                        onChange={(e) => {
+                          if (e.target.files?.length) {
+                            handleUploadFiles(e.target.files);
+                          }
+                          e.target.value = "";
+                        }}
+                        className="hidden"
+                      />
                       <button
                         type="button"
-                        onClick={() =>
-                          setAttachments((p) => p.filter((x) => x.id !== att.id))
-                        }
-                        className="text-white/60 hover:text-white"
+                        onClick={() => fileInputRef.current?.click()}
+                        className="inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-xs text-white/55 hover:text-white hover:bg-white/[0.05] transition-colors"
                       >
-                        <X className="h-3 w-3" />
+                        <FileUp className="h-3.5 w-3.5" />
+                        <span>Attach</span>
                       </button>
-                    </span>
-                  ))}
-                </div>
-              )}
 
-              {/* Upload Trigger + Academic Level Pills + Optional Customize Toggle */}
-              <div className="flex flex-wrap items-center justify-between gap-2.5 pt-3 border-t border-white/[0.07]">
-                <div className="flex flex-wrap items-center gap-2">
-                  <input
-                    ref={fileInputRef}
-                    type="file"
-                    multiple
-                    accept=".pdf,image/*,.txt,.md"
-                    onChange={(e) => {
-                      if (e.target.files?.length) {
-                        handleUploadFiles(e.target.files);
-                      }
-                      e.target.value = "";
-                    }}
-                    className="hidden"
-                  />
-                  <button
-                    type="button"
-                    onClick={() => fileInputRef.current?.click()}
-                    className="inline-flex items-center gap-1.5 rounded-xl border border-white/10 bg-white/[0.04] px-3 py-1.5 text-xs font-medium text-white/80 hover:border-primary/45 hover:text-white transition-colors"
-                  >
-                    <FileUp className="h-3.5 w-3.5 text-primary" />
-                    <span>Attach PDF / Slides</span>
-                  </button>
+                      <button
+                        type="button"
+                        onClick={() => setCustomizeOpen((v) => !v)}
+                        className={`inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-xs transition-colors ${
+                          customizeOpen || hasCustomOptions
+                            ? "text-highlight bg-primary/10"
+                            : "text-white/55 hover:text-white hover:bg-white/[0.05]"
+                        }`}
+                      >
+                        <SlidersHorizontal className="h-3.5 w-3.5" />
+                        <span>Options</span>
+                      </button>
+                    </div>
 
-                  <button
-                    type="button"
-                    onClick={() => setCustomizeOpen((v) => !v)}
-                    className={`inline-flex items-center gap-1.5 rounded-xl border px-3 py-1.5 text-xs font-medium transition-colors ${
-                      customizeOpen ||
-                      lessonGranularity !== "standard" ||
-                      contentDensity !== "medium" ||
-                      languageStyle !== "default"
-                        ? "border-primary/40 bg-primary/12 text-highlight"
-                        : "border-white/10 bg-white/[0.04] text-white/70 hover:text-white"
-                    }`}
-                  >
-                    <SlidersHorizontal className="h-3.5 w-3.5 text-primary" />
-                    <span>Lesson Style (Optional)</span>
-                  </button>
-
-                  <button
-                    type="button"
-                    onClick={() => setMatrixToolOpen(true)}
-                    className="inline-flex items-center gap-1.5 rounded-xl border border-white/10 bg-white/[0.04] px-3 py-1.5 text-xs font-medium text-white/75 hover:border-primary/45 hover:text-white transition-colors"
-                    title="Format matrices & compute RREF/det for Linear Algebra"
-                  >
-                    <Grid3X3 className="h-3.5 w-3.5 text-primary" />
-                    <span>Matrix Tool</span>
-                  </button>
-
-                  <button
-                    type="button"
-                    onClick={() => setObsidianSyncOpen(true)}
-                    className="inline-flex items-center gap-1.5 rounded-xl border border-violet-400/25 bg-violet-500/[0.08] px-3 py-1.5 text-xs font-medium text-violet-200 hover:bg-violet-500/15 hover:text-white transition-colors"
-                    title="Sync study courses & lessons with [[wikilinks]] directly to your Obsidian vault"
-                  >
-                    <FolderSync className="h-3.5 w-3.5 text-violet-300" />
-                    <span>Obsidian Sync</span>
-                  </button>
-                </div>
-
-                <div className="flex flex-wrap items-center gap-1">
-                  {ACADEMIC_LEVELS.map((lvl) => (
                     <button
-                      key={lvl}
                       type="button"
-                      onClick={() => setAcademicLevel(lvl)}
-                      className={`rounded-lg px-2.5 py-1 text-[11px] font-medium transition-colors ${
-                        academicLevel === lvl
-                          ? "bg-primary/20 border border-primary/45 text-highlight"
-                          : "text-white/55 hover:text-white hover:bg-white/5"
-                      }`}
+                      disabled={
+                        (!topicInput.trim() && attachments.length === 0) ||
+                        isGeneratingSyllabus
+                      }
+                      onClick={() => handleGenerateSyllabus()}
+                      className="inline-flex items-center gap-1.5 rounded-xl bg-primary px-4 py-1.5 text-xs font-semibold text-black hover:brightness-110 transition-all disabled:opacity-35 shrink-0"
                     >
-                      {lvl.replace(" level", "")}
+                      {isGeneratingSyllabus ? (
+                        <>
+                          <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                          <span>Building...</span>
+                        </>
+                      ) : (
+                        <>
+                          <span>Start</span>
+                          <ArrowRight className="h-3.5 w-3.5" />
+                        </>
+                      )}
+                    </button>
+                  </div>
+
+                  {/* Collapsible Options Drawer (Level + Granularity + Density + Style) */}
+                  {customizeOpen && (
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5 pt-3 border-t border-white/[0.06]">
+                      <div className="space-y-1.5">
+                        <div className="text-[11px] text-white/45">Level</div>
+                        <div className="flex flex-wrap gap-1">
+                          {ACADEMIC_LEVELS.map((lvl) => (
+                            <button
+                              key={lvl}
+                              type="button"
+                              onClick={() => setAcademicLevel(lvl)}
+                              className={`rounded-lg px-2.5 py-1 text-[11px] font-medium transition-colors ${
+                                academicLevel === lvl
+                                  ? "bg-primary text-black font-semibold"
+                                  : "bg-white/[0.04] text-white/60 hover:text-white"
+                              }`}
+                            >
+                              {lvl.replace(" level", "")}
+                            </button>
+                          ))}
+                        </div>
+                      </div>
+
+                      <div className="space-y-1.5">
+                        <div className="text-[11px] text-white/45">
+                          Sub-lesson Size
+                        </div>
+                        <div className="flex flex-wrap gap-1">
+                          {(
+                            [
+                              { id: "micro", label: "Micro" },
+                              { id: "standard", label: "Standard" },
+                              { id: "deep", label: "Deep-dive" },
+                            ] as const
+                          ).map((opt) => (
+                            <button
+                              key={opt.id}
+                              type="button"
+                              onClick={() => setLessonGranularity(opt.id)}
+                              className={`rounded-lg px-2.5 py-1 text-[11px] font-medium transition-colors ${
+                                lessonGranularity === opt.id
+                                  ? "bg-primary text-black font-semibold"
+                                  : "bg-white/[0.04] text-white/60 hover:text-white"
+                              }`}
+                            >
+                              {opt.label}
+                            </button>
+                          ))}
+                        </div>
+                      </div>
+
+                      <div className="space-y-1.5">
+                        <div className="text-[11px] text-white/45">
+                          Content Amount
+                        </div>
+                        <div className="flex flex-wrap gap-1">
+                          {(
+                            [
+                              { id: "less", label: "Less" },
+                              { id: "medium", label: "Medium" },
+                              { id: "more", label: "More" },
+                              { id: "dense", label: "Dense" },
+                            ] as const
+                          ).map((opt) => (
+                            <button
+                              key={opt.id}
+                              type="button"
+                              onClick={() => setContentDensity(opt.id)}
+                              className={`rounded-lg px-2.5 py-1 text-[11px] font-medium transition-colors ${
+                                contentDensity === opt.id
+                                  ? "bg-primary text-black font-semibold"
+                                  : "bg-white/[0.04] text-white/60 hover:text-white"
+                              }`}
+                            >
+                              {opt.label}
+                            </button>
+                          ))}
+                        </div>
+                      </div>
+
+                      <div className="space-y-1.5">
+                        <div className="text-[11px] text-white/45">
+                          Language Style
+                        </div>
+                        <select
+                          value={languageStyle}
+                          onChange={(e) =>
+                            setLanguageStyle(
+                              e.target.value as StudyLanguageStyle
+                            )
+                          }
+                          className="w-full rounded-lg border border-white/[0.08] bg-black/50 px-2.5 py-1.5 text-xs text-white/85 focus:border-white/25 focus:outline-none"
+                        >
+                          <option value="default">Default (Auto)</option>
+                          <option value="easy">Easy / Everyday</option>
+                          <option value="balanced">Balanced Tutor</option>
+                          <option value="scholarly">Scholarly / Formal</option>
+                          <option value="concise">Concise / High-Signal</option>
+                          <option value="intuitive">
+                            Intuitive / Visual-First
+                          </option>
+                        </select>
+                      </div>
+                    </div>
+                  )}
+                </div>
+
+                {/* Borderless Quiet Prompt Suggestions */}
+                <div className="flex flex-wrap items-center justify-center gap-x-4 gap-y-1.5 pt-0.5">
+                  {QUICK_TOPICS.map((chip, idx) => (
+                    <button
+                      key={idx}
+                      type="button"
+                      onClick={() => setTopicInput(chip.prompt)}
+                      className="text-xs text-white/35 hover:text-white/80 transition-colors"
+                    >
+                      {chip.label}
                     </button>
                   ))}
                 </div>
               </div>
 
-              {/* Optional Collapsible Customization Drawer */}
-              {customizeOpen && (
-                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 pt-3 border-t border-white/[0.07]">
-                  <div className="space-y-1.5">
-                    <div className="text-[11px] font-medium text-white/55">
-                      Sub-lesson Size
-                    </div>
-                    <div className="flex flex-wrap gap-1">
-                      {(
-                        [
-                          { id: "micro", label: "Micro" },
-                          { id: "standard", label: "Standard" },
-                          { id: "deep", label: "Deep-dive" },
-                        ] as const
-                      ).map((opt) => (
-                        <button
-                          key={opt.id}
-                          type="button"
-                          onClick={() => setLessonGranularity(opt.id)}
-                          className={`rounded-lg px-2.5 py-1 text-[11px] font-medium transition-colors ${
-                            lessonGranularity === opt.id
-                              ? "bg-primary text-black font-semibold"
-                              : "bg-white/[0.05] text-white/65 hover:text-white"
-                          }`}
-                        >
-                          {opt.label}
-                        </button>
-                      ))}
-                    </div>
-                  </div>
-
-                  <div className="space-y-1.5">
-                    <div className="text-[11px] font-medium text-white/55">
-                      Content Amount
-                    </div>
-                    <div className="flex flex-wrap gap-1">
-                      {(
-                        [
-                          { id: "less", label: "Less" },
-                          { id: "medium", label: "Medium" },
-                          { id: "more", label: "More" },
-                          { id: "dense", label: "Dense" },
-                        ] as const
-                      ).map((opt) => (
-                        <button
-                          key={opt.id}
-                          type="button"
-                          onClick={() => setContentDensity(opt.id)}
-                          className={`rounded-lg px-2.5 py-1 text-[11px] font-medium transition-colors ${
-                            contentDensity === opt.id
-                              ? "bg-primary text-black font-semibold"
-                              : "bg-white/[0.05] text-white/65 hover:text-white"
-                          }`}
-                        >
-                          {opt.label}
-                        </button>
-                      ))}
-                    </div>
-                  </div>
-
-                  <div className="space-y-1.5">
-                    <div className="text-[11px] font-medium text-white/55">
-                      Language Style
-                    </div>
-                    <select
-                      value={languageStyle}
-                      onChange={(e) =>
-                        setLanguageStyle(e.target.value as StudyLanguageStyle)
-                      }
-                      className="w-full rounded-xl border border-white/12 bg-black/50 px-2.5 py-1.5 text-xs text-white focus:border-primary/50 focus:outline-none"
-                    >
-                      <option value="default">Default (Auto)</option>
-                      <option value="easy">Easy / Everyday</option>
-                      <option value="balanced">Balanced Tutor</option>
-                      <option value="scholarly">Scholarly / Formal</option>
-                      <option value="concise">Concise / High-Signal</option>
-                      <option value="intuitive">Intuitive / Visual-First</option>
-                    </select>
-                  </div>
-                </div>
-              )}
-            </div>
-
-            {/* Bottom Row: Quick Topic Chips + Generate Button */}
-            <div className="flex flex-wrap items-center justify-between gap-3">
-              <div className="flex flex-wrap items-center gap-1.5">
-                <span className="text-xs text-white/45 mr-1">Try:</span>
-                {QUICK_TOPICS.map((chip, idx) => (
+              {/* Single Quiet Collapsible Review Strip (Decay Radar + Due Cards) */}
+              {hasReviewItems && (
+                <div className="space-y-3">
                   <button
-                    key={idx}
                     type="button"
-                    onClick={() => setTopicInput(chip.prompt)}
-                    className="rounded-full border border-white/12 bg-white/[0.04] px-3 py-1 text-xs text-white/75 hover:border-primary/45 hover:bg-primary/15 hover:text-white transition-all"
+                    onClick={() => {
+                      setReviewTrayOpen((v) => !v);
+                      setQuickReviewFlipped(false);
+                    }}
+                    className="w-full flex items-center justify-between gap-3 rounded-xl border border-white/[0.06] bg-white/[0.015] hover:bg-white/[0.035] px-4 py-2.5 text-left transition-colors"
                   >
-                    {chip.label}
-                  </button>
-                ))}
-              </div>
-
-              <button
-                type="button"
-                disabled={
-                  (!topicInput.trim() && attachments.length === 0) ||
-                  isGeneratingSyllabus
-                }
-                onClick={() => handleGenerateSyllabus()}
-                className="inline-flex items-center gap-2 rounded-xl bg-primary px-5 py-2.5 text-xs sm:text-sm font-semibold text-black hover:brightness-110 transition-all shadow-lg disabled:opacity-40 shrink-0"
-              >
-                {isGeneratingSyllabus ? (
-                  <>
-                    <Loader2 className="h-4 w-4 animate-spin" />
-                    <span>Building syllabus...</span>
-                  </>
-                ) : (
-                  <>
-                    <Sparkles className="h-4 w-4" />
-                    <span>Generate syllabus</span>
-                    <ArrowRight className="h-4 w-4" />
-                  </>
-                )}
-              </button>
-            </div>
-          </div>
-
-          {/* Study Directly From My Tasks & Canvas Assignments */}
-          {studyReadyTasks.length > 0 && (
-            <div className="space-y-3.5">
-              <div className="flex items-center justify-between px-1">
-                <h2 className="text-xs font-medium uppercase tracking-[0.14em] text-white/45 flex items-center gap-2">
-                  <GraduationCap className="h-3.5 w-3.5 text-primary/90" />
-                  <span>Study From My Tasks & Canvas</span>
-                </h2>
-                <span className="text-xs text-white/40">
-                  1-click import from your board
-                </span>
-              </div>
-
-              <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-3.5">
-                {studyReadyTasks.map((t) => (
-                  <button
-                    key={t.id}
-                    type="button"
-                    disabled={isGeneratingSyllabus}
-                    onClick={() => handleStudyFromTask(t)}
-                    className="group text-left rounded-2xl border border-white/[0.07] bg-[#0c0e14]/75 backdrop-blur-xl p-5 hover:border-white/[0.16] hover:bg-white/[0.04] transition-all duration-200 shadow-[inset_0_1px_0_0_rgba(255,255,255,0.04)] flex flex-col justify-between gap-3 disabled:opacity-50"
-                  >
-                    <div className="space-y-1.5">
-                      <div className="flex items-center justify-between gap-2">
-                        <span className="rounded-full border border-white/10 bg-white/[0.05] px-2.5 py-0.5 text-[10px] font-medium text-white/75">
-                          {t.canvas_course_code || t.type || "Task"}
-                        </span>
-                        {t.due_date && (
-                          <span className="text-[10px] font-mono tabular-nums text-white/45">
-                            Due {t.due_date.slice(0, 10)}
+                    <div className="flex items-center gap-2.5 min-w-0">
+                      <span className="h-1.5 w-1.5 rounded-full bg-primary shrink-0" />
+                      <span className="text-xs text-white/75 truncate">
+                        Review ready
+                        {globalDueQueue.dueCards.length > 0 && (
+                          <span className="text-white/45">
+                            {" "}
+                            · {globalDueQueue.dueCards.length} due
                           </span>
                         )}
-                      </div>
-                      <div className="text-sm font-semibold text-white group-hover:text-highlight line-clamp-1">
-                        {t.title}
-                      </div>
+                        {decayQueueCount > 0 && (
+                          <span className="text-white/45">
+                            {" "}
+                            · {decayQueueCount} fading
+                          </span>
+                        )}
+                        {globalDueQueue.totalWeakSpots > 0 && (
+                          <span className="text-rose-300/80">
+                            {" "}
+                            · {globalDueQueue.totalWeakSpots} weak
+                          </span>
+                        )}
+                      </span>
                     </div>
-                    <div className="flex items-center justify-between text-xs text-primary/90 font-medium pt-2 border-t border-white/[0.06]">
-                      <span>Study this in Flo</span>
-                      <ArrowRight className="h-3.5 w-3.5 group-hover:translate-x-0.5 transition-transform" />
-                    </div>
+                    <span className="inline-flex items-center gap-1 text-xs text-white/45 shrink-0">
+                      <span>{reviewTrayOpen ? "Hide" : "Review"}</span>
+                      <ChevronDown
+                        className={`h-3.5 w-3.5 transition-transform ${
+                          reviewTrayOpen ? "rotate-180" : ""
+                        }`}
+                      />
+                    </span>
                   </button>
-                ))}
-              </div>
-            </div>
-          )}
 
-          {/* Saved Courses ("Prior Study Topics") — always visible when user has prior topics */}
-          {savedCourses.length > 0 && (
-            <div className="space-y-3.5">
-              <div className="flex items-center justify-between px-1">
-                <h2 className="text-xs font-medium uppercase tracking-[0.14em] text-white/45">
-                  Prior Study Topics ({savedCourses.length})
-                </h2>
-                <span className="text-xs text-white/40">
-                  Click any topic to pick up where you left off
-                </span>
-              </div>
+                  {reviewTrayOpen && (
+                    <div className="space-y-3">
+                      <DecayRadarCard
+                        compact
+                        workspaceConfig={workspaceConfig}
+                        onUpdateWorkspaceConfig={onUpdateWorkspaceConfig}
+                        onShowToast={onShowToast}
+                        onJumpToStudy={(jump) => {
+                          const matchCourse =
+                            savedCourses.find((c) => c.id === jump.courseId) ||
+                            (syllabus?.id === jump.courseId
+                              ? {
+                                  id: syllabus.id,
+                                  syllabus,
+                                  turns,
+                                  sessionStarted,
+                                  updatedAt: syllabus.updatedAt,
+                                }
+                              : null);
+                          if (matchCourse) {
+                            let targetSyl = matchCourse.syllabus;
+                            if (jump.subtopicId) {
+                              const reopened: StudySyllabus = {
+                                ...targetSyl,
+                                modules: targetSyl.modules.map((m) => ({
+                                  ...m,
+                                  subtopics: m.subtopics.map((s) => {
+                                    if (s.id === jump.subtopicId)
+                                      return { ...s, state: "in_progress" };
+                                    if (s.state === "in_progress")
+                                      return { ...s, state: "locked" };
+                                    return s;
+                                  }),
+                                })),
+                              };
+                              targetSyl = normalizeSyllabusStates(
+                                reopened,
+                                jump.subtopicId
+                              );
+                            }
+                            setSyllabus(targetSyl);
+                            setTurns(matchCourse.turns || []);
+                            setSessionStarted(true);
+                            setWorkspaceMode(jump.mode || "learn");
+                            setFloSubView("lesson");
+                            persistSession(
+                              targetSyl,
+                              matchCourse.turns || [],
+                              true
+                            );
+                          }
+                        }}
+                      />
 
-              <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-4">
-                {savedCourses.map((course) => {
-                  const prog = computeSyllabusProgress(course.syllabus);
-                  return (
-                    <div
-                      key={course.id}
-                      onClick={() => handleOpenSavedCourse(course)}
-                      className="group cursor-pointer rounded-2xl border border-white/[0.07] bg-[#0c0e14]/75 backdrop-blur-xl p-5 hover:border-white/[0.16] hover:bg-white/[0.04] transition-all duration-200 shadow-[inset_0_1px_0_0_rgba(255,255,255,0.04)] flex flex-col justify-between gap-4"
-                    >
-                      <div className="space-y-1">
-                        <div className="flex items-start justify-between gap-2">
-                          <h3 className="text-sm font-semibold text-white group-hover:text-highlight transition-colors line-clamp-1">
-                            {renderStudyTitle(course.syllabus.title)}
-                          </h3>
+                      {globalDueQueue.dueCards[0] && (
+                        <div className="rounded-xl border border-white/[0.07] bg-white/[0.02] p-4 space-y-3">
+                          <div className="flex items-center justify-between text-[11px] text-white/45">
+                            <span className="truncate">
+                              {globalDueQueue.dueCards[0].courseTitle}
+                            </span>
+                            <span className="font-mono tabular-nums shrink-0">
+                              {globalDueQueue.dueCards.length} due
+                            </span>
+                          </div>
                           <button
                             type="button"
-                            onClick={(e) =>
-                              handleDeleteSavedCourse(course.id, e)
-                            }
-                            className="rounded-lg p-1 text-white/30 hover:bg-rose-500/15 hover:text-rose-300 transition-colors shrink-0"
-                            title="Delete course"
+                            onClick={() => setQuickReviewFlipped((v) => !v)}
+                            className="w-full rounded-xl border border-white/[0.08] bg-black/30 p-4 text-center text-sm font-medium text-white hover:border-white/20 transition-colors"
                           >
-                            <Trash2 className="h-3.5 w-3.5" />
+                            <div className="text-[10px] font-mono uppercase tracking-wider text-white/40 mb-1.5">
+                              {quickReviewFlipped ? "Answer" : "Tap to flip"}
+                            </div>
+                            {renderStudyInline(
+                              quickReviewFlipped
+                                ? globalDueQueue.dueCards[0].card.back
+                                : globalDueQueue.dueCards[0].card.front
+                            )}
                           </button>
+                          {quickReviewFlipped && (
+                            <div className="flex justify-center gap-2">
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  handleRateGlobalDueCard(
+                                    globalDueQueue.dueCards[0].courseId,
+                                    globalDueQueue.dueCards[0].card.id,
+                                    "again"
+                                  )
+                                }
+                                className="rounded-lg border border-rose-400/35 bg-rose-500/15 px-3 py-1 text-xs font-medium text-rose-200 hover:bg-rose-500/25"
+                              >
+                                Again
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  handleRateGlobalDueCard(
+                                    globalDueQueue.dueCards[0].courseId,
+                                    globalDueQueue.dueCards[0].card.id,
+                                    "good"
+                                  )
+                                }
+                                className="rounded-lg border border-sky-400/35 bg-sky-500/15 px-3 py-1 text-xs font-medium text-sky-200 hover:bg-sky-500/25"
+                              >
+                                Good
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  handleRateGlobalDueCard(
+                                    globalDueQueue.dueCards[0].courseId,
+                                    globalDueQueue.dueCards[0].card.id,
+                                    "easy"
+                                  )
+                                }
+                                className="rounded-lg border border-emerald-400/35 bg-emerald-500/15 px-3 py-1 text-xs font-medium text-emerald-200 hover:bg-emerald-500/25"
+                              >
+                                Easy
+                              </button>
+                            </div>
+                          )}
                         </div>
-                        <p className="text-xs text-white/45 tabular-nums">
-                          {prog.completedCount} / {prog.totalActive} topics
-                          completed
-                        </p>
-                      </div>
+                      )}
+                    </div>
+                  )}
+                </div>
+              )}
 
-                      <div className="space-y-2.5">
-                        <div className="flex items-center gap-2.5">
-                          <div className="h-1 flex-1 overflow-hidden rounded-full bg-white/[0.07]">
+              {/* Prior Study Topics — Clean Minimal Grid */}
+              {savedCourses.length > 0 && (
+                <div className="space-y-3">
+                  <div className="flex items-center justify-between px-0.5">
+                    <h2 className="text-xs font-medium text-white/45">
+                      Continue{" "}
+                      <span className="text-white/25 tabular-nums">
+                        ({savedCourses.length})
+                      </span>
+                    </h2>
+                  </div>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                    {savedCourses.map((course) => {
+                      const prog = computeSyllabusProgress(course.syllabus);
+                      return (
+                        <div
+                          key={course.id}
+                          onClick={() => handleOpenSavedCourse(course)}
+                          className="group cursor-pointer rounded-xl border border-white/[0.06] bg-white/[0.015] hover:border-white/[0.14] hover:bg-white/[0.04] px-4 py-3.5 transition-all space-y-2.5"
+                        >
+                          <div className="flex items-start justify-between gap-2">
+                            <h3 className="text-sm font-medium text-white/90 group-hover:text-white transition-colors line-clamp-1">
+                              {renderStudyTitle(course.syllabus.title)}
+                            </h3>
+                            <button
+                              type="button"
+                              onClick={(e) =>
+                                handleDeleteSavedCourse(course.id, e)
+                              }
+                              className="rounded-md p-1 -mr-1 -mt-0.5 text-white/25 opacity-0 group-hover:opacity-100 hover:bg-rose-500/15 hover:text-rose-300 transition-all shrink-0"
+                              title="Delete course"
+                            >
+                              <Trash2 className="h-3.5 w-3.5" />
+                            </button>
+                          </div>
+
+                          <div className="flex items-center justify-between gap-2 text-xs text-white/40">
+                            <span className="truncate">
+                              {prog.activeSubtopic?.title || "Completed"}
+                            </span>
+                            <span className="font-mono tabular-nums text-[11px] text-white/50 shrink-0">
+                              {prog.percentage}%
+                            </span>
+                          </div>
+
+                          <div className="h-0.5 w-full overflow-hidden rounded-full bg-white/[0.06]">
                             <div
                               className="h-full rounded-full transition-all"
                               style={{
@@ -2666,25 +2638,57 @@ export const StudyModeView: React.FC<StudyModeViewProps> = ({
                               }}
                             />
                           </div>
-                          <span className="font-mono tabular-nums text-[11px] font-medium text-white/75">
-                            {prog.percentage}%
-                          </span>
                         </div>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
 
-                        <div className="flex items-center justify-between text-xs text-white/55 pt-2 border-t border-white/[0.06]">
-                          <span className="truncate">
-                            Next:{" "}
-                            {prog.activeSubtopic?.title || "Completed!"}
-                          </span>
-                          <ArrowRight className="h-3.5 w-3.5 shrink-0 text-white/40 group-hover:text-primary group-hover:translate-x-0.5 transition-all" />
+              {/* From Tasks & Canvas — Compact Minimal Rows */}
+              {studyReadyTasks.length > 0 && (
+                <div className="space-y-3">
+                  <div className="flex items-center justify-between px-0.5">
+                    <h2 className="text-xs font-medium text-white/45">
+                      From tasks &amp; Canvas
+                    </h2>
+                    {studyReadyTasks.length > 4 && (
+                      <button
+                        type="button"
+                        onClick={() => setShowAllStudyTasks((v) => !v)}
+                        className="text-xs text-white/35 hover:text-white/75 transition-colors"
+                      >
+                        {showAllStudyTasks
+                          ? "Show less"
+                          : `Show all (${studyReadyTasks.length})`}
+                      </button>
+                    )}
+                  </div>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                    {visibleStudyTasks.map((t) => (
+                      <button
+                        key={t.id}
+                        type="button"
+                        disabled={isGeneratingSyllabus}
+                        onClick={() => handleStudyFromTask(t)}
+                        className="group text-left rounded-xl border border-white/[0.06] bg-white/[0.015] hover:border-white/[0.14] hover:bg-white/[0.04] px-4 py-3 transition-all flex items-center justify-between gap-3 disabled:opacity-50"
+                      >
+                        <div className="min-w-0 space-y-0.5">
+                          <div className="text-sm font-medium text-white/85 group-hover:text-white truncate">
+                            {t.title}
+                          </div>
+                          <div className="text-[11px] text-white/40 truncate">
+                            {t.canvas_course_code || t.type || "Task"}
+                            {t.due_date ? ` · Due ${t.due_date.slice(0, 10)}` : ""}
+                          </div>
                         </div>
-                      </div>
-                    </div>
-                  );
-                })}
-              </div>
-            </div>
-          )}
+                        <ArrowRight className="h-3.5 w-3.5 text-white/25 group-hover:text-primary group-hover:translate-x-0.5 transition-all shrink-0" />
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              )}
             </>
           )}
         </div>
