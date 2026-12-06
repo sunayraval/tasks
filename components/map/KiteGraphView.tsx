@@ -12,15 +12,21 @@ import {
   computeSubtopicRetention,
   extractAllSavedStudyCourses,
 } from "@/utils/decayRadar";
-import { isTaskDoneStatus } from "@/utils/myDayUtils";
+import { getLocalDateYMD, isTaskDoneStatus } from "@/utils/myDayUtils";
+import {
+  computeBlastRadius,
+  computeForceIslandLayout,
+  getNeighborhoodSet,
+} from "@/utils/mapLayout";
 import { renderStudyTitle } from "@/components/study/StudyMarkdown";
 import {
-  AlertTriangle,
+  Activity,
   ArrowRight,
   BookOpen,
   CalendarPlus,
   CheckCircle2,
   Compass,
+  Crosshair,
   FileText,
   Flame,
   GraduationCap,
@@ -37,7 +43,8 @@ import {
   ZoomOut,
 } from "lucide-react";
 
-type GraphMode = "concepts" | "critical_path";
+type GraphMode = "concepts" | "blast_radius" | "critical_path";
+type SemanticZoom = "today" | "week" | "all";
 type ConceptFilter = "all" | "weak" | "mastered" | "notes";
 type CriticalFilter = "all" | "bottlenecks" | "urgent";
 
@@ -45,12 +52,28 @@ interface GraphNode {
   id: string;
   label: string;
   subtitle?: string;
+  clusterId: string;
+  clusterLabel: string;
+  tier?: 0 | 1 | 2;
   kind: "course" | "concept" | "note" | "journey" | "milestone" | "task";
-  status: "mastered" | "decaying" | "weak" | "unstarted" | "note" | "bottleneck" | "milestone" | "done";
+  status:
+    | "mastered"
+    | "decaying"
+    | "weak"
+    | "unstarted"
+    | "note"
+    | "bottleneck"
+    | "milestone"
+    | "done";
   x: number;
   y: number;
   radius: number;
   retentionPct?: number;
+  reviewCount?: number;
+  estimatedMinutes?: number;
+  dueDate?: string | null;
+  inToday?: boolean;
+  inWeek?: boolean;
   courseId?: string;
   subtopicId?: string;
   taskId?: string;
@@ -72,7 +95,11 @@ export interface KiteGraphViewProps {
   workspaceConfig: WorkspaceConfig;
   onUpdateTask: (taskId: string, updates: Partial<TaskItem>) => void;
   onJumpToStudy: (jump: QueuedStudyJump) => void;
-  onScheduleBlock: (title: string, durationMinutes?: number, taskId?: string) => void;
+  onScheduleBlock: (
+    title: string,
+    durationMinutes?: number,
+    taskId?: string
+  ) => void;
   onOpenTaskNote: (taskId: string) => void;
   onOpenMyViewForTask: (taskId: string) => void;
   onResumeSnapshot?: (taskId: string) => void;
@@ -107,6 +134,22 @@ function stripHtmlPlain(html: string): string {
     .trim();
 }
 
+function buildCurvedEdgePath(
+  ax: number,
+  ay: number,
+  bx: number,
+  by: number,
+  curvature = 0.14
+): string {
+  const dx = bx - ax;
+  const dy = by - ay;
+  const mx = (ax + bx) / 2;
+  const my = (ay + by) / 2;
+  const cx = mx - dy * curvature;
+  const cy = my + dx * curvature;
+  return `M ${ax} ${ay} Q ${cx} ${cy} ${bx} ${by}`;
+}
+
 const STATUS_STYLE: Record<
   GraphNode["status"],
   { fill: string; stroke: string; glow: string; badge: string; text: string }
@@ -121,14 +164,14 @@ const STATUS_STYLE: Record<
   decaying: {
     fill: "rgba(245, 158, 11, 0.16)",
     stroke: "#fbbf24",
-    glow: "rgba(251, 191, 36, 0.32)",
+    glow: "rgba(251, 191, 36, 0.34)",
     badge: "Decaying",
     text: "text-amber-200",
   },
   weak: {
     fill: "rgba(244, 63, 94, 0.18)",
     stroke: "#fb7185",
-    glow: "rgba(251, 113, 133, 0.42)",
+    glow: "rgba(251, 113, 133, 0.45)",
     badge: "Weak / Missed",
     text: "text-rose-300",
   },
@@ -183,15 +226,20 @@ export const KiteGraphView: React.FC<KiteGraphViewProps> = React.memo(
     onShowToast,
   }) => {
     const [mode, setMode] = useState<GraphMode>("concepts");
+    const [semanticZoom, setSemanticZoom] = useState<SemanticZoom>("all");
+    const [timeOverlay, setTimeOverlay] = useState<boolean>(false);
     const [conceptFilter, setConceptFilter] = useState<ConceptFilter>("all");
     const [criticalFilter, setCriticalFilter] = useState<CriticalFilter>("all");
     const [searchQuery, setSearchQuery] = useState("");
     const [selectedNodeId, setSelectedNodeId] = useState<string | null>(null);
+    const [hoveredNodeId, setHoveredNodeId] = useState<string | null>(null);
+    const [blastTargetId, setBlastTargetId] = useState<string>("");
 
-    // Interactive camera + manual node drag overrides
     const [zoom, setZoom] = useState(1);
     const [pan, setPan] = useState({ x: 0, y: 0 });
-    const [dragPositions, setDragPositions] = useState<Record<string, { x: number; y: number }>>({});
+    const [dragPositions, setDragPositions] = useState<
+      Record<string, { x: number; y: number }>
+    >({});
     const dragRef = useRef<{
       kind: "pan" | "node";
       nodeId?: string;
@@ -220,34 +268,48 @@ export const KiteGraphView: React.FC<KiteGraphViewProps> = React.memo(
       );
     }, [workspaceConfig.journeyState]);
 
-    // Build Mode A: Living Mastery & Concept Graph
-    const conceptGraph = useMemo(() => {
+    const todayYmd = getLocalDateYMD();
+    const scheduledTodayTaskIds = useMemo(() => {
+      const sched = workspaceConfig.myDaySchedule;
+      if (!sched || sched.date !== todayYmd) return new Set<string>();
+      return new Set(
+        sched.blocks.map((b) => b.taskId).filter((id): id is string => Boolean(id))
+      );
+    }, [workspaceConfig.myDaySchedule, todayYmd]);
+
+    // Build Mode A & Blast Radius Universe: Concept & Mastery Graph
+    const conceptGraphRaw = useMemo(() => {
       const nodes: GraphNode[] = [];
       const edges: GraphEdge[] = [];
       const nowMs = Date.now();
+      const weekEndMs = nowMs + 7 * 86400000;
       const keywordsByNode = new Map<string, string[]>();
 
-      const courseCount = Math.max(1, savedCourses.length);
-      const centerX = 500;
-      const centerY = 320;
-
-      savedCourses.forEach((course, cIdx) => {
+      savedCourses.forEach((course) => {
         const syl = course.syllabus;
-        const angle = (cIdx / courseCount) * Math.PI * 2 - Math.PI / 2;
-        const hubDist = savedCourses.length === 1 ? 0 : 185;
-        const hubX = centerX + Math.cos(angle) * hubDist;
-        const hubY = centerY + Math.sin(angle) * hubDist;
         const courseNodeId = `course:${syl.id}`;
+        const clusterId = `cluster:${syl.id}`;
+        const clusterLabel = (syl.courseCode || syl.title).slice(0, 26);
+
+        const dueMs = syl.examDate || syl.dueDate ? new Date(syl.examDate || syl.dueDate!).getTime() : NaN;
+        const courseInWeek = Number.isFinite(dueMs) && dueMs <= weekEndMs;
 
         nodes.push({
           id: courseNodeId,
           label: syl.title,
-          subtitle: syl.courseCode || "Study Course",
+          subtitle: syl.examDate
+            ? `Exam ${syl.examDate.slice(0, 10)}`
+            : syl.courseCode || "Study Course",
+          clusterId,
+          clusterLabel,
           kind: "course",
           status: "note",
-          x: hubX,
-          y: hubY,
-          radius: 26,
+          x: 500,
+          y: 320,
+          radius: 25,
+          dueDate: syl.examDate || syl.dueDate || null,
+          inToday: true,
+          inWeek: true,
           courseId: syl.id,
           detailText: syl.overview,
         });
@@ -266,16 +328,8 @@ export const KiteGraphView: React.FC<KiteGraphViewProps> = React.memo(
         );
 
         let prevSubNodeId: string | null = null;
-        lessonSubs.forEach(({ mod, sub }, sIdx) => {
-          const subAngle =
-            angle +
-            ((sIdx - (lessonSubs.length - 1) / 2) *
-              Math.min(0.42, (Math.PI * 1.45) / Math.max(1, lessonSubs.length)));
-          const ringR = 115 + (sIdx % 2) * 38;
-          const nx = hubX + Math.cos(subAngle) * ringR;
-          const ny = hubY + Math.sin(subAngle) * ringR;
+        lessonSubs.forEach(({ mod, sub }) => {
           const nodeId = `concept:${syl.id}:${sub.id}`;
-
           const ret = computeSubtopicRetention(
             sub,
             syl.updatedAt || course.updatedAt,
@@ -294,12 +348,25 @@ export const KiteGraphView: React.FC<KiteGraphViewProps> = React.memo(
             id: nodeId,
             label: sub.title,
             subtitle: `${syl.title} · ${mod.title}`,
+            clusterId,
+            clusterLabel,
             kind: "concept",
             status,
-            x: nx,
-            y: ny,
+            x: 500,
+            y: 320,
             radius: status === "weak" ? 19 : 16,
             retentionPct: ret.touched ? ret.retentionPct : undefined,
+            reviewCount: sub.reviewCount || 0,
+            estimatedMinutes: sub.estimatedMinutes || 15,
+            inToday:
+              sub.state === "in_progress" ||
+              status === "weak" ||
+              (status === "decaying" && ret.retentionPct < 65),
+            inWeek:
+              courseInWeek ||
+              status === "weak" ||
+              status === "decaying" ||
+              sub.state === "in_progress",
             courseId: syl.id,
             subtopicId: sub.id,
             detailText: sub.description || `Part of ${mod.title}`,
@@ -328,7 +395,6 @@ export const KiteGraphView: React.FC<KiteGraphViewProps> = React.memo(
           prevSubNodeId = nodeId;
         });
 
-        // Link sourceTaskId if present
         if (syl.sourceTaskId) {
           edges.push({
             id: `e-src-${syl.sourceTaskId}-${courseNodeId}`,
@@ -339,7 +405,6 @@ export const KiteGraphView: React.FC<KiteGraphViewProps> = React.memo(
         }
       });
 
-      // Add Flo Task Notes / Canvas Assignments (up to 16)
       const noteTasks = realTasks
         .filter((t) => {
           const plain = stripHtmlPlain(t.content || "");
@@ -352,24 +417,34 @@ export const KiteGraphView: React.FC<KiteGraphViewProps> = React.memo(
         })
         .slice(0, 16);
 
-      noteTasks.forEach((t, idx) => {
-        const angle = (idx / Math.max(1, noteTasks.length)) * Math.PI * 2 + 0.3;
-        const r = savedCourses.length > 0 ? 315 : 175 + (idx % 2) * 55;
-        const nx = centerX + Math.cos(angle) * r;
-        const ny = centerY + Math.sin(angle) * r;
+      noteTasks.forEach((t) => {
         const noteId = `note:${t.id}`;
         const plain = stripHtmlPlain(t.content || "");
         const done = isTaskDoneStatus(t);
+        const dueMs = t.due_date ? new Date(t.due_date).getTime() : NaN;
+        const inToday =
+          scheduledTodayTaskIds.has(t.id) ||
+          t.section_group === "TODAY" ||
+          (t.due_date ? t.due_date.slice(0, 10) <= todayYmd : false);
+        const inWeek =
+          inToday || (Number.isFinite(dueMs) && dueMs <= weekEndMs);
 
+        const clusterKey = t.canvas_course_code || t.type || "Flo Notes";
         nodes.push({
           id: noteId,
           label: t.title,
           subtitle: t.canvas_course_code || t.type || "Task Note",
+          clusterId: `notes:${clusterKey.toLowerCase()}`,
+          clusterLabel: clusterKey,
           kind: "note",
           status: done ? "done" : "note",
-          x: nx,
-          y: ny,
+          x: 500,
+          y: 320,
           radius: 15,
+          estimatedMinutes: t.estimated_minutes || 30,
+          dueDate: t.due_date,
+          inToday,
+          inWeek,
           taskId: t.id,
           detailText:
             t.notes?.trim() ||
@@ -382,13 +457,11 @@ export const KiteGraphView: React.FC<KiteGraphViewProps> = React.memo(
         );
       });
 
-      // Infer cross-course & note-to-concept bridges via shared keyword stems
       const allIds = Array.from(keywordsByNode.keys());
       for (let i = 0; i < allIds.length; i++) {
         for (let j = i + 1; j < allIds.length; j++) {
           const idA = allIds[i];
           const idB = allIds[j];
-          // Skip same-course pairs (already linked sequentially)
           const courseA = idA.startsWith("concept:") ? idA.split(":")[1] : idA;
           const courseB = idB.startsWith("concept:") ? idB.split(":")[1] : idB;
           if (courseA === courseB) continue;
@@ -407,25 +480,24 @@ export const KiteGraphView: React.FC<KiteGraphViewProps> = React.memo(
         }
       }
 
-      // Filter out dangling edges whose endpoints don't exist
       const nodeSet = new Set(nodes.map((n) => n.id));
       return {
         nodes,
         edges: edges.filter((e) => nodeSet.has(e.from) && nodeSet.has(e.to)),
       };
-    }, [savedCourses, realTasks, workspaceConfig.taskSnapshots]);
+    }, [savedCourses, realTasks, workspaceConfig.taskSnapshots, scheduledTodayTaskIds, todayYmd]);
 
-    // Build Mode B: Critical-Path Dependency Map (Journey -> Tasks & Blockers)
-    const criticalGraph = useMemo(() => {
+    // Build Mode C: Critical-Path Dependency Map
+    const criticalGraphRaw = useMemo(() => {
       const nodes: GraphNode[] = [];
       const edges: GraphEdge[] = [];
-
       const milestones: JourneyMilestone[] = activeJourney?.milestones || [];
       const activeTasks = realTasks.slice(0, 22);
+      const nowMs = Date.now();
+      const weekEndMs = nowMs + 7 * 86400000;
 
-      // Compute downstream unlock count per task (how many tasks/milestones it unblocks)
       const unlocksMap = new Map<string, number>();
-      const incrementUnlock = (id: string) =>
+      const incUnlock = (id: string) =>
         unlocksMap.set(id, (unlocksMap.get(id) || 0) + 1);
 
       const milestoneByTask = new Map<string, string>();
@@ -433,7 +505,7 @@ export const KiteGraphView: React.FC<KiteGraphViewProps> = React.memo(
         const explicitMs = t.custom_properties?.linkedMilestoneId;
         if (typeof explicitMs === "string" && milestones.some((m) => m.id === explicitMs)) {
           milestoneByTask.set(t.id, explicitMs);
-          if (!isTaskDoneStatus(t)) incrementUnlock(t.id);
+          if (!isTaskDoneStatus(t)) incUnlock(t.id);
         } else if (milestones.length > 0) {
           const tStems = extractKeywordStems(`${t.title} ${t.notes || ""} ${t.type}`);
           const matchedMs = milestones.find((m) => {
@@ -447,19 +519,16 @@ export const KiteGraphView: React.FC<KiteGraphViewProps> = React.memo(
           });
           if (matchedMs) {
             milestoneByTask.set(t.id, matchedMs.id);
-            if (!isTaskDoneStatus(t)) incrementUnlock(t.id);
+            if (!isTaskDoneStatus(t)) incUnlock(t.id);
           }
         }
 
         const blockers = Array.isArray(t.custom_properties?.blockedByTaskIds)
           ? (t.custom_properties.blockedByTaskIds as string[])
           : [];
-        for (const bId of blockers) {
-          incrementUnlock(bId);
-        }
+        for (const bId of blockers) incUnlock(bId);
       }
 
-      const todayMs = Date.now();
       const scoreBottleneck = (t: TaskItem): number => {
         if (isTaskDoneStatus(t)) return 0;
         let s = (unlocksMap.get(t.id) || 0) * 35;
@@ -468,7 +537,7 @@ export const KiteGraphView: React.FC<KiteGraphViewProps> = React.memo(
         else if (t.priority === "Medium") s += 8;
         if (t.is_canvas_assignment) s += 10;
         if (t.due_date) {
-          const days = (new Date(t.due_date).getTime() - todayMs) / 86400000;
+          const days = (new Date(t.due_date).getTime() - nowMs) / 86400000;
           if (days <= 1) s += 25;
           else if (days <= 3) s += 12;
         }
@@ -484,39 +553,45 @@ export const KiteGraphView: React.FC<KiteGraphViewProps> = React.memo(
           .map((t) => t.id)
       );
 
-      // Layout: Top row = Journey hub, Middle = Milestones, Bottom/Grid = Tasks
       if (activeJourney) {
         nodes.push({
           id: `journey:${activeJourney.id}`,
           label: activeJourney.title,
           subtitle: "Active Journey Goal",
+          clusterId: "journey-root",
+          clusterLabel: "Journey Vision",
+          tier: 0,
           kind: "journey",
           status: "milestone",
           x: 500,
-          y: 78,
+          y: 90,
           radius: 26,
+          inToday: true,
+          inWeek: true,
           detailText: activeJourney.vision,
         });
       }
 
-      milestones.forEach((m, idx) => {
-        const spread = Math.min(760, milestones.length * 190);
-        const mx =
-          milestones.length === 1
-            ? 500
-            : 500 - spread / 2 + (idx / Math.max(1, milestones.length - 1)) * spread;
+      milestones.forEach((m) => {
         const msId = `ms:${m.id}`;
         nodes.push({
           id: msId,
           label: m.title,
           subtitle: m.timeframe,
+          clusterId: `ms-cluster:${m.id}`,
+          clusterLabel: m.title,
+          tier: 1,
           kind: "milestone",
           status: m.status === "completed" ? "done" : "milestone",
-          x: mx,
-          y: activeJourney ? 205 : 130,
+          x: 500,
+          y: 225,
           radius: 20,
+          inToday: m.status === "in_progress",
+          inWeek: m.status !== "completed",
           milestoneId: m.id,
-          detailText: m.description || `${m.checkpoints.filter((c) => c.completed).length}/${m.checkpoints.length} checkpoints`,
+          detailText:
+            m.description ||
+            `${m.checkpoints.filter((c) => c.completed).length}/${m.checkpoints.length} checkpoints`,
         });
         if (activeJourney) {
           edges.push({
@@ -528,15 +603,18 @@ export const KiteGraphView: React.FC<KiteGraphViewProps> = React.memo(
         }
       });
 
-      const cols = Math.max(3, Math.min(5, Math.ceil(Math.sqrt(Math.max(1, activeTasks.length)))));
-      activeTasks.forEach((t, idx) => {
-        const row = Math.floor(idx / cols);
-        const col = idx % cols;
-        const tx = 175 + col * (650 / Math.max(1, cols - 1));
-        const ty = (milestones.length > 0 ? 355 : 165) + row * 120;
+      activeTasks.forEach((t) => {
         const done = isTaskDoneStatus(t);
         const isBn = topBottleneckIds.has(t.id);
         const bScore = scoreBottleneck(t);
+        const dueMs = t.due_date ? new Date(t.due_date).getTime() : NaN;
+        const inToday =
+          scheduledTodayTaskIds.has(t.id) ||
+          t.section_group === "TODAY" ||
+          isBn ||
+          (t.due_date ? t.due_date.slice(0, 10) <= todayYmd : false);
+        const inWeek =
+          inToday || (Number.isFinite(dueMs) && dueMs <= weekEndMs);
 
         nodes.push({
           id: `task:${t.id}`,
@@ -544,6 +622,11 @@ export const KiteGraphView: React.FC<KiteGraphViewProps> = React.memo(
           subtitle: t.is_canvas_assignment
             ? t.canvas_course_code || "Canvas"
             : t.priority || "Task",
+          clusterId: milestoneByTask.get(t.id)
+            ? `ms-cluster:${milestoneByTask.get(t.id)}`
+            : `task-type:${t.type || "general"}`,
+          clusterLabel: t.type || "Tasks",
+          tier: 2,
           kind: "task",
           status: done
             ? "done"
@@ -554,13 +637,19 @@ export const KiteGraphView: React.FC<KiteGraphViewProps> = React.memo(
             : t.priority === "High"
             ? "decaying"
             : "unstarted",
-          x: tx,
-          y: ty,
+          x: 500,
+          y: 440,
           radius: isBn ? 21 : 16,
+          estimatedMinutes: t.estimated_minutes || 30,
+          dueDate: t.due_date,
+          inToday,
+          inWeek,
           taskId: t.id,
           bottleneckScore: bScore,
           unlocksCount: unlocksMap.get(t.id) || 0,
-          detailText: t.notes || (t.due_date ? `Due ${t.due_date.slice(0, 10)}` : "Active workspace task"),
+          detailText:
+            t.notes ||
+            (t.due_date ? `Due ${t.due_date.slice(0, 10)}` : "Active workspace task"),
         });
 
         const linkedMs = milestoneByTask.get(t.id);
@@ -592,14 +681,41 @@ export const KiteGraphView: React.FC<KiteGraphViewProps> = React.memo(
         edges: edges.filter((e) => nodeSet.has(e.from) && nodeSet.has(e.to)),
         topBottlenecks: nodes.filter((n) => topBottleneckIds.has(n.taskId || "")),
       };
-    }, [activeJourney, realTasks]);
+    }, [activeJourney, realTasks, scheduledTodayTaskIds, todayYmd]);
 
-    const activeRawGraph = mode === "concepts" ? conceptGraph : criticalGraph;
+    const activeRawGraph =
+      mode === "critical_path" ? criticalGraphRaw : conceptGraphRaw;
 
-    // Apply search + filters
-    const visibleNodes = useMemo(() => {
+    // Candidate targets for Exam Blast Radius mode
+    const blastTargets = useMemo(() => {
+      return conceptGraphRaw.nodes.filter(
+        (n) =>
+          n.kind === "course" ||
+          (n.kind === "note" && Boolean(n.dueDate)) ||
+          n.status === "weak"
+      );
+    }, [conceptGraphRaw.nodes]);
+
+    const resolvedBlastTargetId =
+      blastTargetId && conceptGraphRaw.nodes.some((n) => n.id === blastTargetId)
+        ? blastTargetId
+        : blastTargets[0]?.id || "";
+
+    const blastAnalysis = useMemo(() => {
+      if (mode !== "blast_radius" || !resolvedBlastTargetId) return null;
+      return computeBlastRadius(
+        resolvedBlastTargetId,
+        conceptGraphRaw.nodes,
+        conceptGraphRaw.edges
+      );
+    }, [mode, resolvedBlastTargetId, conceptGraphRaw.nodes, conceptGraphRaw.edges]);
+
+    // Filter nodes by Semantic Zoom + Search + Mode Filter
+    const filteredNodes = useMemo(() => {
       const q = searchQuery.trim().toLowerCase();
       return activeRawGraph.nodes.filter((n) => {
+        if (semanticZoom === "today" && !n.inToday) return false;
+        if (semanticZoom === "week" && !n.inWeek) return false;
         if (q) {
           const hay = `${n.label} ${n.subtitle || ""} ${n.detailText || ""}`.toLowerCase();
           if (!hay.includes(q)) return false;
@@ -608,13 +724,9 @@ export const KiteGraphView: React.FC<KiteGraphViewProps> = React.memo(
           if (conceptFilter === "weak") {
             return n.status === "weak" || n.status === "decaying";
           }
-          if (conceptFilter === "mastered") {
-            return n.status === "mastered";
-          }
-          if (conceptFilter === "notes") {
-            return n.kind === "note" || n.kind === "course";
-          }
-        } else {
+          if (conceptFilter === "mastered") return n.status === "mastered";
+          if (conceptFilter === "notes") return n.kind === "note" || n.kind === "course";
+        } else if (mode === "critical_path") {
           if (criticalFilter === "bottlenecks") {
             return n.status === "bottleneck" || n.kind === "milestone" || n.kind === "journey";
           }
@@ -629,15 +741,43 @@ export const KiteGraphView: React.FC<KiteGraphViewProps> = React.memo(
         }
         return true;
       });
-    }, [activeRawGraph.nodes, searchQuery, mode, conceptFilter, criticalFilter]);
+    }, [
+      activeRawGraph.nodes,
+      semanticZoom,
+      searchQuery,
+      mode,
+      conceptFilter,
+      criticalFilter,
+    ]);
+
+    const filteredEdges = useMemo(() => {
+      const idSet = new Set(filteredNodes.map((n) => n.id));
+      return activeRawGraph.edges.filter((e) => idSet.has(e.from) && idSet.has(e.to));
+    }, [activeRawGraph.edges, filteredNodes]);
+
+    // Run deterministic Force-Directed Domain Island Layout
+    const layoutResult = useMemo(
+      () =>
+        computeForceIslandLayout(filteredNodes, filteredEdges, {
+          width: 1000,
+          height: 640,
+          tierLayout: mode === "critical_path",
+        }),
+      [filteredNodes, filteredEdges, mode]
+    );
 
     const positionedNodes = useMemo(
       () =>
-        visibleNodes.map((n) => {
+        filteredNodes.map((n) => {
           const ov = dragPositions[n.id];
-          return ov ? { ...n, x: ov.x, y: ov.y } : n;
+          const computed = layoutResult.positions[n.id];
+          return {
+            ...n,
+            x: ov?.x ?? computed?.x ?? n.x,
+            y: ov?.y ?? computed?.y ?? n.y,
+          };
         }),
-      [visibleNodes, dragPositions]
+      [filteredNodes, dragPositions, layoutResult.positions]
     );
 
     const nodeById = useMemo(() => {
@@ -646,14 +786,15 @@ export const KiteGraphView: React.FC<KiteGraphViewProps> = React.memo(
       return map;
     }, [positionedNodes]);
 
-    const visibleEdges = useMemo(
-      () => activeRawGraph.edges.filter((e) => nodeById.has(e.from) && nodeById.has(e.to)),
-      [activeRawGraph.edges, nodeById]
-    );
-
     const selectedNode = selectedNodeId ? nodeById.get(selectedNodeId) || null : null;
 
-    // Reset selection when switching modes if node isn't in new graph
+    // 1-Hop Focus Halo on hover or selection
+    const activeFocusId = hoveredNodeId || selectedNodeId;
+    const focusHalo = useMemo(
+      () => getNeighborhoodSet(activeFocusId, filteredEdges),
+      [activeFocusId, filteredEdges]
+    );
+
     useEffect(() => {
       if (selectedNodeId && !nodeById.has(selectedNodeId)) {
         setSelectedNodeId(null);
@@ -666,13 +807,22 @@ export const KiteGraphView: React.FC<KiteGraphViewProps> = React.memo(
       setDragPositions({});
     };
 
+    const handleWheelZoom = (e: React.WheelEvent<SVGSVGElement>) => {
+      e.preventDefault();
+      const delta = e.deltaY < 0 ? 0.1 : -0.1;
+      setZoom((z) => Math.max(0.55, Math.min(2.2, Math.round((z + delta) * 100) / 100)));
+    };
+
     const handleSvgPointerMove = (e: React.PointerEvent<SVGSVGElement>) => {
       const d = dragRef.current;
       if (!d) return;
       const dx = (e.clientX - d.startX) / zoom;
       const dy = (e.clientY - d.startY) / zoom;
       if (d.kind === "pan") {
-        setPan({ x: d.origX + (e.clientX - d.startX), y: d.origY + (e.clientY - d.startY) });
+        setPan({
+          x: d.origX + (e.clientX - d.startX),
+          y: d.origY + (e.clientY - d.startY),
+        });
       } else if (d.kind === "node" && d.nodeId) {
         const nid = d.nodeId;
         setDragPositions((prev) => ({
@@ -692,12 +842,22 @@ export const KiteGraphView: React.FC<KiteGraphViewProps> = React.memo(
         : null;
 
     const hasAnyData =
-      mode === "concepts"
-        ? savedCourses.length > 0 || realTasks.length > 0
-        : realTasks.length > 0 || Boolean(activeJourney);
+      mode === "critical_path"
+        ? realTasks.length > 0 || Boolean(activeJourney)
+        : savedCourses.length > 0 || realTasks.length > 0;
 
     return (
       <div className="mx-auto w-full max-w-7xl py-3 sm:py-5 space-y-4">
+        <style>{`
+          @keyframes kiteEdgeFlow {
+            from { stroke-dashoffset: 24; }
+            to { stroke-dashoffset: 0; }
+          }
+          .kite-edge-flow {
+            animation: kiteEdgeFlow 1.4s linear infinite;
+          }
+        `}</style>
+
         {/* Top Command Header */}
         <div className="rounded-3xl border border-white/[0.08] bg-[#0b0d12]/85 backdrop-blur-2xl px-5 py-4 shadow-[inset_0_1px_0_0_rgba(255,255,255,0.05)] flex flex-wrap items-center justify-between gap-4">
           <div className="flex items-center gap-3">
@@ -708,57 +868,101 @@ export const KiteGraphView: React.FC<KiteGraphViewProps> = React.memo(
               <h1 className="text-lg sm:text-xl font-semibold text-white tracking-tight">
                 {mode === "concepts"
                   ? "Living Mastery & Concept Graph"
+                  : mode === "blast_radius"
+                  ? "Exam Blast Radius"
                   : "Critical-Path Dependency Map"}
               </h1>
               <p className="text-xs text-white/50">
                 {mode === "concepts"
-                  ? "Study concepts, forgetting-curve retention, and Flo notes connected in one interactive map"
+                  ? "Force-clustered Domain Islands with live forgetting-curve retention & cross-course bridges"
+                  : mode === "blast_radius"
+                  ? "Pick an exam or course to expose the exact weak prerequisites unlocking the most points"
                   : "Journey milestones & tasks mapped to highlight bottlenecks that unlock everything else"}
               </p>
             </div>
           </div>
 
-          {/* Dual Mode Switcher */}
-          <div className="inline-flex items-center gap-1 rounded-2xl border border-white/[0.08] bg-white/[0.03] p-1">
-            <button
-              type="button"
-              onClick={() => setMode("concepts")}
-              className={`inline-flex items-center gap-1.5 rounded-xl px-3.5 py-1.5 text-xs font-medium transition-all ${
-                mode === "concepts"
-                  ? "bg-primary text-black font-semibold shadow-sm"
-                  : "text-white/65 hover:text-white"
-              }`}
-            >
-              <GraduationCap className="w-3.5 h-3.5" />
-              <span>Concept &amp; Mastery</span>
-            </button>
-            <button
-              type="button"
-              onClick={() => setMode("critical_path")}
-              className={`inline-flex items-center gap-1.5 rounded-xl px-3.5 py-1.5 text-xs font-medium transition-all ${
-                mode === "critical_path"
-                  ? "bg-primary text-black font-semibold shadow-sm"
-                  : "text-white/65 hover:text-white"
-              }`}
-            >
-              <Compass className="w-3.5 h-3.5" />
-              <span>Critical Path</span>
-            </button>
+          {/* 3-Mode Switcher */}
+          <div className="inline-flex flex-wrap items-center gap-1 rounded-2xl border border-white/[0.08] bg-white/[0.03] p-1">
+            {(
+              [
+                { id: "concepts", label: "Concept Islands", icon: GraduationCap },
+                { id: "blast_radius", label: "Blast Radius", icon: Crosshair },
+                { id: "critical_path", label: "Critical Path", icon: Compass },
+              ] as const
+            ).map((m) => {
+              const Icon = m.icon;
+              const active = mode === m.id;
+              return (
+                <button
+                  key={m.id}
+                  type="button"
+                  onClick={() => {
+                    setMode(m.id);
+                    setDragPositions({});
+                  }}
+                  className={`inline-flex items-center gap-1.5 rounded-xl px-3.5 py-1.5 text-xs font-medium transition-all ${
+                    active
+                      ? "bg-primary text-black font-semibold shadow-sm"
+                      : "text-white/65 hover:text-white"
+                  }`}
+                >
+                  <Icon className="w-3.5 h-3.5" />
+                  <span>{m.label}</span>
+                </button>
+              );
+            })}
           </div>
         </div>
 
+        {/* Exam Blast Radius Target Selector Bar */}
+        {mode === "blast_radius" && blastTargets.length > 0 && (
+          <div className="rounded-2xl border border-rose-400/25 bg-rose-500/[0.06] px-4 py-3 flex flex-wrap items-center justify-between gap-3">
+            <div className="flex flex-wrap items-center gap-2.5 text-xs">
+              <Crosshair className="w-4 h-4 text-rose-300 shrink-0" />
+              <span className="font-semibold text-rose-100">
+                Blast Radius Target:
+              </span>
+              <select
+                value={resolvedBlastTargetId}
+                onChange={(e) => {
+                  setBlastTargetId(e.target.value);
+                  setSelectedNodeId(e.target.value);
+                }}
+                className="rounded-xl border border-white/15 bg-black/60 px-3 py-1 text-xs font-medium text-white focus:border-rose-400 focus:outline-none"
+              >
+                {blastTargets.map((t) => (
+                  <option key={t.id} value={t.id}>
+                    {t.label} {t.dueDate ? `(Due ${t.dueDate.slice(0, 10)})` : ""}
+                  </option>
+                ))}
+              </select>
+            </div>
+            {blastAnalysis && blastAnalysis.topLeverageFixes[0] && (
+              <div className="text-xs text-rose-100/90 flex items-center gap-2">
+                <span>
+                  #1 Fix:{" "}
+                  <strong>{blastAnalysis.topLeverageFixes[0].label}</strong> (
+                  {blastAnalysis.topLeverageFixes[0].retentionPct}% ·{" "}
+                  {blastAnalysis.topLeverageFixes[0].reason})
+                </span>
+              </div>
+            )}
+          </div>
+        )}
+
         {/* Critical-Path Bottleneck Spotlight Banner */}
-        {mode === "critical_path" && criticalGraph.topBottlenecks.length > 0 && (
+        {mode === "critical_path" && criticalGraphRaw.topBottlenecks.length > 0 && (
           <div className="rounded-2xl border border-orange-400/25 bg-orange-500/[0.07] px-4 py-3 flex flex-wrap items-center justify-between gap-3">
             <div className="flex items-center gap-2.5 text-xs">
               <Flame className="w-4 h-4 text-orange-300 shrink-0" />
               <span className="text-orange-100">
                 <strong className="font-semibold">Top Bottleneck Focus:</strong>{" "}
-                {criticalGraph.topBottlenecks.map((b) => b.label).join(" · ")}
+                {criticalGraphRaw.topBottlenecks.map((b) => b.label).join(" · ")}
               </span>
             </div>
             <div className="flex items-center gap-2">
-              {criticalGraph.topBottlenecks.map((bn) => (
+              {criticalGraphRaw.topBottlenecks.map((bn) => (
                 <button
                   key={bn.id}
                   type="button"
@@ -772,51 +976,93 @@ export const KiteGraphView: React.FC<KiteGraphViewProps> = React.memo(
           </div>
         )}
 
-        {/* Filter & Search Toolbar */}
+        {/* Semantic Zoom + Filter + Overlay + Search Toolbar */}
         <div className="flex flex-wrap items-center justify-between gap-3 px-1">
-          <div className="flex flex-wrap items-center gap-1.5">
-            {mode === "concepts"
-              ? (
-                  [
-                    { id: "all", label: "All Nodes" },
-                    { id: "weak", label: "Weak / Decaying" },
-                    { id: "mastered", label: "Mastered" },
-                    { id: "notes", label: "Flo Notes & Courses" },
-                  ] as const
-                ).map((f) => (
-                  <button
-                    key={f.id}
-                    type="button"
-                    onClick={() => setConceptFilter(f.id)}
-                    className={`rounded-xl border px-3 py-1 text-xs font-medium transition-colors ${
-                      conceptFilter === f.id
-                        ? "border-white/20 bg-white/[0.1] text-white"
-                        : "border-white/[0.07] bg-white/[0.02] text-white/55 hover:text-white"
-                    }`}
-                  >
-                    {f.label}
-                  </button>
-                ))
-              : (
-                  [
-                    { id: "all", label: "All Dependencies" },
-                    { id: "bottlenecks", label: "Bottlenecks & Milestones" },
-                    { id: "urgent", label: "Urgent / Due Soon" },
-                  ] as const
-                ).map((f) => (
-                  <button
-                    key={f.id}
-                    type="button"
-                    onClick={() => setCriticalFilter(f.id)}
-                    className={`rounded-xl border px-3 py-1 text-xs font-medium transition-colors ${
-                      criticalFilter === f.id
-                        ? "border-white/20 bg-white/[0.1] text-white"
-                        : "border-white/[0.07] bg-white/[0.02] text-white/55 hover:text-white"
-                    }`}
-                  >
-                    {f.label}
-                  </button>
-                ))}
+          <div className="flex flex-wrap items-center gap-2">
+            {/* 3-Level Semantic Zoom */}
+            <div className="inline-flex items-center gap-0.5 rounded-xl border border-white/[0.09] bg-[#0b0d12]/80 p-1">
+              {(
+                [
+                  { id: "today", label: "Today" },
+                  { id: "week", label: "This Week" },
+                  { id: "all", label: "All" },
+                ] as const
+              ).map((z) => (
+                <button
+                  key={z.id}
+                  type="button"
+                  onClick={() => setSemanticZoom(z.id)}
+                  className={`rounded-lg px-2.5 py-1 text-[11px] font-medium transition-colors ${
+                    semanticZoom === z.id
+                      ? "bg-white/[0.13] text-white font-semibold"
+                      : "text-white/50 hover:text-white"
+                  }`}
+                >
+                  {z.label}
+                </button>
+              ))}
+            </div>
+
+            {/* Mode-Specific Filters */}
+            {mode === "concepts" &&
+              (
+                [
+                  { id: "all", label: "All" },
+                  { id: "weak", label: "Weak / Decaying" },
+                  { id: "mastered", label: "Mastered" },
+                  { id: "notes", label: "Notes" },
+                ] as const
+              ).map((f) => (
+                <button
+                  key={f.id}
+                  type="button"
+                  onClick={() => setConceptFilter(f.id)}
+                  className={`rounded-xl border px-2.5 py-1 text-[11px] font-medium transition-colors ${
+                    conceptFilter === f.id
+                      ? "border-white/20 bg-white/[0.1] text-white"
+                      : "border-white/[0.07] bg-white/[0.02] text-white/55 hover:text-white"
+                  }`}
+                >
+                  {f.label}
+                </button>
+              ))}
+
+            {mode === "critical_path" &&
+              (
+                [
+                  { id: "all", label: "All" },
+                  { id: "bottlenecks", label: "Bottlenecks" },
+                  { id: "urgent", label: "Urgent" },
+                ] as const
+              ).map((f) => (
+                <button
+                  key={f.id}
+                  type="button"
+                  onClick={() => setCriticalFilter(f.id)}
+                  className={`rounded-xl border px-2.5 py-1 text-[11px] font-medium transition-colors ${
+                    criticalFilter === f.id
+                      ? "border-white/20 bg-white/[0.1] text-white"
+                      : "border-white/[0.07] bg-white/[0.02] text-white/55 hover:text-white"
+                  }`}
+                >
+                  {f.label}
+                </button>
+              ))}
+
+            {/* Time vs Mastery Overlay */}
+            <button
+              type="button"
+              onClick={() => setTimeOverlay((v) => !v)}
+              className={`inline-flex items-center gap-1.5 rounded-xl border px-2.5 py-1 text-[11px] font-medium transition-colors ${
+                timeOverlay
+                  ? "border-sky-400/45 bg-sky-500/15 text-sky-200"
+                  : "border-white/[0.07] bg-white/[0.02] text-white/55 hover:text-white"
+              }`}
+              title="Highlight neglected weak nodes vs over-reviewed green nodes"
+            >
+              <Activity className="w-3 h-3" />
+              <span>Time vs. Mastery</span>
+            </button>
           </div>
 
           <div className="flex items-center gap-2">
@@ -827,7 +1073,7 @@ export const KiteGraphView: React.FC<KiteGraphViewProps> = React.memo(
                 value={searchQuery}
                 onChange={(e) => setSearchQuery(e.target.value)}
                 placeholder="Filter nodes..."
-                className="w-40 bg-transparent text-xs text-white placeholder:text-white/35 focus:outline-none"
+                className="w-36 bg-transparent text-xs text-white placeholder:text-white/35 focus:outline-none"
               />
             </div>
 
@@ -845,7 +1091,7 @@ export const KiteGraphView: React.FC<KiteGraphViewProps> = React.memo(
               </span>
               <button
                 type="button"
-                onClick={() => setZoom((z) => Math.min(2, z + 0.15))}
+                onClick={() => setZoom((z) => Math.min(2.2, z + 0.15))}
                 className="rounded-lg p-1 text-white/65 hover:bg-white/10 hover:text-white"
                 title="Zoom in"
               >
@@ -865,210 +1111,354 @@ export const KiteGraphView: React.FC<KiteGraphViewProps> = React.memo(
 
         {/* Main Graph Canvas + Right Inspector */}
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-stretch">
-          <div className="lg:col-span-8 relative rounded-3xl border border-white/[0.08] bg-[#080a0f]/95 overflow-hidden min-h-[540px] shadow-[0_24px_64px_-24px_rgba(0,0,0,0.85),inset_0_1px_0_0_rgba(255,255,255,0.05)]">
+          <div className="lg:col-span-8 relative rounded-3xl border border-white/[0.08] bg-[#080a0f]/95 overflow-hidden min-h-[560px] shadow-[0_24px_64px_-24px_rgba(0,0,0,0.85),inset_0_1px_0_0_rgba(255,255,255,0.05)]">
             {!hasAnyData || positionedNodes.length === 0 ? (
-              <div className="h-[540px] flex flex-col items-center justify-center text-center p-8 space-y-4">
+              <div className="h-[560px] flex flex-col items-center justify-center text-center p-8 space-y-4">
                 <div className="flex h-12 w-12 items-center justify-center rounded-2xl border border-white/10 bg-white/[0.04]">
                   <Network className="w-6 h-6 text-primary" />
                 </div>
                 <div className="space-y-1 max-w-md">
                   <h3 className="text-base font-semibold text-white">
-                    {mode === "concepts"
-                      ? "Your Concept & Mastery Graph builds automatically"
-                      : "Your Critical-Path Map links Journey milestones & Tasks"}
+                    {semanticZoom !== "all"
+                      ? `No nodes match the "${semanticZoom}" horizon`
+                      : "Your Interactive Knowledge Map builds automatically"}
                   </h3>
                   <p className="text-xs text-white/50 leading-relaxed">
-                    {mode === "concepts"
-                      ? "Start a syllabus in my flo or add notes to tasks, and every concept will appear here colored by live quiz mastery and decay."
-                      : "Add tasks or create a Journey roadmap to visualize which 1–2 tasks unlock the rest of your goals."}
+                    {semanticZoom !== "all"
+                      ? "Switch Semantic Zoom back to All to see your entire course & milestone universe."
+                      : "Start a syllabus in my flo, add task notes, or build a Journey roadmap to see Domain Islands and Blast Radius paths here."}
                   </p>
                 </div>
                 <div className="flex items-center gap-2">
-                  <button
-                    type="button"
-                    onClick={() => onSelectTab("study")}
-                    className="inline-flex items-center gap-1.5 rounded-xl bg-primary px-4 py-2 text-xs font-semibold text-black hover:brightness-110"
-                  >
-                    <Sparkles className="w-3.5 h-3.5" />
-                    <span>Open my flo</span>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => onSelectTab("journey")}
-                    className="inline-flex items-center gap-1.5 rounded-xl border border-white/12 bg-white/[0.04] px-4 py-2 text-xs font-medium text-white hover:bg-white/10"
-                  >
-                    <Compass className="w-3.5 h-3.5 text-primary" />
-                    <span>Open my journey</span>
-                  </button>
+                  {semanticZoom !== "all" ? (
+                    <button
+                      type="button"
+                      onClick={() => setSemanticZoom("all")}
+                      className="rounded-xl bg-primary px-4 py-2 text-xs font-semibold text-black"
+                    >
+                      Show All Nodes
+                    </button>
+                  ) : (
+                    <>
+                      <button
+                        type="button"
+                        onClick={() => onSelectTab("study")}
+                        className="inline-flex items-center gap-1.5 rounded-xl bg-primary px-4 py-2 text-xs font-semibold text-black hover:brightness-110"
+                      >
+                        <Sparkles className="w-3.5 h-3.5" />
+                        <span>Open my flo</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => onSelectTab("journey")}
+                        className="inline-flex items-center gap-1.5 rounded-xl border border-white/12 bg-white/[0.04] px-4 py-2 text-xs font-medium text-white hover:bg-white/10"
+                      >
+                        <Compass className="w-3.5 h-3.5 text-primary" />
+                        <span>Open my journey</span>
+                      </button>
+                    </>
+                  )}
                 </div>
               </div>
             ) : (
-              <svg
-                viewBox="0 0 1000 640"
-                className="w-full h-[540px] cursor-grab active:cursor-grabbing select-none"
-                onPointerDown={(e) => {
-                  if (e.target === e.currentTarget) {
-                    dragRef.current = {
-                      kind: "pan",
-                      startX: e.clientX,
-                      startY: e.clientY,
-                      origX: pan.x,
-                      origY: pan.y,
-                    };
-                  }
-                }}
-                onPointerMove={handleSvgPointerMove}
-                onPointerUp={handleSvgPointerUp}
-                onPointerLeave={handleSvgPointerUp}
-              >
-                <defs>
-                  <pattern
-                    id="kite-graph-grid"
-                    width="28"
-                    height="28"
-                    patternUnits="userSpaceOnUse"
-                  >
-                    <circle cx="1.5" cy="1.5" r="1" fill="rgba(255,255,255,0.06)" />
-                  </pattern>
-                  <marker
-                    id="kite-arrow"
-                    viewBox="0 0 10 10"
-                    refX="8"
-                    refY="5"
-                    markerWidth="6"
-                    markerHeight="6"
-                    orient="auto-start-reverse"
-                  >
-                    <path d="M 0 1.5 L 8 5 L 0 8.5 z" fill="rgba(255,255,255,0.35)" />
-                  </marker>
-                </defs>
-
-                <rect width="1000" height="640" fill="url(#kite-graph-grid)" />
-
-                <g
-                  transform={`translate(${pan.x + 500 * (1 - zoom)}, ${
-                    pan.y + 320 * (1 - zoom)
-                  }) scale(${zoom})`}
+              <>
+                <svg
+                  viewBox="0 0 1000 640"
+                  className="w-full h-[560px] cursor-grab active:cursor-grabbing select-none"
+                  onWheel={handleWheelZoom}
+                  onPointerDown={(e) => {
+                    if (e.target === e.currentTarget) {
+                      setSelectedNodeId(null);
+                      dragRef.current = {
+                        kind: "pan",
+                        startX: e.clientX,
+                        startY: e.clientY,
+                        origX: pan.x,
+                        origY: pan.y,
+                      };
+                    }
+                  }}
+                  onPointerMove={handleSvgPointerMove}
+                  onPointerUp={handleSvgPointerUp}
+                  onPointerLeave={() => {
+                    handleSvgPointerUp();
+                    setHoveredNodeId(null);
+                  }}
                 >
-                  {/* Edges */}
-                  {visibleEdges.map((edge) => {
-                    const a = nodeById.get(edge.from);
-                    const b = nodeById.get(edge.to);
-                    if (!a || !b) return null;
-                    const highlighted =
-                      selectedNodeId &&
-                      (edge.from === selectedNodeId || edge.to === selectedNodeId);
-                    const stroke =
-                      edge.kind === "blocker"
+                  <defs>
+                    <pattern
+                      id="kite-graph-grid-v2"
+                      width="28"
+                      height="28"
+                      patternUnits="userSpaceOnUse"
+                    >
+                      <circle cx="1.5" cy="1.5" r="1" fill="rgba(255,255,255,0.055)" />
+                    </pattern>
+                    <marker
+                      id="kite-arrow-v2"
+                      viewBox="0 0 10 10"
+                      refX="8"
+                      refY="5"
+                      markerWidth="5.5"
+                      markerHeight="5.5"
+                      orient="auto-start-reverse"
+                    >
+                      <path d="M 0 1.5 L 8 5 L 0 8.5 z" fill="rgba(255,255,255,0.38)" />
+                    </marker>
+                  </defs>
+
+                  <rect width="1000" height="640" fill="url(#kite-graph-grid-v2)" />
+
+                  <g
+                    transform={`translate(${pan.x + 500 * (1 - zoom)}, ${
+                      pan.y + 320 * (1 - zoom)
+                    }) scale(${zoom})`}
+                  >
+                    {/* Soft Domain Island Hulls */}
+                    {layoutResult.hulls.map((hull) => (
+                      <g key={hull.clusterId}>
+                        <ellipse
+                          cx={hull.cx}
+                          cy={hull.cy}
+                          rx={hull.rx}
+                          ry={hull.ry}
+                          fill="rgba(255, 255, 255, 0.018)"
+                          stroke="rgba(255, 255, 255, 0.075)"
+                          strokeWidth="1"
+                          strokeDasharray="4 6"
+                        />
+                        <text
+                          x={hull.cx}
+                          y={hull.cy - hull.ry + 16}
+                          textAnchor="middle"
+                          fill="rgba(255,255,255,0.32)"
+                          fontSize="9"
+                          fontFamily="monospace"
+                          letterSpacing="1.6"
+                        >
+                          {hull.label.toUpperCase()}
+                        </text>
+                      </g>
+                    ))}
+
+                    {/* Curved Bezier Edges */}
+                    {filteredEdges.map((edge) => {
+                      const a = nodeById.get(edge.from);
+                      const b = nodeById.get(edge.to);
+                      if (!a || !b) return null;
+
+                      const inBlast = Boolean(blastAnalysis?.affectedEdgeIds.has(edge.id));
+                      const inHalo = !activeFocusId || focusHalo.edgeIds.has(edge.id);
+                      const isFlow = inBlast || edge.kind === "blocker";
+
+                      const stroke = inBlast
+                        ? "#fb7185"
+                        : edge.kind === "blocker"
                         ? "#fb923c"
                         : edge.kind === "bridge"
                         ? "rgba(56, 189, 248, 0.45)"
-                        : highlighted
-                        ? "rgba(255,255,255,0.6)"
-                        : "rgba(255,255,255,0.16)";
-                    return (
-                      <line
-                        key={edge.id}
-                        x1={a.x}
-                        y1={a.y}
-                        x2={b.x}
-                        y2={b.y}
-                        stroke={stroke}
-                        strokeWidth={highlighted || edge.kind === "blocker" ? 2 : 1.2}
-                        strokeDasharray={edge.kind === "bridge" ? "4 4" : undefined}
-                        markerEnd={
-                          edge.kind === "prereq" || edge.kind === "blocker" || edge.kind === "milestone"
-                            ? "url(#kite-arrow)"
-                            : undefined
+                        : inHalo && activeFocusId
+                        ? "rgba(255,255,255,0.62)"
+                        : "rgba(255,255,255,0.17)";
+
+                      const opacity =
+                        mode === "blast_radius" && blastAnalysis
+                          ? inBlast
+                            ? 0.95
+                            : 0.1
+                          : activeFocusId
+                          ? inHalo
+                            ? 0.92
+                            : 0.12
+                          : 0.85;
+
+                      const dPath = buildCurvedEdgePath(
+                        a.x,
+                        a.y,
+                        b.x,
+                        b.y,
+                        edge.kind === "bridge" ? 0.18 : 0.11
+                      );
+
+                      return (
+                        <path
+                          key={edge.id}
+                          d={dPath}
+                          fill="none"
+                          stroke={stroke}
+                          strokeOpacity={opacity}
+                          strokeWidth={isFlow ? 2.2 : inHalo && activeFocusId ? 1.8 : 1.15}
+                          strokeDasharray={
+                            isFlow ? "6 4" : edge.kind === "bridge" ? "4 4" : undefined
+                          }
+                          className={isFlow ? "kite-edge-flow transition-opacity duration-200" : "transition-opacity duration-200"}
+                          markerEnd={
+                            edge.kind === "prereq" ||
+                            edge.kind === "blocker" ||
+                            edge.kind === "milestone"
+                              ? "url(#kite-arrow-v2)"
+                              : undefined
+                          }
+                        />
+                      );
+                    })}
+
+                    {/* Nodes */}
+                    {positionedNodes.map((node) => {
+                      const st = STATUS_STYLE[node.status];
+                      const isSelected = selectedNodeId === node.id;
+                      const inBlast = Boolean(blastAnalysis?.affectedNodeIds.has(node.id));
+                      const isBlastTarget = blastAnalysis?.targetId === node.id;
+                      const inHalo = !activeFocusId || focusHalo.nodeIds.has(node.id);
+
+                      const opacity =
+                        mode === "blast_radius" && blastAnalysis
+                          ? inBlast
+                            ? 1
+                            : 0.18
+                          : activeFocusId
+                          ? inHalo
+                            ? 1
+                            : 0.2
+                          : 1;
+
+                      const isNeglectedHighImpact =
+                        timeOverlay &&
+                        (node.status === "weak" || node.status === "bottleneck") &&
+                        (node.reviewCount || 0) <= 1;
+
+                      const shortLabel =
+                        node.label.length > 22
+                          ? `${node.label.slice(0, 20)}…`
+                          : node.label;
+
+                      return (
+                        <g
+                          key={node.id}
+                          transform={`translate(${node.x}, ${node.y})`}
+                          style={{ opacity, transition: "opacity 180ms ease" }}
+                          className="cursor-pointer"
+                          onMouseEnter={() => setHoveredNodeId(node.id)}
+                          onMouseLeave={() => setHoveredNodeId((prev) => (prev === node.id ? null : prev))}
+                          onPointerDown={(e) => {
+                            e.stopPropagation();
+                            setSelectedNodeId(node.id);
+                            dragRef.current = {
+                              kind: "node",
+                              nodeId: node.id,
+                              startX: e.clientX,
+                              startY: e.clientY,
+                              origX: node.x,
+                              origY: node.y,
+                            };
+                          }}
+                        >
+                          {(isSelected ||
+                            isBlastTarget ||
+                            isNeglectedHighImpact ||
+                            node.status === "bottleneck" ||
+                            node.status === "weak") && (
+                            <circle
+                              r={node.radius + (isBlastTarget || isNeglectedHighImpact ? 10 : 7)}
+                              fill="transparent"
+                              stroke={
+                                isBlastTarget
+                                  ? "#fb7185"
+                                  : isNeglectedHighImpact
+                                  ? "#38bdf8"
+                                  : st.glow
+                              }
+                              strokeWidth={isSelected || isBlastTarget ? 2.4 : 1.5}
+                              strokeDasharray={isNeglectedHighImpact ? "3 3" : undefined}
+                            />
+                          )}
+                          <circle
+                            r={node.radius}
+                            fill={st.fill}
+                            stroke={isBlastTarget ? "#fb7185" : st.stroke}
+                            strokeWidth={isSelected || isBlastTarget ? 2.5 : 1.5}
+                          />
+                          {typeof node.retentionPct === "number" && (
+                            <text
+                              textAnchor="middle"
+                              dy="0.35em"
+                              fill="#ffffff"
+                              fontSize="9.5"
+                              fontFamily="monospace"
+                              fontWeight="600"
+                            >
+                              {node.retentionPct}%
+                            </text>
+                          )}
+                          {node.kind === "task" &&
+                          node.unlocksCount &&
+                          node.unlocksCount > 0 ? (
+                            <text
+                              textAnchor="middle"
+                              dy="0.35em"
+                              fill="#ffffff"
+                              fontSize="10"
+                              fontFamily="monospace"
+                              fontWeight="700"
+                            >
+                              +{node.unlocksCount}
+                            </text>
+                          ) : null}
+                          <text
+                            y={node.radius + 14}
+                            textAnchor="middle"
+                            fill={isSelected ? "#ffffff" : "rgba(255,255,255,0.82)"}
+                            fontSize="10.5"
+                            fontWeight={isSelected ? "600" : "500"}
+                          >
+                            {shortLabel}
+                          </text>
+                        </g>
+                      );
+                    })}
+                  </g>
+                </svg>
+
+                {/* Floating Bottom-Left Mini-Map */}
+                <div className="hidden sm:block absolute bottom-12 left-3.5 w-[148px] h-[94px] rounded-2xl border border-white/[0.1] bg-[#0b0d12]/85 backdrop-blur-xl p-1.5 shadow-xl pointer-events-none">
+                  <svg viewBox="0 0 1000 640" className="w-full h-full">
+                    {filteredEdges.map((edge) => {
+                      const a = nodeById.get(edge.from);
+                      const b = nodeById.get(edge.to);
+                      if (!a || !b) return null;
+                      return (
+                        <line
+                          key={`mm-${edge.id}`}
+                          x1={a.x}
+                          y1={a.y}
+                          x2={b.x}
+                          y2={b.y}
+                          stroke="rgba(255,255,255,0.16)"
+                          strokeWidth="6"
+                        />
+                      );
+                    })}
+                    {positionedNodes.map((n) => (
+                      <circle
+                        key={`mmn-${n.id}`}
+                        cx={n.x}
+                        cy={n.y}
+                        r={selectedNodeId === n.id ? 26 : 16}
+                        fill={
+                          selectedNodeId === n.id
+                            ? "#ffffff"
+                            : STATUS_STYLE[n.status].stroke
                         }
                       />
-                    );
-                  })}
-
-                  {/* Nodes */}
-                  {positionedNodes.map((node) => {
-                    const st = STATUS_STYLE[node.status];
-                    const isSelected = selectedNodeId === node.id;
-                    const shortLabel =
-                      node.label.length > 22
-                        ? `${node.label.slice(0, 20)}…`
-                        : node.label;
-
-                    return (
-                      <g
-                        key={node.id}
-                        transform={`translate(${node.x}, ${node.y})`}
-                        className="cursor-pointer"
-                        onPointerDown={(e) => {
-                          e.stopPropagation();
-                          setSelectedNodeId(node.id);
-                          dragRef.current = {
-                            kind: "node",
-                            nodeId: node.id,
-                            startX: e.clientX,
-                            startY: e.clientY,
-                            origX: node.x,
-                            origY: node.y,
-                          };
-                        }}
-                      >
-                        {(isSelected || node.status === "bottleneck" || node.status === "weak") && (
-                          <circle
-                            r={node.radius + 7}
-                            fill="transparent"
-                            stroke={st.glow}
-                            strokeWidth={isSelected ? 2.5 : 1.5}
-                          />
-                        )}
-                        <circle
-                          r={node.radius}
-                          fill={st.fill}
-                          stroke={st.stroke}
-                          strokeWidth={isSelected ? 2.5 : 1.5}
-                        />
-                        {typeof node.retentionPct === "number" && (
-                          <text
-                            textAnchor="middle"
-                            dy="0.35em"
-                            fill="#ffffff"
-                            fontSize="9.5"
-                            fontFamily="monospace"
-                            fontWeight="600"
-                          >
-                            {node.retentionPct}%
-                          </text>
-                        )}
-                        {node.kind === "task" && node.unlocksCount && node.unlocksCount > 0 ? (
-                          <text
-                            textAnchor="middle"
-                            dy="0.35em"
-                            fill="#ffffff"
-                            fontSize="10"
-                            fontFamily="monospace"
-                            fontWeight="700"
-                          >
-                            +{node.unlocksCount}
-                          </text>
-                        ) : null}
-                        <text
-                          y={node.radius + 14}
-                          textAnchor="middle"
-                          fill={isSelected ? "#ffffff" : "rgba(255,255,255,0.78)"}
-                          fontSize="10.5"
-                          fontWeight={isSelected ? "600" : "500"}
-                        >
-                          {shortLabel}
-                        </text>
-                      </g>
-                    );
-                  })}
-                </g>
-              </svg>
+                    ))}
+                  </svg>
+                </div>
+              </>
             )}
 
             {/* Legend */}
             <div className="border-t border-white/[0.06] bg-black/40 px-4 py-2.5 flex flex-wrap items-center gap-4 text-[11px] text-white/60">
-              {mode === "concepts" ? (
+              {mode !== "critical_path" ? (
                 <>
                   <span className="inline-flex items-center gap-1.5">
                     <span className="h-2.5 w-2.5 rounded-full bg-emerald-400" />
@@ -1076,26 +1466,26 @@ export const KiteGraphView: React.FC<KiteGraphViewProps> = React.memo(
                   </span>
                   <span className="inline-flex items-center gap-1.5">
                     <span className="h-2.5 w-2.5 rounded-full bg-amber-400" />
-                    Rusty / Decaying
+                    Decaying
                   </span>
                   <span className="inline-flex items-center gap-1.5">
                     <span className="h-2.5 w-2.5 rounded-full bg-rose-400" />
-                    Missed in Quiz
+                    Weak / Missed
                   </span>
                   <span className="inline-flex items-center gap-1.5">
                     <span className="h-2.5 w-2.5 rounded-full bg-sky-400" />
-                    Flo Note / Course
+                    Flo Note
                   </span>
                 </>
               ) : (
                 <>
                   <span className="inline-flex items-center gap-1.5">
                     <span className="h-2.5 w-2.5 rounded-full bg-orange-400" />
-                    Bottleneck Blocker
+                    Bottleneck
                   </span>
                   <span className="inline-flex items-center gap-1.5">
                     <span className="h-2.5 w-2.5 rounded-full bg-violet-400" />
-                    Journey Milestone
+                    Milestone
                   </span>
                   <span className="inline-flex items-center gap-1.5">
                     <span className="h-2.5 w-2.5 rounded-full bg-emerald-400" />
@@ -1104,14 +1494,93 @@ export const KiteGraphView: React.FC<KiteGraphViewProps> = React.memo(
                 </>
               )}
               <span className="ml-auto text-white/35 hidden sm:inline">
-                Drag nodes to rearrange · Drag background to pan
+                Scroll to zoom · Hover for 1-hop Focus Halo · Drag nodes
               </span>
             </div>
           </div>
 
           {/* Right Inspector Panel */}
           <aside className="lg:col-span-4 rounded-3xl border border-white/[0.08] bg-[#0b0d12]/85 backdrop-blur-2xl p-5 sm:p-6 shadow-[inset_0_1px_0_0_rgba(255,255,255,0.05)] flex flex-col justify-between gap-5">
-            {!selectedNode ? (
+            {mode === "blast_radius" && blastAnalysis && !selectedNode ? (
+              <div className="space-y-4">
+                <div className="border-b border-white/[0.07] pb-3 space-y-1">
+                  <div className="text-[10.5px] font-mono uppercase tracking-[0.14em] text-rose-300">
+                    Highest-Leverage Study Order
+                  </div>
+                  <h3 className="text-base font-semibold text-white">
+                    Impact × Weakness Ranking
+                  </h3>
+                  <p className="text-xs text-white/50">
+                    Fix these upstream concepts first to unlock the biggest score jump on your target.
+                  </p>
+                </div>
+
+                <div className="space-y-2.5">
+                  {blastAnalysis.topLeverageFixes.length === 0 ? (
+                    <p className="text-xs text-white/50">
+                      All upstream prerequisites for this target look solid!
+                    </p>
+                  ) : (
+                    blastAnalysis.topLeverageFixes.map((fix, idx) => {
+                      const fixNode = nodeById.get(fix.nodeId);
+                      return (
+                        <div
+                          key={fix.nodeId}
+                          className="rounded-2xl border border-white/[0.08] bg-white/[0.025] p-3.5 space-y-2"
+                        >
+                          <div className="flex items-start justify-between gap-2">
+                            <div className="min-w-0">
+                              <div className="text-xs font-semibold text-white truncate">
+                                {idx + 1}. {renderStudyTitle(fix.label)}
+                              </div>
+                              <div className="text-[11px] text-white/50">
+                                {fix.reason}
+                              </div>
+                            </div>
+                            <span className="font-mono tabular-nums text-[11px] font-semibold text-rose-300 shrink-0">
+                              {fix.retentionPct}%
+                            </span>
+                          </div>
+                          <div className="flex items-center gap-2">
+                            {fixNode?.courseId && (
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  onJumpToStudy({
+                                    courseId: fixNode.courseId!,
+                                    subtopicId: fixNode.subtopicId,
+                                    mode: "learn",
+                                    nonce: Date.now(),
+                                  })
+                                }
+                                className="inline-flex items-center gap-1 rounded-lg bg-primary px-2.5 py-1 text-[11px] font-semibold text-black hover:brightness-110"
+                              >
+                                <Zap className="w-3 h-3" />
+                                <span>Drill Now</span>
+                              </button>
+                            )}
+                            <button
+                              type="button"
+                              onClick={() =>
+                                onScheduleBlock(
+                                  `Blast Fix: ${fix.label}`,
+                                  20,
+                                  fixNode?.taskId
+                                )
+                              }
+                              className="inline-flex items-center gap-1 rounded-lg border border-white/12 bg-white/[0.04] hover:bg-white/10 px-2.5 py-1 text-[11px] text-white/80"
+                            >
+                              <CalendarPlus className="w-3 h-3 text-primary" />
+                              <span>+20m My Day</span>
+                            </button>
+                          </div>
+                        </div>
+                      );
+                    })
+                  )}
+                </div>
+              </div>
+            ) : !selectedNode ? (
               <div className="my-auto text-center py-10 space-y-3">
                 <Target className="w-8 h-8 text-primary/70 mx-auto" />
                 <div className="space-y-1">
@@ -1119,9 +1588,7 @@ export const KiteGraphView: React.FC<KiteGraphViewProps> = React.memo(
                     Click any node to take action
                   </h3>
                   <p className="text-xs text-white/50 leading-relaxed">
-                    {mode === "concepts"
-                      ? "Inspect mastery & retention curves, drill weak concepts immediately in Flo, open task notes, or drop a 20m review into My Day."
-                      : "Inspect blocker chains, focus a bottleneck task in My View, schedule it into My Day, or link dependencies."}
+                    Hover any node for an Obsidian-style 1-hop Focus Halo, or click to drill weak concepts, open task notes, or link blockers.
                   </p>
                 </div>
               </div>
@@ -1159,7 +1626,6 @@ export const KiteGraphView: React.FC<KiteGraphViewProps> = React.memo(
                   </div>
                 )}
 
-                {/* Snapshot Preview if task has one */}
                 {selectedTask &&
                   workspaceConfig.taskSnapshots?.[selectedTask.id] && (
                     <div className="rounded-2xl border border-primary/25 bg-primary/[0.06] p-3.5 space-y-2">
@@ -1182,7 +1648,6 @@ export const KiteGraphView: React.FC<KiteGraphViewProps> = React.memo(
                     </div>
                   )}
 
-                {/* Actionable Controls */}
                 <div className="space-y-2">
                   {selectedNode.courseId && (
                     <>
@@ -1212,13 +1677,13 @@ export const KiteGraphView: React.FC<KiteGraphViewProps> = React.memo(
 
                       <button
                         type="button"
-                        onClick={() => {
+                        onClick={() =>
                           onScheduleBlock(
                             `Review: ${selectedNode.label}`,
                             20,
                             selectedNode.taskId
-                          );
-                        }}
+                          )
+                        }
                         className="w-full flex items-center justify-between rounded-xl border border-white/12 bg-white/[0.04] hover:bg-white/[0.08] px-4 py-2.5 text-xs font-medium text-white transition-colors"
                       >
                         <span className="inline-flex items-center gap-2">
@@ -1290,7 +1755,6 @@ export const KiteGraphView: React.FC<KiteGraphViewProps> = React.memo(
                         </button>
                       )}
 
-                      {/* Link Milestone & Blocker Controls */}
                       <div className="pt-3 border-t border-white/[0.07] space-y-2.5">
                         <div className="text-[10.5px] font-mono uppercase tracking-wider text-white/45 flex items-center gap-1.5">
                           <Link2 className="w-3 h-3 text-primary" />
@@ -1304,8 +1768,10 @@ export const KiteGraphView: React.FC<KiteGraphViewProps> = React.memo(
                             </label>
                             <select
                               value={
-                                typeof selectedTask.custom_properties?.linkedMilestoneId === "string"
-                                  ? selectedTask.custom_properties.linkedMilestoneId
+                                typeof selectedTask.custom_properties
+                                  ?.linkedMilestoneId === "string"
+                                  ? selectedTask.custom_properties
+                                      .linkedMilestoneId
                                   : ""
                               }
                               onChange={(e) => {
@@ -1335,8 +1801,13 @@ export const KiteGraphView: React.FC<KiteGraphViewProps> = React.memo(
                           </label>
                           <select
                             value={
-                              Array.isArray(selectedTask.custom_properties?.blockedByTaskIds)
-                                ? String(selectedTask.custom_properties.blockedByTaskIds[0] || "")
+                              Array.isArray(
+                                selectedTask.custom_properties?.blockedByTaskIds
+                              )
+                                ? String(
+                                    selectedTask.custom_properties
+                                      .blockedByTaskIds[0] || ""
+                                  )
                                 : ""
                             }
                             onChange={(e) => {
@@ -1384,7 +1855,7 @@ export const KiteGraphView: React.FC<KiteGraphViewProps> = React.memo(
 
             <div className="border-t border-white/[0.06] pt-3 flex items-center justify-between text-[11px] text-white/40 font-mono tabular-nums">
               <span>{positionedNodes.length} nodes</span>
-              <span>{visibleEdges.length} connections</span>
+              <span>{filteredEdges.length} connections</span>
             </div>
           </aside>
         </div>
