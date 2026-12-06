@@ -21,12 +21,102 @@ function renderLatexToHtml(latex: string, displayMode: boolean): string {
 }
 
 /**
+ * Repairs control characters produced when an LLM outputs single-backslash LaTeX
+ * inside JSON strings (e.g. "\begin" -> backspace + "egin", "\frac" -> form-feed + "rac").
+ */
+function repairJsonBrokenLatex(str: string): string {
+  return str
+    .replace(/\u0008(egin|matrix|ar|eta|ig|inom|oldsymbol|oxed|ullet)\b/g, "\\b$1")
+    .replace(/\u000c(rac|orall)\b/g, "\\f$1")
+    .replace(/\u000d(ight|ho|angle|ceil|floor)\b/g, "\\r$1")
+    .replace(/\u0009(ext|imes|heta|au|an|o|riangle|ilde|op|herefore)\b/g, "\\t$1");
+}
+
+const STRONG_LATEX_CMD_RE =
+  /\\(?:begin\{|end\{|left[\s\\(\[{|.]|right[\s\\)\]}|.]|middle[\s\\|.]|frac\{|dfrac\{|tfrac\{|sqrt[\[{]|mathbb\{|mathbf\{|mathcal\{|mathrm\{|text\{|vec\{|hat\{|bar\{|overline\{|underline\{|sum\b|prod\b|int\b|lim\b|cdot\b|times\b|leq?\b|geq?\b|neq?\b|approx\b|equiv\b|in\b|notin\b|subset(?:eq)?\b|cup\b|cap\b|emptyset\b|infty\b|partial\b|nabla\b|pm\b|mp\b|rightarrow\b|leftarrow\b|Rightarrow\b|Leftarrow\b|leftrightarrow\b|mapsto\b|alpha\b|beta\b|gamma\b|delta\b|epsilon\b|varepsilon\b|lambda\b|theta\b|mu\b|pi\b|sigma\b|phi\b|omega\b|Delta\b|Sigma\b|Omega\b|det\b|dim\b|ker\b|span\b|perp\b|parallel\b)/;
+
+/**
+ * Automatically wraps bare (un-delimited) LaTeX expressions in `$...$` so options like
+ * `H = \left\{ \begin{bmatrix} x \\ y \end{bmatrix} \middle| x + y = 0 \right\}`
+ * ALWAYS render cleanly via KaTeX even if an LLM omits `$ ... $` delimiters.
+ */
+function autoWrapBareLatexSegment(segment: string): string {
+  if (!segment || !STRONG_LATEX_CMD_RE.test(segment)) return segment;
+
+  const trimmed = segment.trim();
+
+  // Case 1: Whole segment is a math expression (e.g. MCQ option or standalone equation)
+  // Check that it doesn't contain long stretches of plain English prose (4+ consecutive 4+ letter words).
+  const withoutLatexCmds = trimmed
+    .replace(/\\(?:begin|end)\{[^}]+\}/g, " ")
+    .replace(/\\[a-zA-Z]+/g, " ");
+  const hasProseRun = /\b[A-Za-z]{4,}\s+[A-Za-z]{4,}\s+[A-Za-z]{4,}\s+[A-Za-z]{4,}\b/.test(
+    withoutLatexCmds
+  );
+  if (!hasProseRun && trimmed.length <= 420) {
+    const leadWs = segment.slice(0, segment.indexOf(trimmed));
+    const trailWs = segment.slice(segment.indexOf(trimmed) + trimmed.length);
+    return `${leadWs}$${trimmed}$${trailWs}`;
+  }
+
+  // Case 2: Mixed English prose + bare LaTeX fragments
+  let out = segment;
+
+  // 2a. Wrap optional LHS + \left ... \right spans (handles nested \begin{...}...\end{...})
+  out = out.replace(
+    /(?:[A-Za-z](?:_[A-Za-z0-9{}]+)?\s*=\s*)?\\left[\s\\(\[{|.][\s\S]+?\\right[\s\\)\]}|.]/g,
+    (m) => `$${m.trim()}$`
+  );
+
+  // 2b. Wrap any remaining standalone \begin{env}...\end{env} not already inside $...$
+  const protectAndReplace = (
+    input: string,
+    re: RegExp,
+    replacer: (m: string) => string
+  ): string => {
+    const chunks = input.split(/(\$[^$]+\$)/g);
+    return chunks
+      .map((chunk, i) => (i % 2 === 1 ? chunk : chunk.replace(re, replacer)))
+      .join("");
+  };
+
+  out = protectAndReplace(
+    out,
+    /(?:[A-Za-z](?:_[A-Za-z0-9{}]+)?\s*=\s*)?\\begin\{([a-zA-Z*]+)\}[\s\S]+?\\end\{\1\}/g,
+    (m) => `$${m.trim()}$`
+  );
+
+  // 2c. Wrap common bare inline commands with arguments (e.g. \mathbb{R}^2, \frac{a}{b}, \sqrt{x}, \vec{v}, \lambda_1)
+  out = protectAndReplace(
+    out,
+    /\\(?:(?:d|t)?frac\{[^{}]+\}\{[^{}]+\}|(?:mathbb|mathbf|mathcal|mathrm|vec|hat|bar|sqrt)\{[^{}]+\}(?:[\^_](?:\{[^{}]+\}|[A-Za-z0-9]))*|(?:alpha|beta|gamma|delta|epsilon|varepsilon|lambda|theta|mu|pi|sigma|phi|omega|Delta|Sigma|Omega|infty)(?:[\^_](?:\{[^{}]+\}|[A-Za-z0-9]))*|(?:leq?|geq?|neq?|approx|equiv|in|notin|subset(?:eq)?|rightarrow|leftarrow|Rightarrow|mapsto|cdot|times|pm|mp)\b)/g,
+    (m) => `$${m}$`
+  );
+
+  return out;
+}
+
+function normalizeBareLatex(raw: string): string {
+  const repaired = repairJsonBrokenLatex(raw);
+  if (!repaired.includes("\\")) return repaired;
+
+  // Split by already-delimited math or code spans so we only inspect plain text segments
+  const delimitedRe =
+    /(\$\$[\s\S]+?\$\$|\\\[[\s\S]+?\\\]|\\\([\s\S]+?\\\)|\$(?:[^$\n]|\n(?!\n))+\$|`[^`]+`)/g;
+  const parts = repaired.split(delimitedRe);
+  return parts
+    .map((part, idx) => (idx % 2 === 1 ? part : autoWrapBareLatexSegment(part)))
+    .join("");
+}
+
+/**
  * Coerces unknown input cleanly and closes or strips any dangling odd `$` math token
  * (e.g. from older truncated quiz labels like "Quiz 1: $G_1 \ri...").
  */
 export function sanitizeBrokenTitleMath(raw: unknown): string {
-  const str = typeof raw === "string" ? raw : raw == null ? "" : String(raw);
-  if (!str) return "";
+  const str0 = typeof raw === "string" ? raw : raw == null ? "" : String(raw);
+  if (!str0) return "";
+  const str = repairJsonBrokenLatex(str0);
   // Count unescaped $ signs (ignoring $$ pairs when counting parity)
   const withoutEscaped = str.replace(/\\\$/g, "  ").replace(/\$\$/g, "  ");
   const dollarMatches = withoutEscaped.match(/\$/g);
@@ -47,7 +137,8 @@ export function sanitizeBrokenTitleMath(raw: unknown): string {
 /**
  * Renders inline formatting:
  * - $$...$$ or \[...\] block math inside inline lines
- * - $...$ or \(...\) inline math
+ * - $...$ or \(...\) inline math (including multi-line matrices)
+ * - Bare unwrapped LaTeX (auto-detected & rendered via KaTeX)
  * - **bold**
  * - *italic*
  * - `code`
@@ -61,7 +152,7 @@ export function renderStudyInline(
   if (depth > 3) return [normalizedRaw];
 
   // Normalize stray unmatched leading bold-label like "Common exam pitfall:** ..."
-  let normalized = normalizedRaw;
+  let normalized = normalizeBareLatex(normalizedRaw);
   const boldMarkerCount = (normalized.match(/\*\*/g) || []).length;
   if (
     boldMarkerCount % 2 === 1 &&
@@ -71,9 +162,9 @@ export function renderStudyInline(
     normalized = normalized.replace(/^([^*\n]{2,60}:)\*\*/, "**$1**");
   }
   const parts: React.ReactNode[] = [];
-  // Match $$...$$, $...$, \(...\), **...**, `...`, *...*
+  // Match $$...$$, $...$ (allowing single newlines for matrices), \(...\), \[...\], **...**, `...`, *...*
   const tokenRegex =
-    /(\$\$[^$]+\$\$|\$[^$\n]+\$|\\\([\s\S]+?\\\)|\\\[[\s\S]+?\\\]|\*\*[^*]+\*\*|`[^`]+`|\*[^*\n]+\*)/g;
+    /(\$\$[\s\S]+?\$\$|\$(?:[^$\n]|\n(?!\n))+\$|\\\([\s\S]+?\\\)|\\\[[\s\S]+?\\\]|\*\*[^*]+\*\*|`[^`]+`|\*[^*\n]+\*)/g;
   let lastIndex = 0;
   let match: RegExpExecArray | null;
 
