@@ -88,24 +88,24 @@ export const StudySyllabusSidebar: React.FC<StudySyllabusSidebarProps> = ({
   return (
     <aside
       aria-label="Study Syllabus"
-      className="flex flex-col rounded-2xl border theme-panel overflow-hidden"
+      className="flex flex-col rounded-3xl border border-white/[0.08] bg-[#0b0d12]/80 backdrop-blur-2xl shadow-[inset_0_1px_0_0_rgba(255,255,255,0.05)] overflow-hidden"
     >
       {/* Simple Header */}
-      <div className="border-b border-white/10 px-4 py-3 space-y-2">
+      <div className="border-b border-white/[0.07] px-5 py-4 space-y-2.5">
         <div className="flex items-center justify-between gap-2">
           <div>
-            <h3 className="text-xs font-bold uppercase tracking-wider text-white">
+            <h3 className="text-[11px] font-medium uppercase tracking-[0.14em] text-white/50">
               Mastery Path
             </h3>
-            <div className="flex items-center gap-2 mt-0.5 flex-wrap">
-              <p className="text-[11px] font-mono text-highlight font-semibold">
+            <div className="flex items-center gap-2 mt-1 flex-wrap">
+              <p className="text-xs font-mono tabular-nums text-highlight font-semibold">
                 {analytics.earnedPoints}/{analytics.maxPoints} MP ({analytics.masteryPct}%)
               </p>
-              <span className="text-[10px] text-white/45">
+              <span className="text-[11px] text-white/40 tabular-nums">
                 · {progress.completedCount}/{progress.totalActive} nodes
               </span>
               {progress.needsReviewCount > 0 && (
-                <span className="inline-flex items-center gap-1 rounded-full border border-rose-400/40 bg-rose-500/15 px-1.5 py-0.5 text-[9.5px] font-semibold text-rose-200">
+                <span className="inline-flex items-center gap-1 rounded-full border border-rose-400/25 bg-rose-500/10 px-2 py-0.5 text-[10px] font-medium text-rose-200">
                   <AlertTriangle className="h-2.5 w-2.5 text-rose-400" />
                   {progress.needsReviewCount} weak
                 </span>
@@ -115,7 +115,7 @@ export const StudySyllabusSidebar: React.FC<StudySyllabusSidebarProps> = ({
           <button
             type="button"
             onClick={() => setShowAddModule((v) => !v)}
-            className="inline-flex items-center gap-1 rounded-lg border border-white/15 bg-white/5 px-2.5 py-1 text-[11px] font-medium text-white/80 hover:text-white hover:border-primary/40 transition-colors shrink-0"
+            className="inline-flex items-center gap-1 rounded-xl border border-white/[0.09] bg-white/[0.03] px-2.5 py-1 text-[11px] font-medium text-white/75 hover:text-white hover:border-white/20 transition-colors shrink-0"
           >
             <Plus className="h-3 w-3 text-primary" />
             <span>Section</span>
@@ -126,7 +126,7 @@ export const StudySyllabusSidebar: React.FC<StudySyllabusSidebarProps> = ({
           <button
             type="button"
             onClick={onUpgradeToKhanPath}
-            className="w-full inline-flex items-center justify-center gap-1.5 rounded-xl border border-primary/45 bg-primary/15 hover:bg-primary/25 px-3 py-1.5 text-[11px] font-bold text-highlight transition-colors"
+            className="w-full inline-flex items-center justify-center gap-1.5 rounded-xl border border-white/[0.1] bg-white/[0.04] hover:bg-white/[0.08] px-3 py-1.5 text-[11px] font-medium text-highlight transition-colors"
           >
             <Zap className="h-3.5 w-3.5 text-primary" />
             <span>Upgrade to Khan Path (Quizzes + Unit Tests)</span>
@@ -265,27 +265,27 @@ export const StudySyllabusSidebar: React.FC<StudySyllabusSidebarProps> = ({
                       className={`group flex items-center justify-between gap-2 rounded-xl border px-3 py-2 text-xs transition-all cursor-pointer ${
                         isUnitTest
                           ? isActive
-                            ? "border-amber-400/80 bg-amber-500/20 text-white font-semibold shadow-sm"
+                            ? "border-amber-300/25 bg-amber-400/[0.07] text-white font-medium shadow-sm"
                             : isMastered
-                            ? "border-amber-400/35 bg-amber-500/10 text-amber-100"
-                            : "border-amber-400/20 bg-amber-500/[0.05] text-amber-100/85 hover:bg-amber-500/10"
+                            ? "border-amber-400/15 bg-amber-500/[0.04] text-amber-100/90"
+                            : "border-transparent bg-transparent text-amber-100/75 hover:bg-white/[0.04]"
                           : isQuiz
                           ? isActive
-                            ? "ml-2 border-violet-400/80 bg-violet-500/20 text-white font-semibold shadow-sm"
+                            ? "ml-2 border-violet-300/25 bg-violet-400/[0.08] text-white font-medium shadow-sm"
                             : isMastered
-                            ? "ml-2 border-emerald-400/35 bg-emerald-500/[0.08] text-emerald-100"
-                            : "ml-2 border-violet-400/20 bg-violet-500/[0.06] text-violet-100/80 hover:bg-violet-500/10"
+                            ? "ml-2 border-emerald-400/15 bg-emerald-500/[0.04] text-emerald-100/90"
+                            : "ml-2 border-transparent bg-transparent text-violet-100/75 hover:bg-white/[0.04]"
                           : isActive
                           ? isWeakSpot
-                            ? "border-rose-400/70 bg-rose-500/15 text-white font-semibold shadow-sm"
-                            : "border-primary/60 bg-primary/15 text-white font-semibold shadow-sm"
+                            ? "border-rose-400/35 bg-rose-500/[0.08] text-white font-medium shadow-sm"
+                            : "border-white/[0.14] bg-white/[0.07] text-white font-medium shadow-sm"
                           : isMastered
-                          ? "border-emerald-500/25 bg-emerald-500/[0.06] text-emerald-200"
+                          ? "border-transparent bg-emerald-500/[0.04] text-emerald-200/85 hover:bg-emerald-500/[0.08]"
                           : isKnown
-                          ? "border-amber-400/25 bg-amber-500/[0.05] text-white/50 line-through"
+                          ? "border-transparent bg-transparent text-white/40 line-through"
                           : isWeakSpot
-                          ? "border-rose-400/40 bg-rose-500/10 text-rose-100 hover:bg-rose-500/15"
-                          : "border-transparent bg-white/[0.03] text-zinc-300 hover:bg-white/[0.07] hover:text-white"
+                          ? "border-rose-400/20 bg-rose-500/[0.05] text-rose-100/90 hover:bg-rose-500/[0.09]"
+                          : "border-transparent bg-transparent text-zinc-300/85 hover:bg-white/[0.04] hover:text-white"
                       }`}
                     >
                       {/* Left Mastery / Milestone Indicator + Title */}

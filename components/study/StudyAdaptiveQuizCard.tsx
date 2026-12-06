@@ -335,7 +335,7 @@ export const StudyAdaptiveQuizCard: React.FC<StudyAdaptiveQuizCardProps> = ({
 
   if (loading) {
     return (
-      <div className="rounded-2xl border theme-panel p-8 text-center space-y-3">
+      <div className="rounded-3xl border border-white/[0.08] bg-[#0b0d12]/85 backdrop-blur-2xl p-8 text-center space-y-3 shadow-[0_24px_60px_-24px_rgba(0,0,0,0.8),inset_0_1px_0_0_rgba(255,255,255,0.06)]">
         <Loader2 className="h-7 w-7 animate-spin text-primary mx-auto" />
         <h3 className="text-sm font-bold text-white">
           Building your {isUnitTest ? "Unit Mastery Test" : "Adaptive Quiz"}…
@@ -388,8 +388,8 @@ export const StudyAdaptiveQuizCard: React.FC<StudyAdaptiveQuizCardProps> = ({
     const missedQuestions = questions.filter((q) => q.isCorrect === false);
 
     return (
-      <div className="rounded-2xl border theme-panel p-6 space-y-5 shadow-xl">
-        <div className="flex flex-wrap items-center justify-between gap-4 border-b border-white/10 pb-4">
+      <div className="rounded-3xl border border-white/[0.08] bg-[#0b0d12]/85 backdrop-blur-2xl p-6 sm:p-8 space-y-5 shadow-[0_24px_60px_-24px_rgba(0,0,0,0.8),inset_0_1px_0_0_rgba(255,255,255,0.06)]">
+        <div className="flex flex-wrap items-center justify-between gap-4 border-b border-white/[0.08] pb-5">
           <div className="flex items-center gap-3.5">
             <div
               className={`w-14 h-14 rounded-2xl border flex items-center justify-center ${
@@ -538,30 +538,30 @@ export const StudyAdaptiveQuizCard: React.FC<StudyAdaptiveQuizCardProps> = ({
   }
 
   return (
-    <div className="rounded-2xl border theme-panel p-5 sm:p-6 space-y-5 shadow-xl">
+    <div className="rounded-3xl border border-white/[0.08] bg-[#0b0d12]/85 backdrop-blur-2xl p-6 sm:p-8 space-y-6 shadow-[0_24px_60px_-24px_rgba(0,0,0,0.8),inset_0_1px_0_0_rgba(255,255,255,0.06)]">
       {/* Header */}
-      <div className="flex flex-wrap items-center justify-between gap-3 border-b border-white/10 pb-3.5">
+      <div className="flex flex-wrap items-center justify-between gap-3 border-b border-white/[0.08] pb-4">
         <div className="space-y-1">
           <div className="flex flex-wrap items-center gap-2">
             <span
-              className={`inline-flex items-center gap-1 rounded-full border px-2.5 py-0.5 text-[10.5px] font-bold uppercase tracking-wider ${
+              className={`inline-flex items-center gap-1 rounded-full border px-2.5 py-0.5 text-[10px] font-mono uppercase tracking-wider ${
                 isUnitTest
-                  ? "border-amber-400/50 bg-amber-500/20 text-amber-200"
-                  : "border-primary/50 bg-primary/20 text-highlight"
+                  ? "border-amber-400/30 bg-amber-500/[0.09] text-amber-200"
+                  : "border-white/[0.1] bg-white/[0.06] text-highlight"
               }`}
             >
               {isUnitTest ? (
                 <Trophy className="h-3 w-3" />
               ) : (
-                <Zap className="h-3 w-3" />
+                <Zap className="h-3 w-3 text-primary" />
               )}
               {isUnitTest ? "Unit Mastery Test" : "Adaptive Mastery Quiz"}
             </span>
-            <span className="text-[11px] font-mono text-white/55">
+            <span className="text-[11px] font-mono text-white/50">
               {renderStudyTitle(moduleTitle)}
             </span>
           </div>
-          <h3 className="text-base sm:text-lg font-bold text-white">
+          <h3 className="text-lg sm:text-xl font-semibold text-white tracking-tight">
             {renderStudyTitle(quizNode.title)}
           </h3>
         </div>
@@ -569,17 +569,17 @@ export const StudyAdaptiveQuizCard: React.FC<StudyAdaptiveQuizCardProps> = ({
         <button
           type="button"
           onClick={() => void generateAdaptiveQuiz(true)}
-          className="inline-flex items-center gap-1.5 rounded-xl border border-white/15 bg-white/5 hover:bg-white/10 px-3 py-1.5 text-[11px] font-semibold text-white/80"
+          className="inline-flex items-center gap-1.5 rounded-xl border border-white/[0.1] bg-white/[0.04] hover:bg-white/[0.08] px-3 py-1.5 text-[11px] font-medium text-white/80 transition-colors"
           title="Generate a fresh variation of this quiz"
         >
-          <RefreshCw className="h-3 w-3" />
+          <RefreshCw className="h-3 w-3 text-primary" />
           <span>New Set</span>
         </button>
       </div>
 
       {/* Spiral Recall Alert Pill */}
       {spiralCount > 0 && (
-        <div className="flex items-center gap-2 rounded-xl border border-violet-400/30 bg-violet-500/10 px-3.5 py-2 text-xs text-violet-100">
+        <div className="flex items-center gap-2.5 rounded-2xl border border-violet-400/20 bg-violet-500/[0.07] px-4 py-2.5 text-xs text-violet-100">
           <Sparkles className="h-4 w-4 text-violet-300 shrink-0" />
           <span>
             Includes{" "}
@@ -596,19 +596,19 @@ export const StudyAdaptiveQuizCard: React.FC<StudyAdaptiveQuizCardProps> = ({
             const isCurr = idx === activeIdx;
             const ring =
               q.isCorrect === true
-                ? "border-emerald-400 bg-emerald-500/25 text-emerald-200"
+                ? "border-emerald-400/45 bg-emerald-500/15 text-emerald-200"
                 : q.isCorrect === false
-                ? "border-rose-400 bg-rose-500/25 text-rose-200"
+                ? "border-rose-400/45 bg-rose-500/15 text-rose-200"
                 : isCurr
-                ? "border-primary bg-primary text-black font-bold"
-                : "border-white/15 bg-white/5 text-white/60";
+                ? "border-primary bg-primary text-black font-semibold"
+                : "border-white/[0.08] bg-white/[0.03] text-white/60 hover:bg-white/[0.07]";
             return (
               <button
                 key={q.id}
                 type="button"
                 onClick={() => goToIndex(idx)}
-                className={`h-7 min-w-7 px-2 rounded-lg border text-xs font-mono transition-all ${ring} ${
-                  isCurr ? "ring-2 ring-primary/40" : ""
+                className={`h-7 min-w-7 px-2 rounded-xl border text-xs font-mono tabular-nums transition-all ${ring} ${
+                  isCurr ? "ring-2 ring-primary/30" : ""
                 }`}
               >
                 {idx + 1}
@@ -616,7 +616,7 @@ export const StudyAdaptiveQuizCard: React.FC<StudyAdaptiveQuizCardProps> = ({
             );
           })}
         </div>
-        <span className="text-[11px] font-mono text-white/55">
+        <span className="text-[11px] font-mono tabular-nums text-white/50">
           Question {activeIdx + 1} of {questions.length}
         </span>
       </div>
@@ -669,26 +669,26 @@ export const StudyAdaptiveQuizCard: React.FC<StudyAdaptiveQuizCardProps> = ({
 
           {/* MCQ Options */}
           {activeQ.questionType === "mcq" && activeQ.options && (
-            <div className="space-y-2">
+            <div className="space-y-2.5">
               {activeQ.options.map((opt) => {
                 const isSelected = activeQ.isSubmitted
                   ? activeQ.userSelectedOptionId === opt.id
                   : selectedMcqDraft === opt.id;
                 let borderCls =
-                  "border-white/15 bg-white/[0.03] hover:border-primary/45 text-zinc-100";
+                  "border-white/[0.08] bg-white/[0.02] hover:border-white/20 hover:bg-white/[0.05] text-zinc-100";
                 if (activeQ.isSubmitted) {
                   if (opt.isCorrect) {
                     borderCls =
-                      "border-emerald-400/70 bg-emerald-500/15 text-emerald-100";
+                      "border-emerald-400/50 bg-emerald-500/[0.12] text-emerald-100";
                   } else if (isSelected && !opt.isCorrect) {
                     borderCls =
-                      "border-rose-400/70 bg-rose-500/15 text-rose-100";
+                      "border-rose-400/50 bg-rose-500/[0.12] text-rose-100";
                   } else {
-                    borderCls = "border-white/10 bg-black/30 text-white/50";
+                    borderCls = "border-white/[0.06] bg-white/[0.01] text-white/45";
                   }
                 } else if (isSelected) {
                   borderCls =
-                    "border-primary bg-primary/15 text-white shadow-sm";
+                    "border-primary/60 bg-primary/[0.12] text-white shadow-sm";
                 }
 
                 return (
@@ -697,7 +697,7 @@ export const StudyAdaptiveQuizCard: React.FC<StudyAdaptiveQuizCardProps> = ({
                     type="button"
                     disabled={Boolean(activeQ.isSubmitted)}
                     onClick={() => setSelectedMcqDraft(opt.id)}
-                    className={`w-full text-left rounded-xl border px-3.5 py-2.5 text-xs sm:text-sm transition-all flex items-start gap-3 ${borderCls}`}
+                    className={`w-full text-left rounded-2xl border px-4 py-3.5 text-sm transition-all flex items-start gap-3.5 ${borderCls}`}
                   >
                     <span className="font-mono font-bold shrink-0 mt-0.5">
                       {opt.label}.

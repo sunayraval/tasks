@@ -1989,10 +1989,10 @@ export const StudyModeView: React.FC<StudyModeViewProps> = ({
           {homeSection === "courses" &&
             (globalDueQueue.dueCards.length > 0 ||
               globalDueQueue.totalWeakSpots > 0) && (
-              <div className="rounded-2xl border border-primary/35 theme-panel p-4 space-y-3">
+              <div className="rounded-3xl border border-white/[0.08] bg-[#0b0d12]/85 backdrop-blur-2xl p-5 shadow-[inset_0_1px_0_0_rgba(255,255,255,0.05)] space-y-3">
                 <div className="flex flex-wrap items-center justify-between gap-3">
-                  <div className="flex items-center gap-2.5">
-                    <div className="flex h-8 w-8 items-center justify-center rounded-xl bg-primary/15 border border-primary/40">
+                  <div className="flex items-center gap-3">
+                    <div className="flex h-9 w-9 items-center justify-center rounded-2xl bg-white/[0.05] border border-white/[0.09]">
                       <Layers className="h-4 w-4 text-primary" />
                     </div>
                     <div>
@@ -2171,10 +2171,10 @@ export const StudyModeView: React.FC<StudyModeViewProps> = ({
                   handleUploadFiles(e.dataTransfer.files);
                 }
               }}
-              className={`rounded-3xl border p-5 sm:p-6 transition-all space-y-4 backdrop-blur-xl shadow-2xl ${
+              className={`rounded-3xl border p-5 sm:p-6 transition-all space-y-4 backdrop-blur-2xl shadow-[0_24px_64px_-24px_rgba(0,0,0,0.85),inset_0_1px_0_0_rgba(255,255,255,0.07)] ${
                 isDraggingFiles
                   ? "border-primary bg-primary/10"
-                  : "border-white/[0.09] bg-[#0d0f15]/85 focus-within:border-primary/50"
+                  : "border-white/[0.09] bg-[#0b0d12]/90 focus-within:border-white/25"
               }`}
             >
               <textarea
@@ -2392,7 +2392,7 @@ export const StudyModeView: React.FC<StudyModeViewProps> = ({
                   isGeneratingSyllabus
                 }
                 onClick={() => handleGenerateSyllabus()}
-                className="inline-flex items-center gap-2 rounded-xl bg-primary px-5 py-2.5 text-xs sm:text-sm font-bold text-black hover:brightness-110 transition-all shadow-neon disabled:opacity-40 shrink-0"
+                className="inline-flex items-center gap-2 rounded-xl bg-primary px-5 py-2.5 text-xs sm:text-sm font-semibold text-black hover:brightness-110 transition-all shadow-lg disabled:opacity-40 shrink-0"
               >
                 {isGeneratingSyllabus ? (
                   <>
@@ -2412,42 +2412,42 @@ export const StudyModeView: React.FC<StudyModeViewProps> = ({
 
           {/* Study Directly From My Tasks & Canvas Assignments */}
           {studyReadyTasks.length > 0 && (
-            <div className="space-y-3">
+            <div className="space-y-3.5">
               <div className="flex items-center justify-between px-1">
-                <h2 className="text-sm font-bold uppercase tracking-wider text-white/70 flex items-center gap-2">
-                  <GraduationCap className="h-4 w-4 text-primary" />
+                <h2 className="text-xs font-medium uppercase tracking-[0.14em] text-white/45 flex items-center gap-2">
+                  <GraduationCap className="h-3.5 w-3.5 text-primary/90" />
                   <span>Study From My Tasks & Canvas</span>
                 </h2>
-                <span className="text-xs text-white/45">
+                <span className="text-xs text-white/40">
                   1-click import from your board
                 </span>
               </div>
 
-              <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-3">
+              <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-3.5">
                 {studyReadyTasks.map((t) => (
                   <button
                     key={t.id}
                     type="button"
                     disabled={isGeneratingSyllabus}
                     onClick={() => handleStudyFromTask(t)}
-                    className="group text-left rounded-2xl border theme-panel p-3.5 hover:border-primary/50 transition-all flex flex-col justify-between gap-2 disabled:opacity-50"
+                    className="group text-left rounded-2xl border border-white/[0.07] bg-[#0c0e14]/75 backdrop-blur-xl p-5 hover:border-white/[0.16] hover:bg-white/[0.04] transition-all duration-200 shadow-[inset_0_1px_0_0_rgba(255,255,255,0.04)] flex flex-col justify-between gap-3 disabled:opacity-50"
                   >
-                    <div className="space-y-1">
+                    <div className="space-y-1.5">
                       <div className="flex items-center justify-between gap-2">
-                        <span className="rounded-full border border-primary/35 bg-primary/15 px-2 py-0.5 text-[10px] font-semibold text-highlight">
+                        <span className="rounded-full border border-white/10 bg-white/[0.05] px-2.5 py-0.5 text-[10px] font-medium text-white/75">
                           {t.canvas_course_code || t.type || "Task"}
                         </span>
                         {t.due_date && (
-                          <span className="text-[10px] font-mono text-white/50">
+                          <span className="text-[10px] font-mono tabular-nums text-white/45">
                             Due {t.due_date.slice(0, 10)}
                           </span>
                         )}
                       </div>
-                      <div className="text-xs sm:text-sm font-bold text-white group-hover:text-highlight line-clamp-1">
+                      <div className="text-sm font-semibold text-white group-hover:text-highlight line-clamp-1">
                         {t.title}
                       </div>
                     </div>
-                    <div className="flex items-center justify-between text-[11px] text-primary font-semibold pt-1 border-t border-white/10">
+                    <div className="flex items-center justify-between text-xs text-primary/90 font-medium pt-2 border-t border-white/[0.06]">
                       <span>Study this in Flo</span>
                       <ArrowRight className="h-3.5 w-3.5 group-hover:translate-x-0.5 transition-transform" />
                     </div>
@@ -2459,28 +2459,28 @@ export const StudyModeView: React.FC<StudyModeViewProps> = ({
 
           {/* Saved Courses ("Prior Study Topics") — always visible when user has prior topics */}
           {savedCourses.length > 0 && (
-            <div className="space-y-3">
+            <div className="space-y-3.5">
               <div className="flex items-center justify-between px-1">
-                <h2 className="text-sm font-bold uppercase tracking-wider text-white/70">
+                <h2 className="text-xs font-medium uppercase tracking-[0.14em] text-white/45">
                   Prior Study Topics ({savedCourses.length})
                 </h2>
-                <span className="text-xs text-white/45">
+                <span className="text-xs text-white/40">
                   Click any topic to pick up where you left off
                 </span>
               </div>
 
-              <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-3.5">
+              <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-4">
                 {savedCourses.map((course) => {
                   const prog = computeSyllabusProgress(course.syllabus);
                   return (
                     <div
                       key={course.id}
                       onClick={() => handleOpenSavedCourse(course)}
-                      className="group cursor-pointer rounded-2xl border theme-panel p-4 transition-all hover:border-primary/50 flex flex-col justify-between gap-3"
+                      className="group cursor-pointer rounded-2xl border border-white/[0.07] bg-[#0c0e14]/75 backdrop-blur-xl p-5 hover:border-white/[0.16] hover:bg-white/[0.04] transition-all duration-200 shadow-[inset_0_1px_0_0_rgba(255,255,255,0.04)] flex flex-col justify-between gap-4"
                     >
                       <div className="space-y-1">
                         <div className="flex items-start justify-between gap-2">
-                          <h3 className="text-sm font-bold text-white group-hover:text-highlight transition-colors line-clamp-1">
+                          <h3 className="text-sm font-semibold text-white group-hover:text-highlight transition-colors line-clamp-1">
                             {renderStudyTitle(course.syllabus.title)}
                           </h3>
                           <button
@@ -2488,21 +2488,21 @@ export const StudyModeView: React.FC<StudyModeViewProps> = ({
                             onClick={(e) =>
                               handleDeleteSavedCourse(course.id, e)
                             }
-                            className="rounded p-1 text-white/35 hover:bg-rose-500/20 hover:text-rose-300 transition-colors shrink-0"
+                            className="rounded-lg p-1 text-white/30 hover:bg-rose-500/15 hover:text-rose-300 transition-colors shrink-0"
                             title="Delete course"
                           >
                             <Trash2 className="h-3.5 w-3.5" />
                           </button>
                         </div>
-                        <p className="text-xs text-white/50">
+                        <p className="text-xs text-white/45 tabular-nums">
                           {prog.completedCount} / {prog.totalActive} topics
                           completed
                         </p>
                       </div>
 
-                      <div className="space-y-2">
+                      <div className="space-y-2.5">
                         <div className="flex items-center gap-2.5">
-                          <div className="h-1.5 flex-1 overflow-hidden rounded-full bg-white/10">
+                          <div className="h-1 flex-1 overflow-hidden rounded-full bg-white/[0.07]">
                             <div
                               className="h-full rounded-full transition-all"
                               style={{
@@ -2511,17 +2511,17 @@ export const StudyModeView: React.FC<StudyModeViewProps> = ({
                               }}
                             />
                           </div>
-                          <span className="font-mono text-[11px] font-bold text-highlight">
+                          <span className="font-mono tabular-nums text-[11px] font-medium text-white/75">
                             {prog.percentage}%
                           </span>
                         </div>
 
-                        <div className="flex items-center justify-between text-xs text-white/65 pt-1 border-t border-white/10">
+                        <div className="flex items-center justify-between text-xs text-white/55 pt-2 border-t border-white/[0.06]">
                           <span className="truncate">
                             Next:{" "}
                             {prog.activeSubtopic?.title || "Completed!"}
                           </span>
-                          <ArrowRight className="h-3.5 w-3.5 shrink-0 text-white/45 group-hover:text-primary" />
+                          <ArrowRight className="h-3.5 w-3.5 shrink-0 text-white/40 group-hover:text-primary group-hover:translate-x-0.5 transition-all" />
                         </div>
                       </div>
                     </div>
@@ -2539,7 +2539,7 @@ export const StudyModeView: React.FC<StudyModeViewProps> = ({
            =================================================================== */
         <div className="space-y-5">
           {/* Single Compact Top Bar */}
-          <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-white/[0.08] bg-[#0c0e14]/80 backdrop-blur-xl px-4 py-3 shadow-lg">
+          <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-white/[0.08] bg-[#0b0d12]/80 backdrop-blur-2xl px-4 py-3 shadow-[inset_0_1px_0_0_rgba(255,255,255,0.05)]">
             <div className="flex items-center gap-2 min-w-0">
               <button
                 type="button"
@@ -2709,7 +2709,7 @@ export const StudyModeView: React.FC<StudyModeViewProps> = ({
           </div>
 
           {/* 8-Mode Study Workspace Switcher */}
-          <div className="flex items-center gap-1 overflow-x-auto no-scrollbar rounded-2xl border border-white/[0.08] bg-[#0c0e14]/75 backdrop-blur-xl p-1.5">
+          <div className="flex items-center gap-1 overflow-x-auto no-scrollbar rounded-2xl border border-white/[0.08] bg-[#0b0d12]/75 backdrop-blur-2xl p-1.5 shadow-[inset_0_1px_0_0_rgba(255,255,255,0.05)]">
             {(
               [
                 { id: "learn", label: "Learn", icon: BookOpen },
@@ -2744,13 +2744,13 @@ export const StudyModeView: React.FC<StudyModeViewProps> = ({
                   key={tab.id}
                   type="button"
                   onClick={() => setWorkspaceMode(tab.id)}
-                  className={`inline-flex items-center gap-1.5 rounded-xl px-3 py-1.5 text-xs font-semibold whitespace-nowrap transition-all ${
+                  className={`inline-flex items-center gap-1.5 rounded-xl px-3.5 py-1.5 text-xs font-medium whitespace-nowrap transition-all ${
                     active
-                      ? "bg-primary text-black font-bold shadow-sm"
-                      : "text-white/70 hover:text-white hover:bg-white/10"
+                      ? "bg-white/[0.11] text-white border border-white/[0.14] shadow-sm font-semibold"
+                      : "border border-transparent text-white/55 hover:text-white hover:bg-white/[0.05]"
                   }`}
                 >
-                  <Icon className="h-3.5 w-3.5 shrink-0" />
+                  <Icon className={`h-3.5 w-3.5 shrink-0 ${active ? "text-primary" : ""}`} />
                   <span>{tab.label}</span>
                 </button>
               );
@@ -2758,30 +2758,30 @@ export const StudyModeView: React.FC<StudyModeViewProps> = ({
           </div>
 
           {/* Khan Academy Mastery Telemetry Strip */}
-          <div className="rounded-2xl border border-white/[0.08] bg-[#0c0e14]/70 backdrop-blur-xl px-4 py-3 space-y-2">
+          <div className="rounded-2xl border border-white/[0.08] bg-[#0b0d12]/70 backdrop-blur-2xl px-4 py-3 space-y-2 shadow-[inset_0_1px_0_0_rgba(255,255,255,0.05)]">
             <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
-              <div className="flex flex-wrap items-center gap-3">
-                <span className="inline-flex items-center gap-1.5 font-bold text-white">
-                  <Crown className="h-3.5 w-3.5 text-amber-300" />
+              <div className="flex flex-wrap items-center gap-3.5">
+                <span className="inline-flex items-center gap-1.5 font-semibold text-white">
+                  <Crown className="h-3.5 w-3.5 text-amber-300/90" />
                   Mastery:{" "}
-                  <span className="font-mono text-highlight">
+                  <span className="font-mono tabular-nums text-highlight">
                     {masteryAnalytics.earnedPoints}/{masteryAnalytics.maxPoints} MP ({masteryAnalytics.masteryPct}%)
                   </span>
                 </span>
-                <span className="inline-flex items-center gap-1 text-white/70 font-mono text-[11px]">
-                  <Target className="h-3 w-3 text-emerald-400" />
+                <span className="inline-flex items-center gap-1 text-white/60 font-mono tabular-nums text-[11px]">
+                  <Target className="h-3 w-3 text-emerald-400/90" />
                   Acc: {masteryAnalytics.accuracyPct}% (
                   {masteryAnalytics.stats.totalCorrectAnswers}/
                   {masteryAnalytics.stats.totalQuestionsAnswered})
                 </span>
-                <span className="inline-flex items-center gap-1 text-white/70 font-mono text-[11px]">
-                  <Flame className="h-3 w-3 text-amber-400" />
+                <span className="inline-flex items-center gap-1 text-white/60 font-mono tabular-nums text-[11px]">
+                  <Flame className="h-3 w-3 text-amber-400/90" />
                   Streak: {masteryAnalytics.stats.currentStreak} (Best{" "}
                   {masteryAnalytics.stats.bestStreak})
                 </span>
                 {masteryAnalytics.hasKhanPath && (
-                  <span className="inline-flex items-center gap-1 text-white/70 font-mono text-[11px]">
-                    <Zap className="h-3 w-3 text-violet-300" />
+                  <span className="inline-flex items-center gap-1 text-white/60 font-mono tabular-nums text-[11px]">
+                    <Zap className="h-3 w-3 text-violet-300/90" />
                     Quizzes: {masteryAnalytics.completedQuizzes}/
                     {masteryAnalytics.totalQuizzes}
                     {masteryAnalytics.totalUnitTests > 0
@@ -3324,7 +3324,7 @@ export const StudyModeView: React.FC<StudyModeViewProps> = ({
                 </div>
               ) : activeLessonTurn ? (
                 /* Active Micro-Lesson Card */
-                <article className="rounded-3xl border border-white/[0.08] bg-[#0c0e14]/80 backdrop-blur-xl p-6 sm:p-8 shadow-2xl space-y-6">
+                <article className="rounded-3xl border border-white/[0.08] bg-[#0b0d12]/85 backdrop-blur-2xl p-7 sm:p-10 shadow-[0_24px_60px_-24px_rgba(0,0,0,0.8),inset_0_1px_0_0_rgba(255,255,255,0.06)] space-y-6">
                   {/* Clean Header: Topic Title + Matrix/Style/Lab/Skip Controls */}
                   <div className="flex flex-wrap items-start justify-between gap-3 border-b border-white/[0.08] pb-5">
                     <div className="space-y-1">
@@ -3492,9 +3492,9 @@ export const StudyModeView: React.FC<StudyModeViewProps> = ({
                     {/* Interactive Step-Through Worked Example Stepper */}
                     {activeLessonTurn.workedSteps &&
                       activeLessonTurn.workedSteps.length > 0 && (
-                        <div className="mt-5 rounded-xl border border-white/12 bg-black/35 p-4 space-y-2.5">
+                        <div className="mt-6 rounded-2xl border border-white/[0.07] bg-white/[0.02] p-5 space-y-3">
                           <div className="flex items-center justify-between gap-2">
-                            <span className="text-[11px] font-mono font-bold uppercase tracking-wider text-highlight">
+                            <span className="text-[11px] font-mono font-semibold uppercase tracking-[0.12em] text-white/60">
                               Interactive Step-Through Walkthrough (
                               {Math.min(
                                 revealedWorkedSteps,
@@ -3509,9 +3509,9 @@ export const StudyModeView: React.FC<StudyModeViewProps> = ({
                                 onClick={() =>
                                   setRevealedWorkedSteps((c) => c + 1)
                                 }
-                                className="inline-flex items-center gap-1 rounded-lg border border-primary/40 bg-primary/15 px-2.5 py-1 text-[11px] font-semibold text-highlight hover:bg-primary/25 transition-colors"
+                                className="inline-flex items-center gap-1 rounded-xl border border-white/[0.12] bg-white/[0.05] px-3 py-1 text-[11px] font-medium text-white hover:border-primary/45 transition-colors"
                               >
-                                <Eye className="h-3 w-3" />
+                                <Eye className="h-3 w-3 text-primary" />
                                 <span>
                                   Reveal Step {revealedWorkedSteps + 1}
                                 </span>
@@ -3519,25 +3519,25 @@ export const StudyModeView: React.FC<StudyModeViewProps> = ({
                             )}
                           </div>
                           {revealedWorkedSteps > 0 ? (
-                            <div className="space-y-2">
+                            <div className="space-y-2.5">
                               {activeLessonTurn.workedSteps
                                 .slice(0, revealedWorkedSteps)
                                 .map((ws, wsIdx) => (
                                   <div
                                     key={wsIdx}
-                                    className="rounded-lg border border-white/10 bg-white/[0.03] px-3 py-2 text-xs space-y-0.5"
+                                    className="rounded-xl border border-white/[0.06] bg-white/[0.02] px-4 py-3 text-sm space-y-1"
                                   >
-                                    <div className="font-bold text-primary">
+                                    <div className="font-semibold text-primary">
                                       {renderStudyInline(ws.title)}
                                     </div>
-                                    <div className="text-zinc-200 leading-relaxed">
+                                    <div className="text-zinc-200/95 leading-relaxed">
                                       {renderStudyInline(ws.detail)}
                                     </div>
                                   </div>
                                 ))}
                             </div>
                           ) : (
-                            <p className="text-xs text-white/50">
+                            <p className="text-xs text-white/45">
                               Try working it out yourself first, then click &ldquo;Reveal Step 1&rdquo; to check each step.
                             </p>
                           )}
@@ -3547,17 +3547,17 @@ export const StudyModeView: React.FC<StudyModeViewProps> = ({
                     {/* Key Takeaways */}
                     {activeLessonTurn.keyTakeaways &&
                       activeLessonTurn.keyTakeaways.length > 0 && (
-                        <div className="mt-5 rounded-xl border border-primary/25 bg-primary/[0.08] p-3.5 space-y-1.5">
-                          <div className="text-[11px] font-mono font-bold uppercase tracking-wider text-highlight">
+                        <div className="mt-6 rounded-2xl border border-white/[0.08] bg-gradient-to-b from-white/[0.03] to-transparent p-5 space-y-2.5">
+                          <div className="text-[11px] font-mono font-semibold uppercase tracking-[0.14em] text-white/60">
                             Key Takeaways
                           </div>
-                          <ul className="space-y-1">
+                          <ul className="space-y-2">
                             {activeLessonTurn.keyTakeaways.map((kt, kIdx) => (
                               <li
                                 key={kIdx}
-                                className="flex items-start gap-2 text-xs text-zinc-100"
+                                className="flex items-start gap-2.5 text-sm text-zinc-200"
                               >
-                                <CheckCircle2 className="h-3.5 w-3.5 text-primary shrink-0 mt-0.5" />
+                                <CheckCircle2 className="h-4 w-4 text-primary/90 shrink-0 mt-0.5" />
                                 <span className="leading-relaxed">
                                   {renderStudyInline(kt)}
                                 </span>
@@ -3610,7 +3610,7 @@ export const StudyModeView: React.FC<StudyModeViewProps> = ({
                   e.preventDefault();
                   handleSendChatMessage();
                 }}
-                className="flex items-center gap-2 rounded-2xl border theme-panel p-2.5 shadow-xl"
+                className="flex items-center gap-2 rounded-2xl border border-white/[0.09] bg-[#0c0e14]/90 backdrop-blur-xl p-2 shadow-2xl focus-within:border-white/20 transition-colors"
               >
                 <input
                   type="text"

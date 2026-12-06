@@ -59,15 +59,15 @@ export const StudyCheckpointCard: React.FC<StudyCheckpointCardProps> = ({
   };
 
   return (
-    <div className="mt-4 overflow-hidden rounded-2xl border border-primary/35 bg-black/50 shadow-xl">
+    <div className="mt-6 overflow-hidden rounded-3xl border border-white/[0.08] bg-white/[0.02] shadow-[inset_0_1px_0_0_rgba(255,255,255,0.05)]">
       {/* Checkpoint Header */}
-      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-white/10 bg-primary/10 px-4 py-2.5">
-        <div className="flex items-center gap-2">
-          <span className="inline-flex items-center gap-1.5 rounded-full bg-primary/25 border border-primary/40 px-2.5 py-0.5 text-[10px] font-mono font-bold uppercase tracking-wider text-highlight">
+      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-white/[0.07] bg-white/[0.02] px-5 py-3.5">
+        <div className="flex items-center gap-2.5">
+          <span className="inline-flex items-center gap-1.5 rounded-full bg-white/[0.06] border border-white/[0.1] px-2.5 py-0.5 text-[10px] font-mono uppercase tracking-wider text-white/80">
             <HelpCircle className="h-3 w-3 text-primary" />
             Comprehension Gate
           </span>
-          <span className="text-xs font-medium text-white/75 truncate max-w-[240px] sm:max-w-xs">
+          <span className="text-xs font-medium text-white/60 truncate max-w-[240px] sm:max-w-xs">
             {checkpoint.questionType === "mcq"
               ? "Multiple-Choice Check"
               : "Active Recall Prompt"}
@@ -79,7 +79,7 @@ export const StudyCheckpointCard: React.FC<StudyCheckpointCardProps> = ({
             <button
               type="button"
               onClick={() => setShowHint((v) => !v)}
-              className="inline-flex items-center gap-1 rounded-lg border border-amber-400/30 bg-amber-500/10 px-2 py-1 text-[11px] font-medium text-amber-200 hover:bg-amber-500/20 transition-colors"
+              className="inline-flex items-center gap-1 rounded-xl border border-amber-400/25 bg-amber-500/[0.08] px-2.5 py-1 text-[11px] font-medium text-amber-200 hover:bg-amber-500/15 transition-colors"
             >
               <Lightbulb className="h-3 w-3 text-amber-400" />
               <span>{showHint ? "Hide Hint" : "Hint"}</span>
@@ -91,7 +91,7 @@ export const StudyCheckpointCard: React.FC<StudyCheckpointCardProps> = ({
               type="button"
               disabled={isBusy}
               onClick={() => onSkipKnown(checkpoint.subtopicId)}
-              className="inline-flex items-center gap-1 rounded-lg border border-white/15 bg-white/5 px-2.5 py-1 text-[11px] font-medium text-white/75 hover:text-white hover:border-primary/40 transition-colors disabled:opacity-50"
+              className="inline-flex items-center gap-1 rounded-xl border border-white/[0.1] bg-white/[0.04] px-2.5 py-1 text-[11px] font-medium text-white/70 hover:text-white hover:border-white/20 transition-colors disabled:opacity-50"
               title="Bypass teaching this subtopic and count it toward completed progress"
             >
               <FastForward className="h-3 w-3 text-primary" />
@@ -102,15 +102,15 @@ export const StudyCheckpointCard: React.FC<StudyCheckpointCardProps> = ({
       </div>
 
       {/* Checkpoint Body */}
-      <div className="p-4 space-y-3.5">
+      <div className="p-5 sm:p-6 space-y-4">
         {/* Question Text */}
-        <div className="text-xs sm:text-sm font-semibold text-white leading-relaxed">
+        <div className="text-sm sm:text-[15px] font-medium text-white leading-relaxed">
           {renderStudyInline(checkpoint.question)}
         </div>
 
         {/* Optional Hint */}
         {showHint && checkpoint.hint && (
-          <div className="rounded-xl border border-amber-400/25 bg-amber-500/10 px-3.5 py-2 text-xs text-amber-200 flex items-start gap-2">
+          <div className="rounded-2xl border border-amber-400/20 bg-amber-500/[0.07] px-4 py-3 text-xs text-amber-200 flex items-start gap-2.5">
             <Lightbulb className="h-4 w-4 text-amber-400 shrink-0 mt-0.5" />
             <span>{renderStudyInline(checkpoint.hint)}</span>
           </div>
@@ -118,7 +118,7 @@ export const StudyCheckpointCard: React.FC<StudyCheckpointCardProps> = ({
 
         {/* Multiple-Choice Options */}
         {checkpoint.questionType === "mcq" && checkpoint.options && (
-          <div className="space-y-2">
+          <div className="space-y-2.5">
             {checkpoint.options.map((opt) => {
               const isSelected = checkpoint.userSelectedOptionId === opt.id;
               const showAsCorrect = isSelected && opt.isCorrect;
@@ -130,21 +130,21 @@ export const StudyCheckpointCard: React.FC<StudyCheckpointCardProps> = ({
                     type="button"
                     disabled={isBusy || Boolean(checkpoint.isCorrect)}
                     onClick={() => onSelectMcqOption(checkpoint, opt)}
-                    className={`w-full flex items-start gap-3 rounded-xl border p-3 text-left text-xs sm:text-sm transition-all ${
+                    className={`w-full flex items-start gap-3.5 rounded-2xl border px-4 py-3.5 text-left text-sm transition-all ${
                       showAsCorrect
-                        ? "border-emerald-400/60 bg-emerald-500/15 text-white shadow-sm"
+                        ? "border-emerald-400/45 bg-emerald-500/[0.12] text-white shadow-sm"
                         : showAsWrong
-                        ? "border-rose-400/60 bg-rose-500/15 text-white shadow-sm"
-                        : "border-white/12 bg-white/[0.03] text-zinc-200 hover:border-primary/50 hover:bg-white/[0.07]"
+                        ? "border-rose-400/45 bg-rose-500/[0.12] text-white shadow-sm"
+                        : "border-white/[0.08] bg-white/[0.02] text-zinc-200 hover:border-white/20 hover:bg-white/[0.05]"
                     } disabled:cursor-default`}
                   >
                     <span
-                      className={`mt-0.5 inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-lg font-mono text-xs font-bold border ${
+                      className={`mt-0.5 inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-lg font-mono text-xs font-semibold border ${
                         showAsCorrect
                           ? "border-emerald-400 bg-emerald-500 text-black"
                           : showAsWrong
                           ? "border-rose-400 bg-rose-500 text-white"
-                          : "border-white/20 bg-white/10 text-highlight"
+                          : "border-white/[0.12] bg-white/[0.06] text-white/80"
                       }`}
                     >
                       {opt.label}
