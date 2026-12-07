@@ -58,7 +58,6 @@ interface FlightLogData {
 
 const STORAGE_KEY = "kite_focus_flight_log_v1";
 const TILE_SIZE = 256;
-const CARTO_SUBDOMAINS = ["a", "b", "c", "d"];
 
 const AIRPORTS: Airport[] = [
   { code: "JFK", city: "New York", lat: 40.6413, lon: -73.7781 },
@@ -267,7 +266,7 @@ function playCabinLandingChime(): void {
   }
 }
 
-// Individual Slippy Tile with automatic OSM monochrome fallback if CARTO CDN fails
+// Individual Slippy Tile using free, keyless ArcGIS World Dark Gray Base + Reference labels
 const GpsMapTile: React.FC<{
   z: number;
   tx: number;
@@ -275,34 +274,49 @@ const GpsMapTile: React.FC<{
   left: number;
   top: number;
 }> = React.memo(({ z, tx, ty, left, top }) => {
-  const [useFallback, setUseFallback] = useState(false);
-  const sub = CARTO_SUBDOMAINS[Math.abs(tx + ty) % CARTO_SUBDOMAINS.length];
-  const src = useFallback
-    ? `https://tile.openstreetmap.org/${z}/${tx}/${ty}.png`
-    : `https://${sub}.basemaps.cartocdn.com/dark_all/${z}/${tx}/${ty}@2x.png`;
+  const baseSrc = `https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Dark_Gray_Base/MapServer/tile/${z}/${ty}/${tx}`;
+  const refSrc = `https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Dark_Gray_Reference/MapServer/tile/${z}/${ty}/${tx}`;
 
   return (
-    // eslint-disable-next-line @next/next/no-img-element
-    <img
-      src={src}
-      alt=""
-      draggable={false}
-      onError={() => {
-        if (!useFallback) setUseFallback(true);
-      }}
+    <div
       style={{
         position: "absolute",
         left: `${left}px`,
         top: `${top}px`,
         width: `${TILE_SIZE}px`,
         height: `${TILE_SIZE}px`,
-        maxWidth: "none",
-        filter: useFallback
-          ? "invert(1) hue-rotate(180deg) saturate(0) brightness(0.85) contrast(1.25)"
-          : "saturate(0) brightness(1.55) contrast(1.22)",
       }}
       className="select-none pointer-events-none"
-    />
+    >
+      {/* eslint-disable-next-line @next/next/no-img-element */}
+      <img
+        src={baseSrc}
+        alt=""
+        draggable={false}
+        style={{
+          position: "absolute",
+          inset: 0,
+          width: `${TILE_SIZE}px`,
+          height: `${TILE_SIZE}px`,
+          maxWidth: "none",
+          filter: "saturate(0) brightness(1.15) contrast(1.2)",
+        }}
+      />
+      {/* eslint-disable-next-line @next/next/no-img-element */}
+      <img
+        src={refSrc}
+        alt=""
+        draggable={false}
+        style={{
+          position: "absolute",
+          inset: 0,
+          width: `${TILE_SIZE}px`,
+          height: `${TILE_SIZE}px`,
+          maxWidth: "none",
+          filter: "saturate(0) brightness(1.25)",
+        }}
+      />
+    </div>
   );
 });
 GpsMapTile.displayName = "GpsMapTile";
