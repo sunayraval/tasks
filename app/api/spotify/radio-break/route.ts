@@ -238,7 +238,8 @@ Write the 7-9 second spoken DJ radio transition with 1-2 emotion tags now.`;
           compatibility: "compatible",
         });
         const candidates = [
-          "meta/llama-3.1-8b-instruct",
+          "google/gemma-3-12b-it",
+          "google/gemma-4-31b-it",
           "meta/llama-3.3-70b-instruct",
           nvidiaModel || DEFAULT_NVIDIA_MODEL,
         ].filter((m, idx, arr) => Boolean(m) && arr.indexOf(m) === idx);

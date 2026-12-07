@@ -1267,9 +1267,9 @@ export async function POST(request: Request) {
         // Build prioritized candidate list starting with user's selected model,
         // followed by verified active NIM models
         const fastFallbacks = [
-          "meta/llama-3.3-70b-instruct",
-          "meta/llama-3.1-8b-instruct",
+          "google/gemma-4-31b-it",
           "google/gemma-3-12b-it",
+          "meta/llama-3.3-70b-instruct",
         ];
         const candidates = Array.from(
           new Set(
