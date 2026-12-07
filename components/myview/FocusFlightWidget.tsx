@@ -5,9 +5,12 @@ import { TaskItem } from "@/types/taskit";
 import {
   ArrowLeftRight,
   Check,
+  Compass,
+  Minus,
   Pause,
   Plane,
   Play,
+  Plus,
   RotateCcw,
   Volume2,
   VolumeX,
@@ -35,6 +38,11 @@ interface Airport {
   lon: number;
 }
 
+interface LatLon {
+  lat: number;
+  lon: number;
+}
+
 interface FlightPreset {
   minutes: number;
   label: string;
@@ -49,6 +57,8 @@ interface FlightLogData {
 }
 
 const STORAGE_KEY = "kite_focus_flight_log_v1";
+const TILE_SIZE = 256;
+const CARTO_SUBDOMAINS = ["a", "b", "c", "d"];
 
 const AIRPORTS: Airport[] = [
   { code: "JFK", city: "New York", lat: 40.6413, lon: -73.7781 },
@@ -76,28 +86,6 @@ const DURATION_PRESETS: FlightPreset[] = [
   { minutes: 90, label: "90m", origin: "JFK", destination: "ORD" },
 ];
 
-// Minimal monochrome world landmass silhouettes in equirectangular coordinates (x: lon + 180 [0..360], y: 90 - lat [0..180])
-const WORLD_SILHOUETTES: string[] = [
-  // North America
-  "M 18 24 L 48 20 L 76 24 L 98 30 L 116 38 L 122 46 L 110 54 L 103 61 L 98 68 L 86 73 L 80 78 L 72 72 L 62 63 L 55 54 L 56 45 L 44 37 L 26 34 Z",
-  // Greenland
-  "M 124 14 L 144 12 L 152 20 L 138 28 L 126 24 Z",
-  // South America
-  "M 96 82 L 112 84 L 128 96 L 124 114 L 114 132 L 106 146 L 100 138 L 98 116 L 92 98 Z",
-  // UK & Ireland
-  "M 172 34 L 179 33 L 181 39 L 174 40 Z",
-  // Europe
-  "M 175 42 L 186 34 L 202 24 L 218 26 L 224 38 L 214 48 L 202 52 L 190 53 L 178 50 Z",
-  // Africa
-  "M 164 58 L 188 56 L 212 62 L 228 76 L 222 98 L 210 122 L 198 126 L 190 106 L 176 88 L 162 74 Z",
-  // Asia
-  "M 224 26 L 262 22 L 304 26 L 332 34 L 324 48 L 312 60 L 296 72 L 278 74 L 258 68 L 242 62 L 228 52 Z",
-  // Japan
-  "M 316 48 L 323 46 L 325 55 L 318 58 Z",
-  // Australia
-  "M 294 112 L 322 110 L 334 122 L 328 134 L 304 134 L 292 124 Z",
-];
-
 function findAirport(code: string): Airport {
   for (let i = 0; i < AIRPORTS.length; i++) {
     if (AIRPORTS[i].code === code) return AIRPORTS[i];
@@ -105,9 +93,9 @@ function findAirport(code: string): Airport {
   return AIRPORTS[0];
 }
 
-function haversineMiles(a: Airport, b: Airport): number {
+function haversineMiles(a: LatLon, b: LatLon): number {
   const toRad = (deg: number) => (deg * Math.PI) / 180;
-  const R = 3958.8; // Earth radius in miles
+  const R = 3958.8;
   const dLat = toRad(b.lat - a.lat);
   const dLon = toRad(b.lon - a.lon);
   const lat1 = toRad(a.lat);
@@ -117,7 +105,80 @@ function haversineMiles(a: Airport, b: Airport): number {
   const h =
     sinLat * sinLat + Math.cos(lat1) * Math.cos(lat2) * sinLon * sinLon;
   const c = 2 * Math.atan2(Math.sqrt(h), Math.sqrt(Math.max(0, 1 - h)));
-  return Math.max(15, Math.round(R * c));
+  return Math.max(1, Math.round(R * c));
+}
+
+// Spherical Great-Circle interpolation for authentic curved Earth flight paths
+function interpolateGreatCircle(a: LatLon, b: LatLon, f: number): LatLon {
+  const t = Math.max(0, Math.min(1, f));
+  if (t <= 0) return { lat: a.lat, lon: a.lon };
+  if (t >= 1) return { lat: b.lat, lon: b.lon };
+
+  const toRad = (d: number) => (d * Math.PI) / 180;
+  const toDeg = (r: number) => (r * 180) / Math.PI;
+
+  const lat1 = toRad(a.lat);
+  const lon1 = toRad(a.lon);
+  const lat2 = toRad(b.lat);
+  const lon2 = toRad(b.lon);
+
+  const sinLat = Math.sin((lat2 - lat1) / 2);
+  const sinLon = Math.sin((lon2 - lon1) / 2);
+  const h =
+    sinLat * sinLat + Math.cos(lat1) * Math.cos(lat2) * sinLon * sinLon;
+  const d = 2 * Math.atan2(Math.sqrt(h), Math.sqrt(Math.max(0, 1 - h)));
+
+  if (d < 1e-7) return { lat: a.lat, lon: a.lon };
+
+  const sinD = Math.sin(d);
+  const A = Math.sin((1 - t) * d) / sinD;
+  const B = Math.sin(t * d) / sinD;
+
+  const x =
+    A * Math.cos(lat1) * Math.cos(lon1) + B * Math.cos(lat2) * Math.cos(lon2);
+  const y =
+    A * Math.cos(lat1) * Math.sin(lon1) + B * Math.cos(lat2) * Math.sin(lon2);
+  const z = A * Math.sin(lat1) + B * Math.sin(lat2);
+
+  return {
+    lat: toDeg(Math.atan2(z, Math.hypot(x, y))),
+    lon: toDeg(Math.atan2(y, x)),
+  };
+}
+
+// Compass bearing in degrees [0..360), 0 = North, 90 = East
+function computeBearingDeg(a: LatLon, b: LatLon): number {
+  if (Math.abs(a.lat - b.lat) < 1e-6 && Math.abs(a.lon - b.lon) < 1e-6) {
+    return 0;
+  }
+  const toRad = (d: number) => (d * Math.PI) / 180;
+  const toDeg = (r: number) => (r * 180) / Math.PI;
+  const lat1 = toRad(a.lat);
+  const lat2 = toRad(b.lat);
+  const dLon = toRad(b.lon - a.lon);
+  const y = Math.sin(dLon) * Math.cos(lat2);
+  const x =
+    Math.cos(lat1) * Math.sin(lat2) -
+    Math.sin(lat1) * Math.cos(lat2) * Math.cos(dLon);
+  return (toDeg(Math.atan2(y, x)) + 360) % 360;
+}
+
+// Web Mercator slippy-map projection to world pixel coordinates at integer zoom z
+function lonToWorldPx(lon: number, zoom: number): number {
+  return ((lon + 180) / 360) * TILE_SIZE * Math.pow(2, zoom);
+}
+
+function latToWorldPx(lat: number, zoom: number): number {
+  const clamped = Math.max(-85.0511, Math.min(85.0511, lat));
+  const rad = (clamped * Math.PI) / 180;
+  const mercN = Math.log(Math.tan(Math.PI / 4 + rad / 2));
+  return (0.5 - mercN / (2 * Math.PI)) * TILE_SIZE * Math.pow(2, zoom);
+}
+
+function formatCoord(lat: number, lon: number): string {
+  const ns = lat >= 0 ? "N" : "S";
+  const ew = lon >= 0 ? "E" : "W";
+  return `${Math.abs(lat).toFixed(2)}°${ns} ${Math.abs(lon).toFixed(2)}°${ew}`;
 }
 
 function formatMMSS(totalSeconds: number): string {
@@ -166,7 +227,6 @@ function recordCompletedFlight(
   return updated;
 }
 
-// Gentle dual-tone cabin chime upon landing
 function playCabinLandingChime(): void {
   if (typeof window === "undefined") return;
   try {
@@ -177,8 +237,8 @@ function playCabinLandingChime(): void {
     if (!AudioCtx) return;
     const ctx = new AudioCtx();
     const tones = [
-      { freq: 587.33, start: 0 }, // D5
-      { freq: 440.0, start: 0.34 }, // A4
+      { freq: 587.33, start: 0 },
+      { freq: 440.0, start: 0.34 },
     ];
     tones.forEach((t) => {
       const osc = ctx.createOscillator();
@@ -207,6 +267,46 @@ function playCabinLandingChime(): void {
   }
 }
 
+// Individual Slippy Tile with automatic OSM monochrome fallback if CARTO CDN fails
+const GpsMapTile: React.FC<{
+  z: number;
+  tx: number;
+  ty: number;
+  left: number;
+  top: number;
+}> = React.memo(({ z, tx, ty, left, top }) => {
+  const [useFallback, setUseFallback] = useState(false);
+  const sub = CARTO_SUBDOMAINS[Math.abs(tx + ty) % CARTO_SUBDOMAINS.length];
+  const src = useFallback
+    ? `https://tile.openstreetmap.org/${z}/${tx}/${ty}.png`
+    : `https://${sub}.basemaps.cartocdn.com/dark_all/${z}/${tx}/${ty}@2x.png`;
+
+  return (
+    // eslint-disable-next-line @next/next/no-img-element
+    <img
+      src={src}
+      alt=""
+      draggable={false}
+      onError={() => {
+        if (!useFallback) setUseFallback(true);
+      }}
+      style={{
+        position: "absolute",
+        left: `${left}px`,
+        top: `${top}px`,
+        width: `${TILE_SIZE}px`,
+        height: `${TILE_SIZE}px`,
+        maxWidth: "none",
+        filter: useFallback
+          ? "invert(1) hue-rotate(180deg) saturate(0) brightness(0.85) contrast(1.25)"
+          : "saturate(0) brightness(1.55) contrast(1.22)",
+      }}
+      className="select-none pointer-events-none"
+    />
+  );
+});
+GpsMapTile.displayName = "GpsMapTile";
+
 type FlightPhase = "preflight" | "airborne" | "landed";
 
 export const FocusFlightWidget: React.FC<FocusFlightWidgetProps> = React.memo(
@@ -227,16 +327,20 @@ export const FocusFlightWidget: React.FC<FocusFlightWidgetProps> = React.memo(
     const [customInput, setCustomInput] = useState<string>("35");
 
     const [totalSeconds, setTotalSeconds] = useState<number>(25 * 60);
-    const [remainingSeconds, setRemainingSeconds] = useState<number>(25 * 60);
+    const [remainingMs, setRemainingMs] = useState<number>(25 * 60 * 1000);
     const [isPaused, setIsPaused] = useState<boolean>(false);
     const [objective, setObjective] = useState<string>(initialObjective);
     const [cabinAudioOn, setCabinAudioOn] = useState<boolean>(false);
+    const [gpsZoom, setGpsZoom] = useState<number>(9);
+    const [trackUp, setTrackUp] = useState<boolean>(true);
     const [flightLog, setFlightLog] = useState<FlightLogData>({
       totalFlights: 0,
       totalMinutes: 0,
     });
 
-    // Web Audio cabin noise node refs
+    // Wall-clock deadline ref so live GPS glides smoothly at 10fps and never drifts in background tabs
+    const flightDeadlineMsRef = useRef<number>(0);
+
     const audioCtxRef = useRef<AudioContext | null>(null);
     const cabinGainRef = useRef<GainNode | null>(null);
     const cabinSourceRef = useRef<AudioBufferSourceNode | null>(null);
@@ -257,7 +361,6 @@ export const FocusFlightWidget: React.FC<FocusFlightWidgetProps> = React.memo(
       }
     }, [pinnedTask, initialObjective]);
 
-    // Synthesized low-volume aircraft cabin brown/white noise via Web Audio API
     const stopCabinNoise = useCallback(() => {
       const ctx = audioCtxRef.current;
       const gain = cabinGainRef.current;
@@ -303,7 +406,6 @@ export const FocusFlightWidget: React.FC<FocusFlightWidgetProps> = React.memo(
         const buffer = ctx.createBuffer(1, bufferLength, sampleRate);
         const channel = buffer.getChannelData(0);
 
-        // Integrated brown-ish cabin rumble mixed with soft air hiss
         let lastOut = 0;
         for (let i = 0; i < bufferLength; i++) {
           const white = Math.random() * 2 - 1;
@@ -363,41 +465,41 @@ export const FocusFlightWidget: React.FC<FocusFlightWidgetProps> = React.memo(
     const destination = useMemo(() => findAirport(destCode), [destCode]);
     const totalDistanceMiles = useMemo(
       () =>
-        origin.code === destination.code ? 0 : haversineMiles(origin, destination),
+        origin.code === destination.code
+          ? 0
+          : haversineMiles(origin, destination),
       [origin, destination]
     );
 
-    // Tick flight countdown when airborne and not on hold
+    // Smooth 200ms GPS tick so the live map glides continuously under the aircraft
     useEffect(() => {
       if (phase !== "airborne" || isPaused) return;
       const id = window.setInterval(() => {
-        setRemainingSeconds((prev) => {
-          if (prev <= 1) {
-            setPhase("landed");
-            if (!landedLoggedRef.current) {
-              landedLoggedRef.current = true;
-              playCabinLandingChime();
-              const mins = Math.max(1, Math.round(totalSeconds / 60));
-              const updated = recordCompletedFlight(
-                origin.code,
-                destination.code,
-                mins
-              );
-              setFlightLog(updated);
-              onShowToast(
-                `Landed in ${destination.city} (${origin.code} → ${destination.code}) · ${mins}m logged`
-              );
-              onTimerSnapshotEventRef.current?.({
-                remainingSeconds: 0,
-                totalSeconds,
-                reason: "complete",
-              });
-            }
-            return 0;
+        const leftMs = Math.max(0, flightDeadlineMsRef.current - Date.now());
+        setRemainingMs(leftMs);
+        if (leftMs <= 0) {
+          setPhase("landed");
+          if (!landedLoggedRef.current) {
+            landedLoggedRef.current = true;
+            playCabinLandingChime();
+            const mins = Math.max(1, Math.round(totalSeconds / 60));
+            const updated = recordCompletedFlight(
+              origin.code,
+              destination.code,
+              mins
+            );
+            setFlightLog(updated);
+            onShowToast(
+              `Landed in ${destination.city} (${origin.code} → ${destination.code}) · ${mins}m logged`
+            );
+            onTimerSnapshotEventRef.current?.({
+              remainingSeconds: 0,
+              totalSeconds,
+              reason: "complete",
+            });
           }
-          return prev - 1;
-        });
-      }, 1000);
+        }
+      }, 200);
       return () => window.clearInterval(id);
     }, [
       phase,
@@ -415,7 +517,7 @@ export const FocusFlightWidget: React.FC<FocusFlightWidgetProps> = React.memo(
       setOriginCode(preset.origin);
       setDestCode(preset.destination);
       setTotalSeconds(preset.minutes * 60);
-      setRemainingSeconds(preset.minutes * 60);
+      setRemainingMs(preset.minutes * 60 * 1000);
     };
 
     const handleCustomMinutesChange = (val: string) => {
@@ -423,7 +525,7 @@ export const FocusFlightWidget: React.FC<FocusFlightWidgetProps> = React.memo(
       const parsed = Math.max(1, Math.min(240, parseInt(val, 10) || 25));
       setDurationMinutes(parsed);
       setTotalSeconds(parsed * 60);
-      setRemainingSeconds(parsed * 60);
+      setRemainingMs(parsed * 60 * 1000);
     };
 
     const handleSwapAirports = () => {
@@ -443,7 +545,8 @@ export const FocusFlightWidget: React.FC<FocusFlightWidgetProps> = React.memo(
       landedLoggedRef.current = false;
       setDurationMinutes(mins);
       setTotalSeconds(secs);
-      setRemainingSeconds(secs);
+      setRemainingMs(secs * 1000);
+      flightDeadlineMsRef.current = Date.now() + secs * 1000;
       setIsPaused(false);
       setPhase("airborne");
       if (objective.trim()) {
@@ -455,11 +558,15 @@ export const FocusFlightWidget: React.FC<FocusFlightWidgetProps> = React.memo(
       setIsPaused((prev) => {
         const next = !prev;
         if (next) {
+          const leftMs = Math.max(0, flightDeadlineMsRef.current - Date.now());
+          setRemainingMs(leftMs);
           onTimerSnapshotEvent?.({
-            remainingSeconds,
+            remainingSeconds: Math.ceil(leftMs / 1000),
             totalSeconds,
             reason: "pause",
           });
+        } else {
+          flightDeadlineMsRef.current = Date.now() + remainingMs;
         }
         return next;
       });
@@ -468,23 +575,74 @@ export const FocusFlightWidget: React.FC<FocusFlightWidgetProps> = React.memo(
     const handleAbort = () => {
       setIsPaused(false);
       setPhase("preflight");
-      setRemainingSeconds(durationMinutes * 60);
+      setRemainingMs(durationMinutes * 60 * 1000);
       setTotalSeconds(durationMinutes * 60);
     };
+
+    const remainingSeconds = Math.ceil(remainingMs / 1000);
+    const totalMs = totalSeconds * 1000;
 
     const progress =
       phase === "preflight"
         ? 0
         : phase === "landed"
         ? 1
-        : totalSeconds > 0
-        ? Math.min(1, Math.max(0, 1 - remainingSeconds / totalSeconds))
+        : totalMs > 0
+        ? Math.min(1, Math.max(0, 1 - remainingMs / totalMs))
         : 0;
+
+    // Live GPS aircraft position & forward azimuth heading along the Great-Circle route
+    const currentPos = useMemo(
+      () => interpolateGreatCircle(origin, destination, progress),
+      [origin, destination, progress]
+    );
+
+    const lookAheadPos = useMemo(() => {
+      const nextT = Math.min(1, progress + 0.015);
+      if (nextT <= progress && progress > 0) {
+        const prevPos = interpolateGreatCircle(
+          origin,
+          destination,
+          Math.max(0, progress - 0.015)
+        );
+        return { from: prevPos, to: currentPos };
+      }
+      return {
+        from: currentPos,
+        to: interpolateGreatCircle(origin, destination, nextT),
+      };
+    }, [origin, destination, progress, currentPos]);
+
+    const headingDeg = useMemo(
+      () => computeBearingDeg(lookAheadPos.from, lookAheadPos.to),
+      [lookAheadPos]
+    );
 
     const distanceRemaining = Math.max(
       0,
       Math.round(totalDistanceMiles * (1 - progress))
     );
+
+    // Simulated realistic aviation groundspeed (knots) & flight level for cockpit GPS HUD
+    const { groundSpeedKts, altitudeFt } = useMemo(() => {
+      if (phase !== "airborne") return { groundSpeedKts: 0, altitudeFt: 0 };
+      if (isPaused) return { groundSpeedKts: 240, altitudeFt: 18000 };
+      const hours = Math.max(0.15, totalSeconds / 3600);
+      const cruiseMph = Math.min(560, Math.max(290, totalDistanceMiles / hours));
+      const kts = Math.round(cruiseMph * 0.868976);
+      // Climb first 12%, cruise middle, descend final 15%
+      const climbFactor =
+        progress < 0.12
+          ? progress / 0.12
+          : progress > 0.85
+          ? (1 - progress) / 0.15
+          : 1;
+      const peakAlt = totalDistanceMiles > 500 ? 36000 : 24000;
+      return {
+        groundSpeedKts: kts,
+        altitudeFt: Math.max(1500, Math.round((peakAlt * climbFactor) / 100) * 100),
+      };
+    }, [phase, isPaused, totalSeconds, totalDistanceMiles, progress]);
 
     const etaFormatted = useMemo(() => {
       const arrival = new Date(Date.now() + remainingSeconds * 1000);
@@ -494,91 +652,97 @@ export const FocusFlightWidget: React.FC<FocusFlightWidgetProps> = React.memo(
       });
     }, [remainingSeconds]);
 
-    // Radar map projection & dynamic framing viewBox
-    const radarGeometry = useMemo(() => {
-      const p1 = { x: origin.lon + 180, y: 90 - origin.lat };
-      const p2 = { x: destination.lon + 180, y: 90 - destination.lat };
+    // Slippy-Map GPS Camera Plane (960x960 internal plane centered on the aircraft so any 360° Track-Up rotation fills edge-to-edge)
+    const PLANE_STAGE = 960;
+    const STAGE_HALF = PLANE_STAGE / 2;
 
-      const dx = p2.x - p1.x;
-      const dy = p2.y - p1.y;
-      const span = Math.max(12, Math.hypot(dx, dy));
+    const gpsStageData = useMemo(() => {
+      const z = gpsZoom;
+      const numTiles = Math.pow(2, z);
+      const centerWorldX = lonToWorldPx(currentPos.lon, z);
+      const centerWorldY = latToWorldPx(currentPos.lat, z);
 
-      // Quadratic arc control point lifted poleward for great-circle curvature
-      const midX = (p1.x + p2.x) / 2;
-      const midY = (p1.y + p2.y) / 2;
-      const lift = Math.min(22, Math.max(2.2, span * 0.2));
-      const norm = Math.hypot(dx, dy) || 1;
-      // Always arch upward visually (-y in SVG)
-      const perpX = (-dy / norm) * lift * 0.35 * (dx >= 0 ? 1 : -1);
-      const ctrl = {
-        x: midX + perpX,
-        y: Math.max(6, midY - lift),
-      };
+      const baseTileX = Math.floor(centerWorldX / TILE_SIZE);
+      const baseTileY = Math.floor(centerWorldY / TILE_SIZE);
 
-      // ViewBox framed around origin, destination, and arc apex with 3.1:1 aspect ratio
-      const minX = Math.min(p1.x, p2.x, ctrl.x);
-      const maxX = Math.max(p1.x, p2.x, ctrl.x);
-      const minY = Math.min(p1.y, p2.y, ctrl.y);
-      const maxY = Math.max(p1.y, p2.y, ctrl.y);
+      // Sub-tile pixel offset of the aircraft inside baseTile
+      const offsetX = centerWorldX - baseTileX * TILE_SIZE;
+      const offsetY = centerWorldY - baseTileY * TILE_SIZE;
 
-      const aspect = 3.1;
-      const rawW = Math.max(18, (maxX - minX) * 1.75);
-      const rawH = Math.max(7, (maxY - minY) * 2.05);
-      const vw = Math.max(rawW, rawH * aspect);
-      const vh = vw / aspect;
-      const cx = (minX + maxX) / 2;
-      const cy = (minY + maxY) / 2;
-      const vx = Math.max(0, Math.min(360 - vw, cx - vw / 2));
-      const vy = Math.max(0, Math.min(180 - vh, cy - vh / 2));
+      const tiles: Array<{
+        key: string;
+        tx: number;
+        ty: number;
+        left: number;
+        top: number;
+      }> = [];
 
-      // Evaluate quadratic Bezier at t = progress for aircraft position + heading
-      const t = progress;
-      const omt = 1 - t;
-      const planeX = omt * omt * p1.x + 2 * omt * t * ctrl.x + t * t * p2.x;
-      const planeY = omt * omt * p1.y + 2 * omt * t * ctrl.y + t * t * p2.y;
+      // 5x5 tile neighborhood around aircraft covers 1280x1280px seamlessly with stable keys across tile boundaries
+      for (let dy = -2; dy <= 2; dy++) {
+        const ty = baseTileY + dy;
+        if (ty < 0 || ty >= numTiles) continue;
+        for (let dx = -2; dx <= 2; dx++) {
+          const rawTx = baseTileX + dx;
+          const wrappedTx = ((rawTx % numTiles) + numTiles) % numTiles;
+          const left = STAGE_HALF - offsetX + dx * TILE_SIZE;
+          const top = STAGE_HALF - offsetY + dy * TILE_SIZE;
+          tiles.push({
+            key: `${z}-${rawTx}-${ty}`,
+            tx: wrappedTx,
+            ty,
+            left,
+            top,
+          });
+        }
+      }
 
-      const tanX = 2 * omt * (ctrl.x - p1.x) + 2 * t * (p2.x - ctrl.x);
-      const tanY = 2 * omt * (ctrl.y - p1.y) + 2 * t * (p2.y - ctrl.y);
-      const angleDeg = (Math.atan2(tanY, tanX) * 180) / Math.PI;
+      // Project Great-Circle route samples onto stage pixel space relative to the centered aircraft
+      const SAMPLES = 48;
+      const pastPts: string[] = [];
+      const futurePts: string[] = [];
 
-      // De Casteljau split at t so flown path is an exact quadratic segment from p1 -> plane
-      const splitCtrlX = omt * p1.x + t * ctrl.x;
-      const splitCtrlY = omt * p1.y + t * ctrl.y;
+      const toStageXY = (pt: LatLon) => ({
+        x: STAGE_HALF + (lonToWorldPx(pt.lon, z) - centerWorldX),
+        y: STAGE_HALF + (latToWorldPx(pt.lat, z) - centerWorldY),
+      });
 
-      // Scale marker radius proportionally to viewBox height so markers look crisp at any zoom
-      const unit = vh / 120;
+      for (let i = 0; i <= SAMPLES; i++) {
+        const f = i / SAMPLES;
+        const pt = interpolateGreatCircle(origin, destination, f);
+        const xy = toStageXY(pt);
+        if (f <= progress) {
+          pastPts.push(`${xy.x.toFixed(1)},${xy.y.toFixed(1)}`);
+        }
+        if (f >= progress) {
+          futurePts.push(`${xy.x.toFixed(1)},${xy.y.toFixed(1)}`);
+        }
+      }
+      // Ensure exact join at aircraft center (STAGE_HALF, STAGE_HALF)
+      pastPts.push(`${STAGE_HALF},${STAGE_HALF}`);
+      futurePts.unshift(`${STAGE_HALF},${STAGE_HALF}`);
+
+      const originXY = toStageXY(origin);
+      const destXY = toStageXY(destination);
 
       return {
-        p1,
-        p2,
-        ctrl,
-        viewBox: `${vx.toFixed(2)} ${vy.toFixed(2)} ${vw.toFixed(2)} ${vh.toFixed(2)}`,
-        fullArcPath: `M ${p1.x.toFixed(2)} ${p1.y.toFixed(2)} Q ${ctrl.x.toFixed(
-          2
-        )} ${ctrl.y.toFixed(2)} ${p2.x.toFixed(2)} ${p2.y.toFixed(2)}`,
-        flownArcPath: `M ${p1.x.toFixed(2)} ${p1.y.toFixed(
-          2
-        )} Q ${splitCtrlX.toFixed(2)} ${splitCtrlY.toFixed(
-          2
-        )} ${planeX.toFixed(2)} ${planeY.toFixed(2)}`,
-        planeX,
-        planeY,
-        angleDeg,
-        unit,
-        vx,
-        vy,
-        vw,
-        vh,
+        tiles,
+        pastPolyline: pastPts.join(" "),
+        futurePolyline: futurePts.join(" "),
+        originXY,
+        destXY,
       };
-    }, [origin, destination, progress]);
+    }, [gpsZoom, currentPos, origin, destination, progress, STAGE_HALF]);
 
     const hoursFlownLabel =
       flightLog.totalMinutes >= 60
         ? `${(flightLog.totalMinutes / 60).toFixed(1)}h`
         : `${flightLog.totalMinutes}m`;
 
+    const mapRotationDeg = trackUp ? -headingDeg : 0;
+    const planeRotationDeg = trackUp ? 0 : headingDeg;
+
     return (
-      <div className="flex flex-col justify-between gap-4 w-full h-full">
+      <div className="flex flex-col justify-between gap-3.5 w-full h-full">
         {/* Top Bar: Flight Route Indicator + Log Stats + Cabin Noise Toggle */}
         <div className="flex items-center justify-between gap-2">
           <div className="flex items-center gap-2.5 min-w-0">
@@ -597,7 +761,7 @@ export const FocusFlightWidget: React.FC<FocusFlightWidgetProps> = React.memo(
                     isPaused ? "bg-zinc-500" : "bg-white animate-pulse"
                   }`}
                 />
-                {isPaused ? "HOLD" : "CRZ"}
+                {isPaused ? "HOLD" : "GPS NAV"}
               </span>
             )}
           </div>
@@ -634,165 +798,309 @@ export const FocusFlightWidget: React.FC<FocusFlightWidgetProps> = React.memo(
           </div>
         </div>
 
-        {/* Minimalist Black & White Flight Radar Map */}
-        <div className="relative w-full overflow-hidden rounded-xl border border-white/[0.07] bg-zinc-950/90">
-          <svg
-            viewBox={radarGeometry.viewBox}
-            className="w-full h-[136px] sm:h-[148px] block select-none"
-            aria-label={`Flight radar from ${origin.city} to ${destination.city}`}
+        {/* Live Airplane Cockpit GPS Moving Map */}
+        <div className="relative w-full h-[196px] sm:h-[214px] overflow-hidden rounded-xl border border-white/[0.1] bg-[#121215]">
+          {/* Rotating Slippy-Tile Map + Great-Circle Vector Layer Centered on Aircraft */}
+          <div
+            style={{
+              position: "absolute",
+              left: "50%",
+              top: "50%",
+              width: `${PLANE_STAGE}px`,
+              height: `${PLANE_STAGE}px`,
+              marginLeft: `${-STAGE_HALF}px`,
+              marginTop: `${-STAGE_HALF}px`,
+              transform: `rotate(${mapRotationDeg.toFixed(2)}deg)`,
+              transition: "transform 0.35s linear",
+              willChange: "transform",
+            }}
           >
-            {/* Subtle monochrome graticule radar lines */}
-            {[30, 60, 90, 120, 150, 180, 210, 240, 270, 300, 330].map((lonX) => (
-              <line
-                key={`lon-${lonX}`}
-                x1={lonX}
-                y1={0}
-                x2={lonX}
-                y2={180}
-                stroke="rgba(255,255,255,0.035)"
-                strokeWidth="1"
-                vectorEffect="non-scaling-stroke"
-              />
-            ))}
-            {[30, 60, 90, 120, 150].map((latY) => (
-              <line
-                key={`lat-${latY}`}
-                x1={0}
-                y1={latY}
-                x2={360}
-                y2={latY}
-                stroke="rgba(255,255,255,0.035)"
-                strokeWidth="1"
-                vectorEffect="non-scaling-stroke"
+            {/* Real Live Monochrome Street/Coastline/City Map Tiles */}
+            {gpsStageData.tiles.map((t) => (
+              <GpsMapTile
+                key={t.key}
+                z={gpsZoom}
+                tx={t.tx}
+                ty={t.ty}
+                left={t.left}
+                top={t.top}
               />
             ))}
 
-            {/* Monochrome Continental Silhouettes */}
-            {WORLD_SILHOUETTES.map((d, idx) => (
-              <path
-                key={idx}
-                d={d}
-                fill="rgba(255,255,255,0.035)"
-                stroke="rgba(255,255,255,0.09)"
-                strokeWidth="1"
-                strokeLinejoin="round"
-                vectorEffect="non-scaling-stroke"
-              />
-            ))}
-
-            {/* Planned Thin Flight Arc */}
-            <path
-              d={radarGeometry.fullArcPath}
-              fill="none"
-              stroke="rgba(255,255,255,0.22)"
-              strokeWidth="1.25"
-              strokeDasharray="3 3"
-              vectorEffect="non-scaling-stroke"
-            />
-
-            {/* Flown Solid Flight Arc */}
-            {progress > 0 && (
-              <path
-                d={radarGeometry.flownArcPath}
-                fill="none"
-                stroke="rgba(255,255,255,0.9)"
-                strokeWidth="1.5"
-                strokeLinecap="round"
-                vectorEffect="non-scaling-stroke"
-              />
-            )}
-
-            {/* Origin & Destination Airport Nodes */}
-            <circle
-              cx={radarGeometry.p1.x}
-              cy={radarGeometry.p1.y}
-              r={radarGeometry.unit * 2.6}
-              fill="#09090b"
-              stroke="rgba(255,255,255,0.85)"
-              strokeWidth="1.4"
-              vectorEffect="non-scaling-stroke"
-            />
-            <circle
-              cx={radarGeometry.p2.x}
-              cy={radarGeometry.p2.y}
-              r={radarGeometry.unit * 2.6}
-              fill={phase === "landed" ? "#ffffff" : "#09090b"}
-              stroke="rgba(255,255,255,0.85)"
-              strokeWidth="1.4"
-              vectorEffect="non-scaling-stroke"
-            />
-
-            {/* Airport Labels */}
-            <text
-              x={radarGeometry.p1.x}
-              y={radarGeometry.p1.y + radarGeometry.unit * 10}
-              textAnchor="middle"
-              fill="rgba(255,255,255,0.72)"
-              fontSize={radarGeometry.unit * 7.5}
-              fontFamily="ui-monospace, SFMono-Regular, Menlo, monospace"
-              fontWeight="600"
+            {/* Projected GPS Flight Course Line & Airport Beacons */}
+            <svg
+              width={PLANE_STAGE}
+              height={PLANE_STAGE}
+              viewBox={`0 0 ${PLANE_STAGE} ${PLANE_STAGE}`}
+              className="absolute inset-0 pointer-events-none"
             >
-              {origin.code}
-            </text>
-            <text
-              x={radarGeometry.p2.x}
-              y={radarGeometry.p2.y + radarGeometry.unit * 10}
-              textAnchor="middle"
-              fill="rgba(255,255,255,0.72)"
-              fontSize={radarGeometry.unit * 7.5}
-              fontFamily="ui-monospace, SFMono-Regular, Menlo, monospace"
-              fontWeight="600"
-            >
-              {destination.code}
-            </text>
-
-            {/* Real-Time Aircraft Marker Along Arc */}
-            {origin.code !== destination.code && (
-              <g
-                transform={`translate(${radarGeometry.planeX.toFixed(
-                  3
-                )}, ${radarGeometry.planeY.toFixed(
-                  3
-                )}) rotate(${radarGeometry.angleDeg.toFixed(2)}) scale(${(
-                  radarGeometry.unit * 1.15
-                ).toFixed(4)})`}
-              >
-                {phase === "airborne" && !isPaused && (
-                  <circle
-                    cx="0"
-                    cy="0"
-                    r="7"
-                    fill="none"
-                    stroke="rgba(255,255,255,0.22)"
-                    strokeWidth="0.7"
-                  />
-                )}
-                {/* Crisp top-down aircraft silhouette pointing +X */}
-                <path
-                  d="M 5.5 0 L 1.6 -1.1 L -1.2 -5.2 L -2.6 -5.2 L -1.1 -1.1 L -4.2 -0.9 L -5.4 -2.6 L -6.3 -2.6 L -5.5 0 L -6.3 2.6 L -5.4 2.6 L -4.2 0.9 L -1.1 1.1 L -2.6 5.2 L -1.2 5.2 L 1.6 1.1 Z"
-                  fill="#ffffff"
+              {/* Flown Breadcrumb Track */}
+              {progress > 0 && (
+                <polyline
+                  points={gpsStageData.pastPolyline}
+                  fill="none"
+                  stroke="rgba(255,255,255,0.45)"
+                  strokeWidth="2"
                 />
+              )}
+
+              {/* Active Forward GPS Course Vector */}
+              <polyline
+                points={gpsStageData.futurePolyline}
+                fill="none"
+                stroke="#ffffff"
+                strokeWidth="2.2"
+                strokeDasharray="6 5"
+              />
+
+              {/* Origin Airport Beacon */}
+              <g
+                transform={`translate(${gpsStageData.originXY.x.toFixed(
+                  1
+                )}, ${gpsStageData.originXY.y.toFixed(1)})`}
+              >
+                <circle
+                  r="4.5"
+                  fill="#09090b"
+                  stroke="#ffffff"
+                  strokeWidth="1.8"
+                />
+                <g transform={`rotate(${(-mapRotationDeg).toFixed(2)})`}>
+                  <rect
+                    x="-16"
+                    y="7"
+                    width="32"
+                    height="13"
+                    rx="3"
+                    fill="rgba(9,9,11,0.85)"
+                    stroke="rgba(255,255,255,0.25)"
+                    strokeWidth="0.8"
+                  />
+                  <text
+                    x="0"
+                    y="16.5"
+                    textAnchor="middle"
+                    fill="#ffffff"
+                    fontSize="9"
+                    fontFamily="ui-monospace, SFMono-Regular, Menlo, monospace"
+                    fontWeight="700"
+                  >
+                    {origin.code}
+                  </text>
+                </g>
               </g>
+
+              {/* Destination Airport Beacon */}
+              <g
+                transform={`translate(${gpsStageData.destXY.x.toFixed(
+                  1
+                )}, ${gpsStageData.destXY.y.toFixed(1)})`}
+              >
+                <circle
+                  r="5"
+                  fill="#ffffff"
+                  stroke="#09090b"
+                  strokeWidth="1.8"
+                />
+                <g transform={`rotate(${(-mapRotationDeg).toFixed(2)})`}>
+                  <rect
+                    x="-16"
+                    y="7"
+                    width="32"
+                    height="13"
+                    rx="3"
+                    fill="rgba(9,9,11,0.85)"
+                    stroke="rgba(255,255,255,0.35)"
+                    strokeWidth="0.8"
+                  />
+                  <text
+                    x="0"
+                    y="16.5"
+                    textAnchor="middle"
+                    fill="#ffffff"
+                    fontSize="9"
+                    fontFamily="ui-monospace, SFMono-Regular, Menlo, monospace"
+                    fontWeight="700"
+                  >
+                    {destination.code}
+                  </text>
+                </g>
+              </g>
+            </svg>
+          </div>
+
+          {/* Subtle Vignette + Cockpit GPS Compass Ring & Centered Aircraft */}
+          <div
+            aria-hidden
+            className="pointer-events-none absolute inset-0"
+            style={{
+              background:
+                "radial-gradient(circle at 50% 50%, transparent 48%, rgba(9,9,11,0.55) 100%)",
+            }}
+          />
+
+          {/* Centered Cockpit GPS Compass Rose + Live Aircraft Symbol */}
+          <svg
+            viewBox="-90 -90 180 180"
+            className="pointer-events-none absolute left-1/2 top-1/2 w-[164px] h-[164px] -translate-x-1/2 -translate-y-1/2"
+          >
+            {/* GPS Range Ring */}
+            <circle
+              cx="0"
+              cy="0"
+              r="64"
+              fill="none"
+              stroke="rgba(255,255,255,0.2)"
+              strokeWidth="1"
+              strokeDasharray="2 4"
+            />
+            {/* Rotating Compass Ring (rotates with map in Track-Up mode) */}
+            <g transform={`rotate(${mapRotationDeg.toFixed(2)})`}>
+              {[0, 30, 60, 90, 120, 150, 180, 210, 240, 270, 300, 330].map(
+                (deg) => (
+                  <line
+                    key={deg}
+                    x1="0"
+                    y1="-64"
+                    x2="0"
+                    y2={deg % 90 === 0 ? "-58" : "-60.5"}
+                    stroke={
+                      deg === 0
+                        ? "rgba(255,255,255,0.85)"
+                        : "rgba(255,255,255,0.3)"
+                    }
+                    strokeWidth={deg % 90 === 0 ? "1.4" : "1"}
+                    transform={`rotate(${deg})`}
+                  />
+                )
+              )}
+              {[
+                { label: "N", x: 0, y: -70 },
+                { label: "E", x: 73, y: 3 },
+                { label: "S", x: 0, y: 76 },
+                { label: "W", x: -73, y: 3 },
+              ].map((c) => (
+                <text
+                  key={c.label}
+                  x={c.x}
+                  y={c.y}
+                  textAnchor="middle"
+                  fill={
+                    c.label === "N"
+                      ? "rgba(255,255,255,0.9)"
+                      : "rgba(255,255,255,0.45)"
+                  }
+                  fontSize="8.5"
+                  fontFamily="ui-monospace, SFMono-Regular, Menlo, monospace"
+                  fontWeight="700"
+                >
+                  {c.label}
+                </text>
+              ))}
+            </g>
+
+            {/* Fixed Nose-Up Lubber Triangle at Top of Compass Ring when Track-Up */}
+            {trackUp && (
+              <polygon
+                points="0,-63 -3.5,-69 3.5,-69"
+                fill="rgba(255,255,255,0.9)"
+              />
             )}
+
+            {/* Aircraft Silhouette Centered Over Live Ground Position (Nose pointing UP at 0deg) */}
+            <g transform={`rotate(${planeRotationDeg.toFixed(2)})`}>
+              {/* Subtle dark halo for crisp contrast over bright city streets */}
+              <path
+                d="M 0 -13 L 2.4 -4 L 12 1.5 L 12 4.2 L 2.3 1.4 L 2 8.2 L 5.8 11 L 5.8 12.8 L 0 11.2 L -5.8 12.8 L -5.8 11 L -2 8.2 L -2.3 1.4 L -12 4.2 L -12 1.5 L -2.4 -4 Z"
+                fill="#ffffff"
+                stroke="#09090b"
+                strokeWidth="1.8"
+                strokeLinejoin="round"
+              />
+            </g>
           </svg>
 
-          {/* Subtle Corner Overlay Coordinates */}
-          <div className="pointer-events-none absolute top-2 left-3 right-3 flex items-center justify-between font-mono text-[10px] text-zinc-500">
+          {/* Top-Left Aviation GPS HUD Tape */}
+          <div className="pointer-events-none absolute top-2.5 left-2.5 flex items-center gap-2 rounded-md border border-white/15 bg-zinc-950/85 px-2 py-1 font-mono text-[10px] text-zinc-200">
             <span>
-              {origin.city} → {destination.city}
+              HDG {String(Math.round(headingDeg)).padStart(3, "0")}°
             </span>
-            <span>{totalDistanceMiles.toLocaleString()} mi</span>
+            {phase === "airborne" && (
+              <>
+                <span className="text-zinc-600">·</span>
+                <span>{groundSpeedKts} KT</span>
+                <span className="text-zinc-600 hidden sm:inline">·</span>
+                <span className="hidden sm:inline">
+                  FL{String(Math.round(altitudeFt / 100)).padStart(3, "0")}
+                </span>
+              </>
+            )}
+          </div>
+
+          {/* Top-Right Live GPS Coordinates */}
+          <div className="pointer-events-none absolute top-2.5 right-2.5 rounded-md border border-white/15 bg-zinc-950/85 px-2 py-1 font-mono text-[10px] text-zinc-300">
+            {formatCoord(currentPos.lat, currentPos.lon)}
+          </div>
+
+          {/* Bottom-Left Current Location / Route Context */}
+          <div className="pointer-events-none absolute bottom-2.5 left-2.5 rounded-md border border-white/10 bg-zinc-950/85 px-2 py-1 font-mono text-[10px] text-zinc-400">
+            {phase === "preflight"
+              ? `RWY · ${origin.city} (${origin.code})`
+              : phase === "landed"
+              ? `GATE · ${destination.city} (${destination.code})`
+              : `${origin.code} → ${destination.code} · ${distanceRemaining} mi`}
+          </div>
+
+          {/* Bottom-Right Interactive GPS Controls: Track-Up / North-Up + Zoom */}
+          <div className="absolute bottom-2.5 right-2.5 flex items-center gap-1">
+            <button
+              type="button"
+              onClick={() => setTrackUp((v) => !v)}
+              className="inline-flex items-center gap-1 rounded-md border border-white/15 bg-zinc-950/90 hover:bg-zinc-900 px-2 py-1 font-mono text-[10px] text-zinc-200 transition-colors"
+              title={
+                trackUp
+                  ? "Cockpit Track-Up GPS (click for North-Up)"
+                  : "North-Up Map (click for Cockpit Track-Up)"
+              }
+            >
+              <Compass className="w-3 h-3" />
+              <span>{trackUp ? "TRK UP" : "N UP"}</span>
+            </button>
+
+            <div className="inline-flex items-center rounded-md border border-white/15 bg-zinc-950/90 overflow-hidden">
+              <button
+                type="button"
+                onClick={() => setGpsZoom((z) => Math.max(5, z - 1))}
+                className="p-1 text-zinc-300 hover:text-white hover:bg-white/10 transition-colors"
+                title="Zoom out GPS"
+                aria-label="Zoom out GPS"
+              >
+                <Minus className="w-3 h-3" />
+              </button>
+              <span className="px-1.5 font-mono text-[10px] text-zinc-400">
+                Z{gpsZoom}
+              </span>
+              <button
+                type="button"
+                onClick={() => setGpsZoom((z) => Math.min(12, z + 1))}
+                className="p-1 text-zinc-300 hover:text-white hover:bg-white/10 transition-colors"
+                title="Zoom in GPS"
+                aria-label="Zoom in GPS"
+              >
+                <Plus className="w-3 h-3" />
+              </button>
+            </div>
           </div>
         </div>
 
         {/* STATE 1: PRE-FLIGHT PICKER */}
         {phase === "preflight" && (
           <div className="flex flex-col gap-3">
-            {/* Duration Presets + Custom */}
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div className="inline-flex items-center rounded-lg border border-white/[0.08] bg-zinc-950/60 p-0.5">
                 {DURATION_PRESETS.map((p) => {
-                  const active = !isCustomDuration && durationMinutes === p.minutes;
+                  const active =
+                    !isCustomDuration && durationMinutes === p.minutes;
                   return (
                     <button
                       key={p.label}
@@ -835,7 +1143,9 @@ export const FocusFlightWidget: React.FC<FocusFlightWidgetProps> = React.memo(
                     className="w-11 bg-transparent font-mono text-xs text-white text-right focus:outline-none"
                     aria-label="Custom focus minutes"
                   />
-                  <span className="font-mono text-[11px] text-zinc-500">min</span>
+                  <span className="font-mono text-[11px] text-zinc-500">
+                    min
+                  </span>
                 </div>
               )}
 
@@ -920,7 +1230,6 @@ export const FocusFlightWidget: React.FC<FocusFlightWidgetProps> = React.memo(
         {phase === "airborne" && (
           <div className="flex flex-col gap-3">
             <div className="flex flex-wrap items-end justify-between gap-4">
-              {/* Monospace Countdown */}
               <div>
                 <div className="font-mono text-[10px] uppercase tracking-widest text-zinc-500">
                   Time Remaining
@@ -930,7 +1239,6 @@ export const FocusFlightWidget: React.FC<FocusFlightWidgetProps> = React.memo(
                 </div>
               </div>
 
-              {/* Minimal Aviation Telemetry */}
               <div className="flex items-center gap-5 font-mono">
                 <div>
                   <div className="text-[10px] uppercase tracking-widest text-zinc-500">
@@ -959,7 +1267,6 @@ export const FocusFlightWidget: React.FC<FocusFlightWidgetProps> = React.memo(
               </div>
             </div>
 
-            {/* Single-Line Objective + Low-Profile Hold / Abort Controls */}
             <div className="flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-2 pt-1 border-t border-white/[0.06]">
               <div className="flex-1 flex items-center gap-1.5 min-w-0">
                 <input
@@ -1029,9 +1336,7 @@ export const FocusFlightWidget: React.FC<FocusFlightWidgetProps> = React.memo(
                 </span>
               </div>
               <p className="text-xs text-zinc-500 truncate">
-                {objective.trim()
-                  ? `${objective.trim()} · `
-                  : ""}
+                {objective.trim() ? `${objective.trim()} · ` : ""}
                 Log: {flightLog.totalFlights}{" "}
                 {flightLog.totalFlights === 1 ? "flight" : "flights"} (
                 {hoursFlownLabel} total)
@@ -1055,7 +1360,7 @@ export const FocusFlightWidget: React.FC<FocusFlightWidgetProps> = React.memo(
                   setOriginCode(destCode);
                   setDestCode(originCode);
                   setPhase("preflight");
-                  setRemainingSeconds(durationMinutes * 60);
+                  setRemainingMs(durationMinutes * 60 * 1000);
                 }}
                 className="rounded-lg border border-white/[0.08] hover:border-white/20 px-3 py-1.5 text-xs text-zinc-400 hover:text-white transition-colors"
               >
@@ -1065,7 +1370,7 @@ export const FocusFlightWidget: React.FC<FocusFlightWidgetProps> = React.memo(
                 type="button"
                 onClick={() => {
                   setPhase("preflight");
-                  setRemainingSeconds(durationMinutes * 60);
+                  setRemainingMs(durationMinutes * 60 * 1000);
                 }}
                 className="rounded-lg bg-white hover:bg-zinc-200 text-zinc-950 px-3.5 py-1.5 text-xs font-semibold transition-colors"
               >
