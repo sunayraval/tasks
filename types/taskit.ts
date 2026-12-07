@@ -999,6 +999,31 @@ export function getWorkspaceConfig(profile: UserProfile): WorkspaceConfig {
             ...(raw.ntfySettings as Partial<NtfyBriefSettings>),
           }
         : DEFAULT_WORKSPACE_CONFIG.ntfySettings,
+    canvasApi:
+      raw.canvasApi && typeof raw.canvasApi === "object"
+        ? {
+            baseUrl:
+              typeof raw.canvasApi.baseUrl === "string"
+                ? raw.canvasApi.baseUrl
+                : "",
+            accessToken:
+              typeof raw.canvasApi.accessToken === "string"
+                ? raw.canvasApi.accessToken
+                : "",
+            autoCompleteSubmitted:
+              raw.canvasApi.autoCompleteSubmitted !== false,
+            lastSyncedAt:
+              typeof raw.canvasApi.lastSyncedAt === "string"
+                ? raw.canvasApi.lastSyncedAt
+                : null,
+            courses: Array.isArray(raw.canvasApi.courses)
+              ? raw.canvasApi.courses
+              : [],
+            announcements: Array.isArray(raw.canvasApi.announcements)
+              ? raw.canvasApi.announcements
+              : [],
+          }
+        : undefined,
     spotifyClientId:
       typeof raw.spotifyClientId === "string" ? raw.spotifyClientId : null,
     spotifyDjPrefs:
