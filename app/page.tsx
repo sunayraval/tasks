@@ -2490,33 +2490,10 @@ export default function KiteWorkspacePage() {
             },
           });
           if (shouldComplete) autoCompleted++;
-          continue;
+        } else if (!item.isSubmitted) {
+          // Do NOT auto-add new assignments — let the user pick them via Canvas Sync Modal
+          assignmentsImported++;
         }
-
-        const isDoneNow = autoComplete && item.isSubmitted;
-        handleCreateTask({
-          user_id: profile.id,
-          title: item.title,
-          content: item.description ? `<p>${item.description}</p>` : "",
-          status: isDoneNow ? doneStatus : defaultStatus,
-          type: item.isQuizOrExam ? "Exam" : "Assignment",
-          priority: item.priority,
-          due_date: item.dueDate,
-          estimated_minutes: item.estimatedMinutes || 45,
-          tags: ["#Canvas"],
-          notes: item.rubricSummary
-            ? `Rubric: ${item.rubricSummary}`
-            : item.description.slice(0, 220),
-          subtasks: [],
-          is_canvas_assignment: true,
-          canvas_course_code: item.courseCode,
-          custom_properties: richProps,
-          section_group: "TODAY",
-          order_index: tasks.length + assignmentsImported,
-          completed_at: isDoneNow ? new Date().toISOString() : null,
-        });
-        assignmentsImported++;
-        if (isDoneNow) autoCompleted++;
       }
 
       handleUpdateWorkspaceConfig({
@@ -2537,9 +2514,9 @@ export default function KiteWorkspacePage() {
         ? data.announcements.length
         : 0;
       showToast(
-        `Canvas API synced: ${coursesCount} courses, ${assignmentsImported} new tasks${
-          autoCompleted > 0 ? `, ${autoCompleted} auto-completed` : ""
-        }`
+        `Canvas synced: ${coursesCount} courses & grades${
+          autoCompleted > 0 ? ` · ${autoCompleted} auto-completed` : ""
+        }${assignmentsImported > 0 ? ` · ${assignmentsImported} ready to pick` : ""}`
       );
       return {
         coursesCount,
@@ -2996,6 +2973,15 @@ export default function KiteWorkspacePage() {
           isOpen={isCanvasSyncModalOpen}
           onClose={handleCloseCanvasSyncModal}
           feedUrl={profile.canvas_feed_url || ""}
+          canvasApi={
+            workspaceConfig.canvasApi?.baseUrl &&
+            workspaceConfig.canvasApi?.accessToken
+              ? {
+                  baseUrl: workspaceConfig.canvasApi.baseUrl,
+                  accessToken: workspaceConfig.canvasApi.accessToken,
+                }
+              : null
+          }
           existingTasks={syncedTasks}
           onCommitSelected={handleCommitCanvasSelected}
           isCommitting={isCommittingCanvas}

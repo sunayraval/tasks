@@ -2445,44 +2445,63 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                     <span>Auto-complete tasks when submitted on Canvas</span>
                   </label>
 
-                  <button
-                    type="button"
-                    disabled={
-                      canvasApiLoading ||
-                      !workspaceConfig.canvasApi?.baseUrl?.trim() ||
-                      !workspaceConfig.canvasApi?.accessToken?.trim()
-                    }
-                    onClick={async () => {
-                      if (!onSyncCanvasApi) return;
-                      setCanvasApiLoading(true);
-                      setCanvasApiMessage("");
-                      try {
-                        const res = await onSyncCanvasApi(
-                          workspaceConfig.canvasApi?.baseUrl || "",
-                          workspaceConfig.canvasApi?.accessToken || ""
-                        );
-                        setCanvasApiMessage(
-                          `Synced ${res.coursesCount} courses · ${res.assignmentsImported} assignments · ${res.autoCompleted} auto-completed · ${res.announcementsCount} announcements`
-                        );
-                      } catch (err) {
-                        setCanvasApiMessage(
-                          err instanceof Error
-                            ? err.message
-                            : "Canvas API sync failed."
-                        );
-                      } finally {
-                        setCanvasApiLoading(false);
-                      }
-                    }}
-                    className="inline-flex items-center gap-1.5 rounded-xl bg-primary px-4 py-2 text-xs font-bold text-black hover:brightness-110 disabled:opacity-45 transition-all shrink-0"
-                  >
-                    {canvasApiLoading ? (
-                      <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                    ) : (
-                      <RefreshCw className="w-3.5 h-3.5" />
+                  <div className="flex flex-wrap items-center gap-2 shrink-0">
+                    {onOpenCanvasSync && (
+                      <button
+                        type="button"
+                        disabled={
+                          !workspaceConfig.canvasApi?.baseUrl?.trim() ||
+                          !workspaceConfig.canvasApi?.accessToken?.trim()
+                        }
+                        onClick={() => {
+                          onClose();
+                          onOpenCanvasSync();
+                        }}
+                        className="inline-flex items-center gap-1.5 rounded-xl border border-white/15 bg-white/[0.05] hover:bg-white/[0.10] px-3.5 py-2 text-xs font-semibold text-white disabled:opacity-40 transition-all"
+                      >
+                        <span>Pick Assignments</span>
+                      </button>
                     )}
-                    <span>Sync Canvas API</span>
-                  </button>
+
+                    <button
+                      type="button"
+                      disabled={
+                        canvasApiLoading ||
+                        !workspaceConfig.canvasApi?.baseUrl?.trim() ||
+                        !workspaceConfig.canvasApi?.accessToken?.trim()
+                      }
+                      onClick={async () => {
+                        if (!onSyncCanvasApi) return;
+                        setCanvasApiLoading(true);
+                        setCanvasApiMessage("");
+                        try {
+                          const res = await onSyncCanvasApi(
+                            workspaceConfig.canvasApi?.baseUrl || "",
+                            workspaceConfig.canvasApi?.accessToken || ""
+                          );
+                          setCanvasApiMessage(
+                            `Synced ${res.coursesCount} courses & grades · ${res.autoCompleted} auto-completed · ${res.assignmentsImported} assignments available to pick`
+                          );
+                        } catch (err) {
+                          setCanvasApiMessage(
+                            err instanceof Error
+                              ? err.message
+                              : "Canvas API sync failed."
+                          );
+                        } finally {
+                          setCanvasApiLoading(false);
+                        }
+                      }}
+                      className="inline-flex items-center gap-1.5 rounded-xl bg-primary px-4 py-2 text-xs font-bold text-black hover:brightness-110 disabled:opacity-45 transition-all"
+                    >
+                      {canvasApiLoading ? (
+                        <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                      ) : (
+                        <RefreshCw className="w-3.5 h-3.5" />
+                      )}
+                      <span>Sync Grades &amp; Modules</span>
+                    </button>
+                  </div>
                 </div>
 
                 {canvasApiMessage && (

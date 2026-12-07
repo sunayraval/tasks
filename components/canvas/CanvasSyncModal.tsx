@@ -22,6 +22,7 @@ export interface CanvasSyncModalProps {
   isOpen: boolean;
   onClose: () => void;
   feedUrl: string;
+  canvasApi?: { baseUrl: string; accessToken: string } | null;
   existingTasks: TaskItem[];
   onCommitSelected: (selectedTasks: TaskItem[]) => Promise<void> | void;
   isCommitting?: boolean;
@@ -31,6 +32,7 @@ export const CanvasSyncModal: React.FC<CanvasSyncModalProps> = ({
   isOpen,
   onClose,
   feedUrl,
+  canvasApi,
   existingTasks,
   onCommitSelected,
   isCommitting = false,
@@ -53,6 +55,9 @@ export const CanvasSyncModal: React.FC<CanvasSyncModalProps> = ({
       if (t.custom_properties?.canvas_uid) {
         uidSet.add(String(t.custom_properties.canvas_uid));
       }
+      if (t.custom_properties?.canvasAssignmentId) {
+        uidSet.add(String(t.custom_properties.canvasAssignmentId));
+      }
     }
     return { titleSet, uidSet };
   }, [existingTasks]);
@@ -61,7 +66,9 @@ export const CanvasSyncModal: React.FC<CanvasSyncModalProps> = ({
     (task: TaskItem): boolean => {
       const normTitle = task.title.trim().toLowerCase();
       if (existingLookup.titleSet.has(normTitle)) return true;
-      const uid = task.custom_properties?.canvas_uid;
+      const uid =
+        task.custom_properties?.canvasAssignmentId ||
+        task.custom_properties?.canvas_uid;
       if (uid && existingLookup.uidSet.has(String(uid))) return true;
       return false;
     },
@@ -72,48 +79,133 @@ export const CanvasSyncModal: React.FC<CanvasSyncModalProps> = ({
     setLoading(true);
     setError(null);
     try {
-      const clientDate = new Date().toISOString();
-      const res = await fetch("/api/sync/canvas", {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          "Cache-Control": "no-cache",
-        },
-        body: JSON.stringify({
-          canvasFeedUrl: feedUrl,
-          clientDate,
-        }),
-      });
+      const hasDirectApi = Boolean(
+        canvasApi?.baseUrl?.trim() && canvasApi?.accessToken?.trim()
+      );
 
-      const data = await res.json();
-      if (!data.success) {
-        throw new Error(data.error || "Failed to load Canvas feed");
+      let incoming: TaskItem[] = [];
+      let demoUsed = false;
+
+      if (hasDirectApi && canvasApi) {
+        const res = await fetch("/api/canvas", {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            "Cache-Control": "no-cache",
+          },
+          body: JSON.stringify({
+            action: "sync_all",
+            baseUrl: canvasApi.baseUrl.trim(),
+            accessToken: canvasApi.accessToken.trim(),
+          }),
+        });
+        const data = await res.json();
+        if (!res.ok) {
+          throw new Error(data.error || "Failed to load Canvas API assignments");
+        }
+        const nowIso = new Date().toISOString();
+        const rawList = Array.isArray(data.assignments) ? data.assignments : [];
+        incoming = rawList
+          .filter((a: { isSubmitted?: boolean }) => !a.isSubmitted)
+          .map(
+            (
+              a: {
+                canvasAssignmentId: string;
+                courseCode: string;
+                title: string;
+                description: string;
+                dueDate: string | null;
+                pointsPossible: number | null;
+                score: number | null;
+                submissionState: string;
+                isQuizOrExam: boolean;
+                groupWeight: number | null;
+                rubricSummary: string | null;
+                estimatedMinutes: number;
+                priority: "Urgent" | "High" | "Medium" | "Low";
+                htmlUrl: string | null;
+              },
+              idx: number
+            ): TaskItem => ({
+              id: `canvas-api-${a.canvasAssignmentId}`,
+              user_id: "canvas",
+              title: a.title,
+              content: a.description ? `<p>${a.description}</p>` : "",
+              status: "To Do",
+              type: a.isQuizOrExam ? "Exam" : "Assignment",
+              priority: a.priority || "Medium",
+              due_date: a.dueDate,
+              estimated_minutes: a.estimatedMinutes || 45,
+              tags: ["#Canvas"],
+              notes: a.rubricSummary
+                ? `Rubric: ${a.rubricSummary}`
+                : (a.description || "").slice(0, 220),
+              subtasks: [],
+              is_canvas_assignment: true,
+              canvas_course_code: a.courseCode,
+              custom_properties: {
+                canvasAssignmentId: a.canvasAssignmentId,
+                canvas_uid: a.canvasAssignmentId,
+                canvasSubmissionState: a.submissionState,
+                ...(a.pointsPossible != null
+                  ? { canvasPointsPossible: a.pointsPossible }
+                  : {}),
+                ...(a.score != null ? { canvasScore: a.score } : {}),
+                ...(a.groupWeight != null
+                  ? { canvasGroupWeight: a.groupWeight }
+                  : {}),
+                ...(a.rubricSummary ? { canvasRubric: a.rubricSummary } : {}),
+                ...(a.htmlUrl ? { canvasUrl: a.htmlUrl } : {}),
+              },
+              section_group: "TODAY",
+              order_index: idx,
+              completed_at: null,
+              created_at: nowIso,
+              updated_at: nowIso,
+            })
+          );
+      } else {
+        const clientDate = new Date().toISOString();
+        const res = await fetch("/api/sync/canvas", {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            "Cache-Control": "no-cache",
+          },
+          body: JSON.stringify({
+            canvasFeedUrl: feedUrl,
+            clientDate,
+          }),
+        });
+
+        const data = await res.json();
+        if (!data.success) {
+          throw new Error(data.error || "Failed to load Canvas feed");
+        }
+
+        incoming = data.tasks || [];
+        demoUsed = Boolean(data.usedDemoFeed);
       }
 
-      const incoming: TaskItem[] = data.tasks || [];
       setFetchedTasks(incoming);
-      setUsedDemoFeed(Boolean(data.usedDemoFeed));
+      setUsedDemoFeed(demoUsed);
 
-      // Intelligent pre-selection:
-      // Auto-select tasks that are NOT yet on the user's board
+      // Start with none pre-selected if user prefers choosing, or only un-imported ones
       const initialSelected = new Set<string>();
-      let hasNewTasks = false;
-
       for (const t of incoming) {
         const normTitle = t.title.trim().toLowerCase();
-        const uid = t.custom_properties?.canvas_uid;
+        const uid =
+          t.custom_properties?.canvasAssignmentId ||
+          t.custom_properties?.canvas_uid;
         const alreadyExists =
           existingLookup.titleSet.has(normTitle) ||
           (uid && existingLookup.uidSet.has(String(uid)));
 
         if (!alreadyExists) {
           initialSelected.add(t.id);
-          hasNewTasks = true;
         }
       }
 
-      // If all tasks are already on board, leave them unselected by default
-      // so the user doesn't accidentally duplicate or re-write without intent
       setSelectedIds(initialSelected);
     } catch (err: unknown) {
       const msg = err instanceof Error ? err.message : "Error syncing Canvas";
@@ -121,7 +213,7 @@ export const CanvasSyncModal: React.FC<CanvasSyncModalProps> = ({
     } finally {
       setLoading(false);
     }
-  }, [feedUrl, existingLookup]);
+  }, [feedUrl, canvasApi, existingLookup]);
 
   useEffect(() => {
     if (isOpen) {
