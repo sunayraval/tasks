@@ -2493,7 +2493,7 @@ export const StudyModeView: React.FC<StudyModeViewProps> = ({
            =================================================================== */
         <div className="space-y-5">
           {/* Single Compact Top Bar */}
-          <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-white/[0.08] bg-[#0b0d12]/80 backdrop-blur-2xl px-4 py-3 shadow-[inset_0_1px_0_0_rgba(255,255,255,0.05)]">
+          <div className="relative z-30 flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-white/[0.08] bg-[#0b0d12]/80 backdrop-blur-2xl px-4 py-3 shadow-[inset_0_1px_0_0_rgba(255,255,255,0.05)]">
             <div className="flex items-center gap-2 min-w-0">
               <button
                 type="button"
@@ -3177,12 +3177,11 @@ export const StudyModeView: React.FC<StudyModeViewProps> = ({
                               }...`}
                         </div>
                         <div className="text-xs text-white/55">
-                          Using {activeModelLabel} • Switch models on the right
+                          Using {activeModelLabel} • Switch models in the top bar
                           if it takes more than a few seconds
                         </div>
                       </div>
                     </div>
-                    {ModelSelectorDropdown}
                   </div>
                   {streamingLessonText && (
                     <div className="pt-3 border-t border-white/10">
@@ -3197,7 +3196,6 @@ export const StudyModeView: React.FC<StudyModeViewProps> = ({
                     {lastTutorError}
                   </div>
                   <div className="flex items-center gap-2">
-                    {ModelSelectorDropdown}
                     <button
                       type="button"
                       onClick={() =>
