@@ -12,6 +12,11 @@ import { computeSyllabusProgress } from "@/types/study";
 import { useSpotify } from "@/components/player/SpotifyProvider";
 import { FocusFlightWidget } from "@/components/myview/FocusFlightWidget";
 import {
+  formatCoord,
+  LiveFlightGpsCanvas,
+  useFocusFlight,
+} from "@/components/myview/FocusFlightProvider";
+import {
   computeMyDayLiveTelemetry,
   EnrichedMyDayBlock,
   formatTime12h,
@@ -25,13 +30,18 @@ import {
 import {
   ArrowUpRight,
   Check,
+  Compass,
   Disc3,
+  LayoutGrid,
   Loader2,
   Maximize2,
   Mic,
   Minimize2,
+  Minus,
   Pause,
+  Plane,
   Play,
+  Plus,
   RefreshCw,
   Repeat,
   Repeat1,
@@ -41,6 +51,7 @@ import {
   ThumbsDown,
   ThumbsUp,
   Volume2,
+  VolumeX,
   Waves,
   X,
 } from "lucide-react";
@@ -196,12 +207,29 @@ export const MyViewOverlay: React.FC<MyViewOverlayProps> = React.memo(
       executeDJCommand,
     } = useSpotify();
 
+    const {
+      phase: flightPhase,
+      origin,
+      destination,
+      currentPos,
+      headingDeg,
+      groundSpeedKts,
+      altitudeFt,
+      cabinAudioOn,
+      gpsZoom,
+      trackUp,
+      pinnedTaskId,
+      isFullscreenFlight,
+      setPinnedTaskId,
+      toggleCabinAudio,
+      setGpsZoom,
+      setTrackUp,
+      setIsFullscreenFlight,
+    } = useFocusFlight();
+
     const [now, setNow] = useState<Date>(() => new Date());
     const [use24Hour, setUse24Hour] = useState(false);
     const [zenMode, setZenMode] = useState(false);
-    const [pinnedTaskId, setPinnedTaskId] = useState<string | null>(
-      initialPinnedTaskId || null
-    );
     const [breadcrumbDraft, setBreadcrumbDraft] = useState("");
     const [isFullscreen, setIsFullscreen] = useState(false);
     const [canvasSyncing, setCanvasSyncing] = useState(false);
@@ -214,11 +242,18 @@ export const MyViewOverlay: React.FC<MyViewOverlayProps> = React.memo(
       getAmbientMixer().getSound()
     );
 
+    // Floating HUD widget visibility toggles when Fullscreen Flight is active
+    const [hudShowDock, setHudShowDock] = useState(true);
+    const [hudShowAudio, setHudShowAudio] = useState(true);
+    const [hudDockTab, setHudDockTab] = useState<"tasks" | "schedule" | "canvas">(
+      "tasks"
+    );
+
     useEffect(() => {
       if (isOpen && initialPinnedTaskId) {
         setPinnedTaskId(initialPinnedTaskId);
       }
-    }, [isOpen, initialPinnedTaskId]);
+    }, [isOpen, initialPinnedTaskId, setPinnedTaskId]);
 
     useEffect(() => {
       if (!isOpen) return;
@@ -276,7 +311,7 @@ export const MyViewOverlay: React.FC<MyViewOverlayProps> = React.memo(
       };
     }, [isOpen]);
 
-    const toggleFullscreen = useCallback(() => {
+    const toggleBrowserFullscreen = useCallback(() => {
       if (typeof document === "undefined") return;
       if (document.fullscreenElement) {
         void document.exitFullscreen().catch(() => {});
@@ -292,6 +327,10 @@ export const MyViewOverlay: React.FC<MyViewOverlayProps> = React.memo(
         if (tag === "input" || tag === "textarea" || tag === "select") return;
         if (e.key === "Escape") {
           e.preventDefault();
+          if (isFullscreenFlight) {
+            setIsFullscreenFlight(false);
+            return;
+          }
           if (document.fullscreenElement) {
             void document.exitFullscreen().catch(() => {});
           }
@@ -303,7 +342,7 @@ export const MyViewOverlay: React.FC<MyViewOverlayProps> = React.memo(
           !e.altKey
         ) {
           e.preventDefault();
-          toggleFullscreen();
+          toggleBrowserFullscreen();
         } else if (
           (e.key === "z" || e.key === "Z") &&
           !e.metaKey &&
@@ -324,7 +363,14 @@ export const MyViewOverlay: React.FC<MyViewOverlayProps> = React.memo(
       };
       window.addEventListener("keydown", onKey);
       return () => window.removeEventListener("keydown", onKey);
-    }, [isOpen, onClose, toggleFullscreen, togglePlayPause]);
+    }, [
+      isOpen,
+      isFullscreenFlight,
+      setIsFullscreenFlight,
+      onClose,
+      toggleBrowserFullscreen,
+      togglePlayPause,
+    ]);
 
     const cycleAmbient = () => {
       const idx = AMBIENT_CYCLE.findIndex((a) => a.id === ambientSound);
@@ -344,6 +390,12 @@ export const MyViewOverlay: React.FC<MyViewOverlayProps> = React.memo(
           nowMinutesOfDay
         ),
       [workspaceConfig.myDaySchedule, tasks, nowMinutesOfDay]
+    );
+
+    const syllabus = workspaceConfig.studySession?.syllabus || null;
+    const syllabusMetrics = useMemo(
+      () => computeSyllabusProgress(syllabus),
+      [syllabus]
     );
 
     const staleOverdueCanvasTasks = useMemo(() => {
@@ -585,6 +637,512 @@ export const MyViewOverlay: React.FC<MyViewOverlayProps> = React.memo(
       playback.track?.id && likedTrackIds[playback.track.id]
     );
 
+    // =========================================================================
+    // FULLSCREEN FLIGHT MODE (Live Map fills screen; UI modules float as HUD widgets)
+    // =========================================================================
+    if (isFullscreenFlight) {
+      return (
+        <div className="fixed inset-0 z-[60] bg-zinc-950 text-zinc-100 overflow-hidden select-none">
+          {/* Full-Viewport Live GPS Map */}
+          <div className="absolute inset-0">
+            <LiveFlightGpsCanvas mode="fullscreen" />
+          </div>
+
+          {/* Top Floating HUD Bar: Clock Widget + Telemetry Pill + Widget Toggles */}
+          <div className="pointer-events-none absolute top-4 left-4 right-4 z-20 flex flex-wrap items-start justify-between gap-3">
+            {/* Floating Clock & Study Progress Widget */}
+            <div className="pointer-events-auto rounded-2xl border border-white/12 bg-zinc-950/90 px-4 py-2.5 shadow-2xl flex items-center gap-4">
+              <div className="flex items-baseline gap-1.5">
+                <span className="text-2xl font-light tracking-tight text-white tabular-nums">
+                  {hoursDisplay}:{minutesDisplay}
+                </span>
+                <span className="font-mono text-[10px] text-zinc-500 tabular-nums">
+                  {!use24Hour ? amPmLabel : secondsDisplay}
+                </span>
+              </div>
+              <div className="h-6 w-px bg-white/10" />
+              <div className="font-mono text-[11px] text-zinc-400 space-y-0.5">
+                <div>{dateFormatted}</div>
+                <div className="text-zinc-300">
+                  {doneTodayCount}/{todayTasks.length} tasks
+                  {syllabus && syllabusMetrics.totalActive > 0
+                    ? ` · ${syllabusMetrics.percentage}% study`
+                    : avgCanvasScore !== null
+                    ? ` · ${avgCanvasScore}% (${scoreToLetter(avgCanvasScore)})`
+                    : ""}
+                </div>
+              </div>
+            </div>
+
+            {/* Center Aviation GPS Telemetry Pill */}
+            <div className="pointer-events-auto hidden md:flex items-center gap-2.5 rounded-full border border-white/12 bg-zinc-950/90 px-4 py-2 font-mono text-[11px] text-zinc-200 shadow-2xl">
+              <span className="font-semibold text-white">
+                {origin.code} ──✈── {destination.code}
+              </span>
+              <span className="text-zinc-600">·</span>
+              <span>HDG {String(Math.round(headingDeg)).padStart(3, "0")}°</span>
+              {flightPhase === "airborne" && (
+                <>
+                  <span className="text-zinc-600">·</span>
+                  <span>{groundSpeedKts} KT</span>
+                  <span className="text-zinc-600">·</span>
+                  <span>
+                    FL{String(Math.round(altitudeFt / 100)).padStart(3, "0")}
+                  </span>
+                </>
+              )}
+              <span className="text-zinc-600">·</span>
+              <span className="text-zinc-400">
+                {formatCoord(currentPos.lat, currentPos.lon)}
+              </span>
+            </div>
+
+            {/* Right Floating Controls: Widget Toggles + Cabin + Grid View + Close */}
+            <div className="pointer-events-auto flex flex-wrap items-center gap-1.5 rounded-2xl border border-white/12 bg-zinc-950/90 p-1.5 shadow-2xl">
+              <button
+                type="button"
+                onClick={() => setHudShowDock((v) => !v)}
+                className={`rounded-xl px-2.5 py-1 text-[11px] font-medium transition-colors ${
+                  hudShowDock
+                    ? "bg-white/12 text-white"
+                    : "text-zinc-500 hover:text-zinc-200"
+                }`}
+              >
+                Widgets
+              </button>
+              <button
+                type="button"
+                onClick={() => setHudShowAudio((v) => !v)}
+                className={`rounded-xl px-2.5 py-1 text-[11px] font-medium transition-colors ${
+                  hudShowAudio
+                    ? "bg-white/12 text-white"
+                    : "text-zinc-500 hover:text-zinc-200"
+                }`}
+              >
+                Player
+              </button>
+
+              <button
+                type="button"
+                onClick={toggleCabinAudio}
+                className={`inline-flex items-center gap-1 rounded-xl px-2.5 py-1 text-[11px] transition-colors ${
+                  cabinAudioOn
+                    ? "bg-white/15 text-white"
+                    : "text-zinc-500 hover:text-zinc-200"
+                }`}
+                title="Toggle ambient cabin noise"
+              >
+                {cabinAudioOn ? (
+                  <Volume2 className="w-3 h-3" />
+                ) : (
+                  <VolumeX className="w-3 h-3" />
+                )}
+                <span className="hidden sm:inline">Cabin</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => setIsFullscreenFlight(false)}
+                className="inline-flex items-center gap-1 rounded-xl border border-white/10 hover:border-white/25 px-2.5 py-1 text-[11px] text-zinc-300 hover:text-white transition-colors"
+                title="Return to Grid View"
+              >
+                <LayoutGrid className="w-3 h-3" />
+                <span>Grid</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={onClose}
+                className="inline-flex items-center gap-1 rounded-xl border border-white/10 hover:border-white/25 px-2.5 py-1 text-[11px] text-zinc-400 hover:text-white transition-colors"
+                title="Close my view (flight continues across app)"
+              >
+                <X className="w-3.5 h-3.5" />
+              </button>
+            </div>
+          </div>
+
+          {/* Left Floating Workspace Widget Dock (Tasks / Schedule / Canvas) */}
+          {hudShowDock && (
+            <aside className="absolute top-20 left-4 z-20 w-[290px] sm:w-[320px] max-h-[calc(100vh-14.5rem)] rounded-2xl border border-white/12 bg-zinc-950/90 p-3.5 shadow-2xl flex flex-col gap-3">
+              <div className="flex items-center justify-between border-b border-white/[0.07] pb-2">
+                <div className="flex items-center gap-3 text-xs">
+                  <button
+                    type="button"
+                    onClick={() => setHudDockTab("tasks")}
+                    className={`transition-colors ${
+                      hudDockTab === "tasks"
+                        ? "text-white font-semibold"
+                        : "text-zinc-500 hover:text-zinc-300"
+                    }`}
+                  >
+                    tasks ({doneTodayCount}/{todayTasks.length})
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setHudDockTab("schedule")}
+                    className={`transition-colors ${
+                      hudDockTab === "schedule"
+                        ? "text-white font-semibold"
+                        : "text-zinc-500 hover:text-zinc-300"
+                    }`}
+                  >
+                    schedule
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setHudDockTab("canvas")}
+                    className={`transition-colors ${
+                      hudDockTab === "canvas"
+                        ? "text-white font-semibold"
+                        : "text-zinc-500 hover:text-zinc-300"
+                    }`}
+                  >
+                    canvas
+                  </button>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setHudShowDock(false)}
+                  className="text-zinc-500 hover:text-zinc-200"
+                  aria-label="Hide widget dock"
+                >
+                  <X className="w-3.5 h-3.5" />
+                </button>
+              </div>
+
+              <div className="flex-1 overflow-y-auto space-y-1 pr-1 max-h-[280px]">
+                {hudDockTab === "tasks" &&
+                  (todayTasks.length === 0 ? (
+                    <div className="py-8 text-center text-xs text-zinc-500">
+                      No pending tasks today.
+                    </div>
+                  ) : (
+                    todayTasks.map((t) => {
+                      const done = isTaskDoneStatus(t);
+                      const isPinned = pinnedTaskId === t.id;
+                      return (
+                        <div
+                          key={t.id}
+                          className={`group flex items-center justify-between gap-2 rounded-lg px-2 py-1.5 text-xs transition-colors ${
+                            isPinned
+                              ? "bg-white/[0.08]"
+                              : done
+                              ? "opacity-45"
+                              : "hover:bg-white/[0.04]"
+                          }`}
+                        >
+                          <div className="flex items-center gap-2 min-w-0 flex-1">
+                            <button
+                              type="button"
+                              onClick={() =>
+                                onUpdateTask(t.id, {
+                                  status: done ? "To Do" : "Done",
+                                  completed_at: done
+                                    ? null
+                                    : new Date().toISOString(),
+                                })
+                              }
+                              className={`w-3.5 h-3.5 rounded border flex items-center justify-center shrink-0 ${
+                                done
+                                  ? "border-white bg-white text-zinc-950"
+                                  : "border-zinc-600 hover:border-zinc-300"
+                              }`}
+                            >
+                              {done && (
+                                <Check className="w-2.5 h-2.5 stroke-[3]" />
+                              )}
+                            </button>
+                            <span
+                              className={`truncate ${
+                                done
+                                  ? "line-through text-zinc-500"
+                                  : "text-zinc-200"
+                              }`}
+                            >
+                              {t.title}
+                            </span>
+                          </div>
+                          {!done && (
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setPinnedTaskId(isPinned ? null : t.id)
+                              }
+                              className={`text-[10px] shrink-0 ${
+                                isPinned
+                                  ? "text-white font-medium"
+                                  : "text-zinc-500 hover:text-white opacity-0 group-hover:opacity-100"
+                              }`}
+                            >
+                              {isPinned ? "Active" : "Focus"}
+                            </button>
+                          )}
+                        </div>
+                      );
+                    })
+                  ))}
+
+                {hudDockTab === "schedule" &&
+                  (!telemetry.hasSchedule ? (
+                    <div className="py-8 text-center text-xs text-zinc-500">
+                      No schedule blocks today.
+                    </div>
+                  ) : (
+                    telemetry.enrichedBlocks.map((block) => (
+                      <div
+                        key={block.id}
+                        className={`flex items-center justify-between gap-2 rounded-lg px-2 py-1.5 text-xs ${
+                          block.timeState === "active"
+                            ? "bg-white/[0.07]"
+                            : block.isCompleted
+                            ? "opacity-45"
+                            : ""
+                        }`}
+                      >
+                        <div className="flex items-center gap-2 min-w-0 flex-1">
+                          <button
+                            type="button"
+                            onClick={() => onToggleMyDayBlockComplete(block)}
+                            className={`w-3.5 h-3.5 rounded border flex items-center justify-center shrink-0 ${
+                              block.isCompleted
+                                ? "border-white bg-white text-zinc-950"
+                                : "border-zinc-600"
+                            }`}
+                          >
+                            {block.isCompleted && (
+                              <Check className="w-2.5 h-2.5 stroke-[3]" />
+                            )}
+                          </button>
+                          <span className="truncate text-zinc-200">
+                            {block.title}
+                          </span>
+                        </div>
+                        <span className="font-mono text-[10px] text-zinc-500 shrink-0">
+                          {formatTime12h(block.startTime)}
+                        </span>
+                      </div>
+                    ))
+                  ))}
+
+                {hudDockTab === "canvas" &&
+                  (canvasCourses.length === 0 ? (
+                    <div className="py-6 text-center text-xs text-zinc-500 space-y-2">
+                      <p>No Canvas grades synced yet.</p>
+                      {canvasConnected && (
+                        <button
+                          type="button"
+                          onClick={() => void handleRefreshCanvas()}
+                          className="rounded-lg border border-white/15 px-2.5 py-1 text-[11px] text-zinc-200"
+                        >
+                          {canvasSyncing ? "Syncing..." : "Sync Canvas"}
+                        </button>
+                      )}
+                    </div>
+                  ) : (
+                    <div className="space-y-2">
+                      {canvasCourses.map((course) => {
+                        const score =
+                          typeof course.currentScore === "number" &&
+                          !isNaN(course.currentScore)
+                            ? Math.round(course.currentScore * 10) / 10
+                            : null;
+                        const letter =
+                          course.currentGrade ||
+                          (score !== null ? scoreToLetter(score) : "—");
+                        return (
+                          <div
+                            key={course.id}
+                            className="rounded-lg border border-white/[0.06] bg-white/[0.02] p-2 space-y-1.5"
+                          >
+                            <div className="flex items-center justify-between gap-2 text-xs">
+                              <span className="truncate text-zinc-200 font-medium">
+                                {course.name}
+                              </span>
+                              <span className="font-mono text-white shrink-0">
+                                {score !== null ? `${score}%` : "—"}{" "}
+                                <span className="text-zinc-500">{letter}</span>
+                              </span>
+                            </div>
+                            <div className="h-[2px] w-full rounded-full bg-white/[0.08] overflow-hidden">
+                              <div
+                                className="h-full bg-white/75"
+                                style={{
+                                  width: `${
+                                    score !== null
+                                      ? Math.min(100, Math.max(2, score))
+                                      : 0
+                                  }%`,
+                                }}
+                              />
+                            </div>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  ))}
+              </div>
+            </aside>
+          )}
+
+          {/* Top-Right Floating Compact Player Widget */}
+          {hudShowAudio && (
+            <aside className="hidden sm:flex absolute top-20 right-4 z-20 w-[290px] rounded-2xl border border-white/12 bg-zinc-950/90 p-3.5 shadow-2xl flex-col gap-2.5">
+              <div className="flex items-center justify-between gap-2">
+                <div className="flex items-center gap-2.5 min-w-0 flex-1">
+                  {playback.track?.albumArt ? (
+                    // eslint-disable-next-line @next/next/no-img-element
+                    <img
+                      src={playback.track.albumArt}
+                      alt={playback.track.name}
+                      className="w-9 h-9 rounded-lg object-cover border border-white/10 shrink-0"
+                    />
+                  ) : (
+                    <div className="w-9 h-9 rounded-lg border border-white/10 bg-zinc-900 flex items-center justify-center text-zinc-500 shrink-0">
+                      <Disc3 className="w-4 h-4" />
+                    </div>
+                  )}
+                  <div className="min-w-0 flex-1">
+                    <p className="text-xs font-medium text-white truncate">
+                      {playback.track?.name || "No track playing"}
+                    </p>
+                    <p className="text-[11px] text-zinc-500 truncate">
+                      {playback.track?.artists.join(", ") || "Studio audio"}
+                    </p>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setHudShowAudio(false)}
+                  className="text-zinc-500 hover:text-zinc-200 shrink-0"
+                  aria-label="Hide player widget"
+                >
+                  <X className="w-3.5 h-3.5" />
+                </button>
+              </div>
+
+              <div className="flex items-center justify-between gap-2">
+                <div className="flex items-center gap-1">
+                  <button
+                    type="button"
+                    onClick={() => void skipPrev()}
+                    className="rounded-md p-1 text-zinc-400 hover:text-white"
+                    aria-label="Previous"
+                  >
+                    <SkipBack className="w-3.5 h-3.5 fill-current" />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => void togglePlayPause()}
+                    className="w-7 h-7 rounded-full bg-white text-zinc-950 flex items-center justify-center"
+                    aria-label={playback.isPlaying ? "Pause" : "Play"}
+                  >
+                    {playback.isPlaying ? (
+                      <Pause className="w-3 h-3 fill-current" />
+                    ) : (
+                      <Play className="w-3 h-3 fill-current ml-0.5" />
+                    )}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => void skipNext()}
+                    className="rounded-md p-1 text-zinc-400 hover:text-white"
+                    aria-label="Next"
+                  >
+                    <SkipForward className="w-3.5 h-3.5 fill-current" />
+                  </button>
+                </div>
+
+                <div className="flex items-center gap-1">
+                  {QUICK_MUSIC_PILLS.map((pill) => (
+                    <button
+                      key={pill.label}
+                      type="button"
+                      disabled={djBusy}
+                      onClick={() => void executeDJCommand(pill.prompt)}
+                      className="rounded-md border border-white/[0.08] hover:border-white/25 px-1.5 py-0.5 text-[10px] text-zinc-400 hover:text-white transition-colors disabled:opacity-40"
+                    >
+                      {pill.label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            </aside>
+          )}
+
+          {/* Bottom-Center Floating Flight Control Deck */}
+          <div className="absolute bottom-4 left-4 right-4 sm:left-1/2 sm:right-auto sm:-translate-x-1/2 sm:w-[560px] z-20">
+            <FocusFlightWidget
+              variant="hud"
+              pinnedTask={pinnedTask}
+              initialObjective={breadcrumbDraft}
+              onClearPinnedTask={() => {
+                if (pinnedTask) {
+                  saveContextSnapshot(pinnedTask, breadcrumbDraft);
+                }
+                setPinnedTaskId(null);
+              }}
+              onCompletePinnedTask={(task) => {
+                onUpdateTask(task.id, {
+                  status: "Done",
+                  completed_at: new Date().toISOString(),
+                });
+                setPinnedTaskId(null);
+                onShowToast(`Completed "${task.title}"`);
+              }}
+              onSaveObjective={(obj) => {
+                setBreadcrumbDraft(obj);
+                if (pinnedTask) {
+                  saveContextSnapshot(pinnedTask, obj);
+                }
+              }}
+              onTimerSnapshotEvent={(state) => {
+                if (pinnedTask) {
+                  saveContextSnapshot(pinnedTask, breadcrumbDraft, state);
+                }
+              }}
+            />
+          </div>
+
+          {/* Bottom-Right Map Orientation & Zoom Controls */}
+          <div className="hidden lg:flex absolute bottom-4 right-4 z-20 items-center gap-1.5">
+            <button
+              type="button"
+              onClick={() => setTrackUp((v) => !v)}
+              className="inline-flex items-center gap-1 rounded-xl border border-white/15 bg-zinc-950/90 hover:bg-zinc-900 px-2.5 py-1.5 font-mono text-[11px] text-zinc-200 shadow-2xl transition-colors"
+            >
+              <Compass className="w-3.5 h-3.5" />
+              <span>{trackUp ? "TRK UP" : "N UP"}</span>
+            </button>
+
+            <div className="inline-flex items-center rounded-xl border border-white/15 bg-zinc-950/90 overflow-hidden shadow-2xl">
+              <button
+                type="button"
+                onClick={() => setGpsZoom((z) => Math.max(5, z - 1))}
+                className="p-1.5 text-zinc-300 hover:text-white hover:bg-white/10 transition-colors"
+                aria-label="Zoom out GPS"
+              >
+                <Minus className="w-3.5 h-3.5" />
+              </button>
+              <span className="px-2 font-mono text-[11px] text-zinc-400">
+                Z{gpsZoom}
+              </span>
+              <button
+                type="button"
+                onClick={() => setGpsZoom((z) => Math.min(12, z + 1))}
+                className="p-1.5 text-zinc-300 hover:text-white hover:bg-white/10 transition-colors"
+                aria-label="Zoom in GPS"
+              >
+                <Plus className="w-3.5 h-3.5" />
+              </button>
+            </div>
+          </div>
+        </div>
+      );
+    }
+
+    // =========================================================================
+    // STANDARD MINIMALIST DASHBOARD GRID VIEW
+    // =========================================================================
     return (
       <div className="fixed inset-0 z-[60] bg-zinc-950 text-zinc-100 flex flex-col overflow-y-auto select-none">
         {/* Minimal Auto-Dimming Top Bar */}
@@ -622,6 +1180,16 @@ export const MyViewOverlay: React.FC<MyViewOverlayProps> = React.memo(
           <div className="flex items-center gap-2">
             <button
               type="button"
+              onClick={() => setIsFullscreenFlight(true)}
+              className="inline-flex items-center gap-1.5 rounded-lg border border-white/[0.08] hover:border-white/20 px-2.5 py-1 text-[11px] text-zinc-300 hover:text-white transition-colors"
+              title="Expand Focus Flight fullscreen with floating widgets"
+            >
+              <Plane className="w-3 h-3" />
+              <span>Fullscreen Flight</span>
+            </button>
+
+            <button
+              type="button"
               onClick={cycleAmbient}
               className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1 text-[11px] transition-colors ${
                 ambientSound !== "off"
@@ -653,10 +1221,10 @@ export const MyViewOverlay: React.FC<MyViewOverlayProps> = React.memo(
 
             <button
               type="button"
-              onClick={toggleFullscreen}
+              onClick={toggleBrowserFullscreen}
               className="rounded-lg border border-white/[0.07] hover:border-white/15 p-1.5 text-zinc-500 hover:text-zinc-200 transition-colors"
-              title="Toggle fullscreen (F)"
-              aria-label="Toggle fullscreen"
+              title="Toggle browser fullscreen (F)"
+              aria-label="Toggle browser fullscreen"
             >
               {isFullscreen ? (
                 <Minimize2 className="w-3.5 h-3.5" />
@@ -687,7 +1255,6 @@ export const MyViewOverlay: React.FC<MyViewOverlayProps> = React.memo(
           <section
             className={`lg:col-span-5 ${CARD_CLASS} flex flex-col justify-between gap-6`}
           >
-            {/* Time & Day Progress */}
             <div className="space-y-4">
               <div className="flex items-center justify-between text-xs text-zinc-500">
                 <span>{getGreeting(hours24)}</span>
@@ -780,7 +1347,6 @@ export const MyViewOverlay: React.FC<MyViewOverlayProps> = React.memo(
                 )}
               </div>
 
-              {/* Scrubber */}
               <div className="flex items-center gap-2">
                 <span className="font-mono text-[10px] text-zinc-500 w-7 text-right tabular-nums">
                   {formatDurationMs(playback.positionMs)}
@@ -799,7 +1365,6 @@ export const MyViewOverlay: React.FC<MyViewOverlayProps> = React.memo(
                 </span>
               </div>
 
-              {/* Transport + Volume */}
               <div className="flex items-center justify-between gap-2">
                 <div className="flex items-center gap-1">
                   <button
@@ -877,7 +1442,6 @@ export const MyViewOverlay: React.FC<MyViewOverlayProps> = React.memo(
                 </div>
               </div>
 
-              {/* Minimal Quick Stations */}
               <div className="flex items-center justify-between gap-2 pt-1">
                 <div className="flex flex-wrap items-center gap-1">
                   {QUICK_MUSIC_PILLS.map((pill) => (
@@ -901,9 +1465,10 @@ export const MyViewOverlay: React.FC<MyViewOverlayProps> = React.memo(
             </div>
           </section>
 
-          {/* MODULE 2: FOCUS FLIGHT (REPLACES ICE / TARGET WIDGET) */}
+          {/* MODULE 2: FOCUS FLIGHT */}
           <section className={`lg:col-span-7 ${CARD_CLASS}`}>
             <FocusFlightWidget
+              variant="card"
               pinnedTask={pinnedTask}
               initialObjective={breadcrumbDraft}
               onClearPinnedTask={() => {
@@ -931,7 +1496,6 @@ export const MyViewOverlay: React.FC<MyViewOverlayProps> = React.memo(
                   saveContextSnapshot(pinnedTask, breadcrumbDraft, state);
                 }
               }}
-              onShowToast={onShowToast}
             />
           </section>
 
@@ -1233,12 +1797,11 @@ export const MyViewOverlay: React.FC<MyViewOverlayProps> = React.memo(
               {!canvasConnected && canvasCourses.length === 0 ? (
                 <div className="flex items-center justify-between gap-4 py-2 text-xs text-zinc-500">
                   <span>
-                    Connect your Canvas token in Settings → Integrations to display live course grades and announcements.
+                    Connect your Canvas token in Settings → Canvas &amp; Calendars to display live course grades and announcements.
                   </span>
                 </div>
               ) : (
                 <div className="grid grid-cols-1 lg:grid-cols-12 gap-4">
-                  {/* Course Grades Grid */}
                   <div className="lg:col-span-8 grid grid-cols-1 sm:grid-cols-2 gap-2.5">
                     {canvasCourses.length === 0 ? (
                       <div className="sm:col-span-2 py-6 text-center text-xs text-zinc-500">
@@ -1309,7 +1872,6 @@ export const MyViewOverlay: React.FC<MyViewOverlayProps> = React.memo(
                     )}
                   </div>
 
-                  {/* Upcoming Deadlines & Announcements Column */}
                   <div className="lg:col-span-4 rounded-xl border border-white/[0.06] bg-zinc-950/50 p-3.5 flex flex-col gap-2.5">
                     <div className="flex items-center gap-3 border-b border-white/[0.06] pb-2 text-[11px]">
                       <button

@@ -45,6 +45,8 @@ import {
 import { KiteFlyingLoader } from "@/components/ui/KiteBrand";
 import { SpotifyProvider } from "@/components/player/SpotifyProvider";
 import { MiniPlayerBar } from "@/components/player/MiniPlayerBar";
+import { FocusFlightProvider } from "@/components/myview/FocusFlightProvider";
+import { InFlightStudyWidget } from "@/components/myview/InFlightStudyWidget";
 import type { SettingsTabId } from "@/components/settings/SettingsModal";
 import { CheckCircle2 } from "lucide-react";
 
@@ -2702,6 +2704,7 @@ export default function KiteWorkspacePage() {
             onShowToast={showToast}
             onSpotifyConnectedNavigate={handleOpenPlayerTab}
           >
+            <FocusFlightProvider onShowToast={showToast}>
             <div
               className={`flex flex-1 min-h-screen w-full ${
                 (workspaceConfig.navPosition || "left") === "left"
@@ -2919,6 +2922,21 @@ export default function KiteWorkspacePage() {
                 )}
               </main>
             </div>
+            <InFlightStudyWidget
+              activeTab={effectiveTab}
+              isMyViewOpen={myViewOpen}
+              tasks={visibleBoardTasks}
+              workspaceConfig={workspaceConfig}
+              onOpenFullscreenFlight={() => setMyViewOpen(true)}
+              onSelectTab={setActiveTab}
+              onCompleteTask={(task) => {
+                handleUpdateTask(task.id, {
+                  status: "Done",
+                  completed_at: new Date().toISOString(),
+                });
+                showToast(`Completed "${task.title}"`);
+              }}
+            />
             <MiniPlayerBar
               activeTab={effectiveTab}
               isMyViewOpen={myViewOpen}
@@ -2947,6 +2965,7 @@ export default function KiteWorkspacePage() {
                 onShowToast={showToast}
               />
             )}
+            </FocusFlightProvider>
           </SpotifyProvider>
         )}
       </div>
