@@ -4,6 +4,11 @@ import React, { useEffect, useState, useId } from "react";
 import { StudyVisualPayload } from "@/types/study";
 import { renderStudyInline } from "@/components/study/StudyMarkdown";
 import {
+  LinearTransformPlayground,
+  RowReductionStepper,
+  SpanSubspacePlayground,
+} from "@/components/study/StudyLinearAlgebraVisuals";
+import {
   Code2,
   Eye,
   GitBranch,
@@ -256,6 +261,9 @@ export const StudyVisualRenderer: React.FC<{
     comparison_table: { label: "Comparison Matrix", icon: Table2 },
     visual_cards: { label: "Concept Cards", icon: Layers },
     interactive_html: { label: "Interactive Lab", icon: Sparkles },
+    linear_transform: { label: "2×2 Transform Lab", icon: Sparkles },
+    span_subspace: { label: "Span & Subspace Lab", icon: Sparkles },
+    row_reduction: { label: "RREF Stepper", icon: Table2 },
   }[visual.type] || { label: "Visual Aid", icon: Layers };
 
   const IconComp = badgeMeta.icon;
@@ -307,6 +315,18 @@ export const StudyVisualRenderer: React.FC<{
 
         {/* Visual Body */}
         <div className={`p-3.5 sm:p-4 ${expanded ? "sm:p-6" : ""}`}>
+          {visual.type === "linear_transform" && visual.linearTransform && (
+            <LinearTransformPlayground config={visual.linearTransform} />
+          )}
+
+          {visual.type === "span_subspace" && visual.spanSubspace && (
+            <SpanSubspacePlayground config={visual.spanSubspace} />
+          )}
+
+          {visual.type === "row_reduction" && visual.rowReduction && (
+            <RowReductionStepper config={visual.rowReduction} />
+          )}
+
           {visual.type === "interactive_html" && visual.htmlCode && (
             <iframe
               key={`lab-${labNonce}`}

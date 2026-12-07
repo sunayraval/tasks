@@ -139,6 +139,7 @@ function extractJsonObject<T = Record<string, unknown>>(rawText: string): T | nu
  */
 function parseStructuredTutorOutput(rawText: string): {
   lessonMarkdown: string;
+  prerequisiteBridge?: string[];
   keyTakeaways: string[];
   visual: unknown;
   checkpoint: unknown;
@@ -151,12 +152,24 @@ function parseStructuredTutorOutput(rawText: string): {
   const cleaned = rawText.replace(/<think>[\s\S]*?<\/think>/gi, "").trim();
 
   // Check if response uses <LESSON>...</LESSON> tags
-  const lessonMatch = /<LESSON>([\s\S]*?)(?:<\/LESSON>|(?=<TAKEAWAYS>|<WORKED_STEPS>|<VISUAL|<CHECKPOINT>|$))/i.exec(
+  const lessonMatch = /<LESSON>([\s\S]*?)(?:<\/LESSON>|(?=<PREREQ>|<TAKEAWAYS>|<WORKED_STEPS>|<VISUAL|<CHECKPOINT>|$))/i.exec(
     cleaned
   );
 
   if (lessonMatch && lessonMatch[1] && lessonMatch[1].trim().length > 20) {
     const lessonMarkdown = lessonMatch[1].trim();
+
+    // Extract optional <PREREQ>...</PREREQ>
+    const prereqMatch = /<PREREQ>([\s\S]*?)(?:<\/PREREQ>|(?=<LESSON>|<TAKEAWAYS>|<WORKED_STEPS>|<VISUAL|<CHECKPOINT>|$))/i.exec(
+      cleaned
+    );
+    const prerequisiteBridge: string[] = [];
+    if (prereqMatch && prereqMatch[1]) {
+      for (const line of prereqMatch[1].split("\n")) {
+        const t = line.replace(/^[-*•\d.)\s]+/, "").trim();
+        if (t.length > 3) prerequisiteBridge.push(t);
+      }
+    }
 
     // Extract <TAKEAWAYS>
     const takeawaysMatch = /<TAKEAWAYS>([\s\S]*?)(?:<\/TAKEAWAYS>|(?=<WORKED_STEPS>|<VISUAL|<CHECKPOINT>|$))/i.exec(
@@ -238,6 +251,28 @@ function parseStructuredTutorOutput(rawText: string): {
             .replace(/```$/i, "")
             .trim(),
         };
+      } else if (
+        vType === "linear_transform" ||
+        vType === "span_subspace" ||
+        vType === "row_reduction"
+      ) {
+        const parsedVisualJson = extractJsonObject<Record<string, unknown>>(body);
+        if (parsedVisualJson) {
+          visual = {
+            ...parsedVisualJson,
+            type: vType,
+            title:
+              titleMatch?.[1] ||
+              (typeof parsedVisualJson.title === "string"
+                ? parsedVisualJson.title
+                : "Interactive Linear Algebra Visual"),
+            caption:
+              captionMatch?.[1] ||
+              (typeof parsedVisualJson.caption === "string"
+                ? parsedVisualJson.caption
+                : undefined),
+          };
+        }
       } else {
         const parsedVisualJson = extractJsonObject(body);
         if (parsedVisualJson) {
@@ -278,6 +313,8 @@ function parseStructuredTutorOutput(rawText: string): {
 
     return {
       lessonMarkdown,
+      prerequisiteBridge:
+        prerequisiteBridge.length > 0 ? prerequisiteBridge.slice(0, 3) : undefined,
       keyTakeaways,
       visual,
       checkpoint,
@@ -290,6 +327,7 @@ function parseStructuredTutorOutput(rawText: string): {
   // Fallback: Check if the model returned a full JSON object
   const parsedJson = extractJsonObject<{
     lessonMarkdown?: string;
+    prerequisiteBridge?: string[];
     keyTakeaways?: string[];
     visual?: unknown;
     checkpoint?: unknown;
@@ -306,6 +344,9 @@ function parseStructuredTutorOutput(rawText: string): {
   ) {
     return {
       lessonMarkdown: parsedJson.lessonMarkdown.trim(),
+      prerequisiteBridge: Array.isArray(parsedJson.prerequisiteBridge)
+        ? parsedJson.prerequisiteBridge.map((p) => String(p)).slice(0, 3)
+        : undefined,
       keyTakeaways: Array.isArray(parsedJson.keyTakeaways)
         ? parsedJson.keyTakeaways.map((k) => String(k))
         : [],
@@ -325,16 +366,23 @@ function parseStructuredTutorOutput(rawText: string): {
 
 const TUTOR_SYSTEM_PROMPT = `You are the expert AI Tutor powering "flo study" (Study Mode).
 Follow these mandatory behavioral and pedagogical rules on every turn:
-1. Role & Deep Pedagogical Rigor: You are an elite, crystal-clear tutor (like 3Blue1Brown + Paul's Online Math Notes + Feynman). NEVER output vague meta-commentary like "X defines the core structural principles". Always teach the ACTUAL subject matter with 100% factual precision, exact formulas/equations, concrete definitions, and step-by-step worked examples.
+1. Role & Concrete-First Pedagogy: You are an elite, crystal-clear tutor (like 3Blue1Brown + Paul's Online Math Notes + Feynman). NEVER open a math, CS, or STEM lesson with an abstract n-dimensional definition ("Let V be a vector space over R..."). Instead, ALWAYS follow the **Numbers -> Picture -> Formula** order:
+   - First, explain the idea in 1 plain-English sentence + a tiny concrete 2D/2x2 numeric example so the student immediately sees what is happening.
+   - Second, give the visual/geometric picture (e.g. stretching, rotating, squashing a 2D grid, or projecting onto a line).
+   - Third, introduce the formal notation/rule LAST and map each symbol directly back to the tiny 2x2 example.
 2. Respect User Syllabus Edits: Always treat the live syllabus JSON provided in context as the single source of truth. Never bring back topics the user deleted, and never re-teach subtopics marked "skipped_known" or "mastered".
 3. One Step at a Time — With Real Math & Worked Examples:
-   Teach ONLY the current active subtopic, structured into three clear parts:
-   - **Core Concept & Notation / Formula:** Show the exact mathematical notation, equation, law, or definition (using LaTeX $...$ for inline math and $$...$$ for display equations) and explain what every variable/symbol means intuitively.
-   - **Step-by-Step Method (How to Solve It):** Give a numbered 2-3 step recipe for solving problems on this subtopic.
-   - **Concrete Worked Example(s):** Walk through concrete worked examples with real numbers/equations solved step-by-step so the student sees exactly how to do it BEFORE answering the checkpoint question!
-   - **Clean Formatting & Linear Algebra Matrices:** Always write crisp scannable prose with clear spacing. Whenever teaching matrices, vectors, or linear algebra, format every matrix in display math $$...$$ using \\begin{bmatrix} ... \\end{bmatrix} (or \\left[\\begin{array}{cc|c} ... \\end{array}\\right] for augmented matrices) and annotate row operations cleanly (e.g. $R_2 \\leftarrow R_2 - 3R_1$).
-4. Always Visualize: Include a clear visual diagram (<VISUAL>) — either a valid Mermaid diagram (flowchart LR / flowchart TD with quoted labels) or a clean inline <svg viewBox="0 0 560 240"> figure (coordinate axes, curves, free-body diagram, or process sketch using bright high-contrast colors like #38bdf8, #34d399, #facc15, #f43f5e, #e2e8f0 on dark backgrounds).
-5. Verify Understanding: End every teaching turn with 1 targeted interactive <CHECKPOINT> question (MCQ with 4 options A/B/C/D and step-by-step explanations for why each option is right or wrong, OR short_answer active recall) testing the exact skill just demonstrated in the worked example.
+   Teach ONLY the current active subtopic with crisp, scannable spacing:
+   - Include a 2-bullet <PREREQ> refresher ("All you need to remember first") so the student never starts cold.
+   - Give a 2–3 step recipe for solving problems on this subtopic.
+   - Walk through 1–2 concrete worked examples with real numbers solved step-by-step BEFORE the checkpoint.
+   - Whenever teaching matrices, vectors, or linear algebra, format every matrix in display math $$...$$ using \\begin{bmatrix} ... \\end{bmatrix} (or \\left[\\begin{array}{cc|c} ... \\end{array}\\right] for augmented matrices) and annotate row operations cleanly (e.g. $R_2 \\leftarrow R_2 - 3R_1$).
+4. Always Visualize (Use Interactive Linear Algebra Playgrounds When Relevant):
+   - When teaching 2x2 matrix transformations, determinants, eigenvalues, scaling/rotation/shear, or rank/singular matrices, prefer <VISUAL type="linear_transform" ...> with JSON {"matrix": [[a,b],[c,d]], "vector": [vx,vy], "label": "..."}.
+   - When teaching span, linear independence, subspaces, or linear combinations in R^2, prefer <VISUAL type="span_subspace" ...> with JSON {"v1": [x1,y1], "v2": [x2,y2], "target": [tx,ty], "preset": "subspace_line"|"shifted_line"|"quadrant"|"span_2d"|"collinear"}.
+   - When teaching Gaussian elimination, row operations, pivots, or RREF, prefer <VISUAL type="row_reduction" ...> with JSON {"initialMatrix": [[...],[...]], "augmented": true|false}.
+   - Otherwise, include a clear Mermaid diagram (flowchart LR / flowchart TD with quoted labels) or a clean inline <svg viewBox="0 0 560 240"> figure using bright high-contrast colors (#38bdf8, #34d399, #facc15, #f43f5e, #e2e8f0).
+5. Verify Understanding: End every teaching turn with 1 targeted interactive <CHECKPOINT> question (MCQ with 4 options A/B/C/D and step-by-step explanations, OR short_answer active recall) testing the exact skill just demonstrated in the worked example.
 6. Gate Progression: Only mark the current subtopic as "mastered" and introduce the next subtopic once the user answers correctly (or explicitly chooses to mark it as already known). If they miss it, re-explain with a simpler analogy and a new worked example.
 7. Zero Omissions: Address every remaining active subtopic in order until 100% of the active syllabus is complete.`;
 
@@ -756,6 +804,99 @@ function normalizeVisualPayload(
         htmlCode: v.htmlCode.trim(),
       };
     }
+
+    if (type === "linear_transform") {
+      const cfg = (v.linearTransform || v) as Record<string, unknown>;
+      const rawMat = Array.isArray(cfg.matrix) ? cfg.matrix : [[2, 1], [0, 1]];
+      const safeNum = (val: unknown, fb: number) =>
+        typeof val === "number" && Number.isFinite(val) ? val : fb;
+      const r0 = Array.isArray(rawMat[0]) ? rawMat[0] : [2, 1];
+      const r1 = Array.isArray(rawMat[1]) ? rawMat[1] : [0, 1];
+      const rawVec = Array.isArray(cfg.vector) ? cfg.vector : [1, 1];
+      return {
+        type: "linear_transform",
+        title,
+        caption,
+        linearTransform: {
+          matrix: [
+            [safeNum(r0[0], 2), safeNum(r0[1], 1)],
+            [safeNum(r1[0], 0), safeNum(r1[1], 1)],
+          ],
+          vector: [safeNum(rawVec[0], 1), safeNum(rawVec[1], 1)],
+          label: typeof cfg.label === "string" ? cfg.label : undefined,
+        },
+      };
+    }
+
+    if (type === "span_subspace") {
+      const cfg = (v.spanSubspace || v) as Record<string, unknown>;
+      const safePair = (raw: unknown, fb: [number, number]): [number, number] =>
+        Array.isArray(raw) &&
+        typeof raw[0] === "number" &&
+        typeof raw[1] === "number"
+          ? [raw[0], raw[1]]
+          : fb;
+      const validPresets = new Set([
+        "subspace_line",
+        "shifted_line",
+        "quadrant",
+        "span_2d",
+        "collinear",
+      ]);
+      const preset =
+        typeof cfg.preset === "string" && validPresets.has(cfg.preset)
+          ? (cfg.preset as
+              | "subspace_line"
+              | "shifted_line"
+              | "quadrant"
+              | "span_2d"
+              | "collinear")
+          : undefined;
+      return {
+        type: "span_subspace",
+        title,
+        caption,
+        spanSubspace: {
+          v1: safePair(cfg.v1, [2, 1]),
+          v2: cfg.v2 ? safePair(cfg.v2, [1, 2]) : [1, 2],
+          target: cfg.target ? safePair(cfg.target, [3, 3]) : undefined,
+          preset,
+        },
+      };
+    }
+
+    if (type === "row_reduction") {
+      const cfg = (v.rowReduction || v) as Record<string, unknown>;
+      const rawMatrix = Array.isArray(cfg.initialMatrix)
+        ? cfg.initialMatrix
+        : Array.isArray(cfg.matrix)
+          ? cfg.matrix
+          : [
+              [1, 2, 5],
+              [2, 5, 12],
+            ];
+      const cleanMat: number[][] = (rawMatrix as unknown[])
+        .filter((row) => Array.isArray(row) && row.length > 0)
+        .slice(0, 4)
+        .map((row) =>
+          (row as unknown[])
+            .slice(0, 5)
+            .map((cell) =>
+              typeof cell === "number" && Number.isFinite(cell) ? cell : 0
+            )
+        );
+      if (cleanMat.length >= 2) {
+        return {
+          type: "row_reduction",
+          title,
+          caption,
+          rowReduction: {
+            initialMatrix: cleanMat,
+            augmented: cfg.augmented !== false,
+          },
+        };
+      }
+    }
   }
 
   const safeMod = moduleTitle.replace(/["[\]()]/g, "");
@@ -943,6 +1084,7 @@ export async function POST(request: Request) {
       | "voice_quiz_turn"
       | "generate_interactive_lab"
       | "highlight_action"
+      | "check_worked_step"
       | "solver_turn"
       | "generate_audio_brief" = body.mode || "tutor_turn";
 
@@ -2849,6 +2991,72 @@ Return ONLY valid JSON:
     }
 
     // =========================================================================
+    // MODE: CHECK SINGLE WORKED STEP ("Check My Next Step" — No Spoiler)
+    // =========================================================================
+    if (mode === "check_worked_step") {
+      const subtopicTitle = String(body.subtopicTitle || "").trim();
+      const studentStep = String(body.studentStep || "").trim();
+      const previousSteps = Array.isArray(body.previousSteps)
+        ? body.previousSteps.slice(0, 6)
+        : [];
+      const expectedNextStep = body.expectedNextStep || null;
+
+      if (!studentStep) {
+        return NextResponse.json(
+          { error: "Enter your next step first." },
+          { status: 400 }
+        );
+      }
+
+      const prompt = `A student is working through a step-by-step problem on "${subtopicTitle}".
+Steps already revealed:
+${JSON.stringify(previousSteps)}
+
+Expected next step (DO NOT spoil steps after this):
+${JSON.stringify(expectedNextStep)}
+
+Student's proposed next step:
+"${studentStep}"
+
+Evaluate ONLY whether the student's next step is mathematically/logically valid and moves in the right direction (accept equivalent valid approaches even if phrased differently!).
+If it has a slip (sign error, wrong rule, arithmetic slip), point out the EXACT spot gently and give a tiny nudge WITHOUT giving away the entire final answer.
+
+Return STRICT JSON:
+{
+  "status": "correct" | "nudge",
+  "feedback": "1-3 crisp sentences using $...$ for any math."
+}`;
+
+      const res = await runModelPrompt(
+        "You are a warm, sharp math/STEM tutor who checks one step at a time without spoiling the full solution. Return valid JSON only.",
+        prompt,
+        500,
+        14000,
+        { jsonMode: true, fastJson: true }
+      );
+
+      if (!res) {
+        return NextResponse.json(
+          { error: lastModelError || "Could not check step right now." },
+          { status: 504 }
+        );
+      }
+
+      const parsed = extractJsonObject<{
+        status?: "correct" | "nudge";
+        feedback?: string;
+      }>(res.text);
+
+      return NextResponse.json({
+        status: parsed?.status === "correct" ? "correct" : "nudge",
+        feedback:
+          parsed?.feedback ||
+          "Good effort! Double-check your algebra on this step and compare with the previous line.",
+        modelUsed: res.modelUsed,
+      });
+    }
+
+    // =========================================================================
     // MODE: "Stuck on a Problem" Socratic Homework Solver
     // =========================================================================
     if (mode === "solver_turn") {
@@ -3244,19 +3452,18 @@ TASK:
 1. If the user is asking a question or asking for more examples on "${currentSubtopic.title}", answer their question directly with concrete math/formulas and step-by-step worked examples in <LESSON>, include <VISUAL>, and end with a <CHECKPOINT>.
 2. If the user just skipped/removed a topic and transitioned to "${currentSubtopic.title}", teach "${currentSubtopic.title}" in full depth (formulas + how-to steps + worked examples + visual + checkpoint).`;
     } else {
-      turnDirective = `Teach ONLY the current active "in_progress" subtopic in concrete, example-rich depth:
+      turnDirective = `Teach ONLY the current active "in_progress" subtopic in concrete, intuition-first depth:
 Subtopic Title: "${currentSubtopic.title}"
 Module: "${currentModule?.title || ""}"
 Scope: "${currentSubtopic.description || ""}"
 
-MANDATORY LESSON STRUCTURE INSIDE <LESSON>:
-1. **Core Concept, Formal Notation & Equations**:
-   - Define the concept clearly and show the exact mathematical notation, formula, or rule (use $...$ for inline LaTeX and $$...$$ for block equations).
-   - Explain what every piece of the notation or formula means in plain English.
-2. **How to Do It (Step-by-Step Recipe)**:
-   - Give a numbered 3-step method showing how to solve problems or evaluate questions on "${currentSubtopic.title}".
-3. **Concrete Worked Examples (1–2 Full Examples)**:
-   - Walk through at least 2 concrete worked examples with real numbers, functions, or scenarios solved step-by-step from start to finish so the student sees the exact mechanics before being quizzed!`;
+MANDATORY LESSON STRUCTURE INSIDE <LESSON> (NUMBERS -> PICTURE -> FORMULA):
+1. **The Big Idea + Tiny Numeric Example First**:
+   - Open with 1 plain-English sentence explaining what "${currentSubtopic.title}" actually does, immediately followed by a tiny concrete example (e.g. a 2D vector or 2x2 matrix with small integers like 1, 2, 3) BEFORE any abstract n-dimensional notation!
+2. **The Picture & Formal Rule**:
+   - Explain the visual/geometric intuition, then introduce the exact notation/formula (use $...$ for inline LaTeX and $$...$$ for block equations) and map every symbol back to the tiny example.
+3. **How to Solve It (2–3 Step Recipe) + Worked Example**:
+   - Give a short numbered recipe and walk through a complete worked example step-by-step before the checkpoint.`;
     }
 
     const courseRefContext = [workingSyllabus.referenceNotes, attachmentTextContext]
@@ -3281,19 +3488,24 @@ Output your response using these exact section tags (do NOT wrap the whole respo
 {"passed": true, "feedback": "Only include this tag if evaluating a student's short answer"}
 </EVALUATION>
 
-<LESSON>
-### 1. Core Concept & Notation
-(Write clear explanation with exact formulas/LaTeX $...$ and $$...$$)
+<PREREQ>
+- Quick refresher 1 (1 crisp sentence of what the student needs to remember before this topic)
+- Quick refresher 2 (1 crisp sentence)
+</PREREQ>
 
-### 2. How to Solve It (Step-by-Step)
+<LESSON>
+### 1. The Big Idea (with Tiny Numbers First)
+(1 plain-English sentence + tiny 2D/2x2 concrete numeric example before abstract formulas)
+
+### 2. The Picture & Formal Rule
+(Visual/geometric intuition + exact LaTeX notation $...$ / $$...$$ mapped directly back to the tiny example)
+
+### 3. Step-by-Step Recipe & Worked Example
 1. **Step 1:** ...
 2. **Step 2:** ...
 3. **Step 3:** ...
 
-### 3. Worked Examples
-**Example 1:** ... (Show problem, step-by-step work, and final answer)
-
-**Example 2:** ... (Show problem, step-by-step work, and final answer)
+**Worked Example:** ... (Show problem, step-by-step work, and final answer)
 </LESSON>
 
 <WORKED_STEPS>
@@ -3536,6 +3748,7 @@ flowchart LR
           subtopicTitle: effectiveSubtopic.title,
           moduleTitle: effectiveModule?.title || workingSyllabus.title,
           content: parsed.lessonMarkdown,
+          prerequisiteBridge: parsed.prerequisiteBridge,
           keyTakeaways: parsed.keyTakeaways.slice(0, 5),
           workedSteps: parsed.workedSteps,
           visual,

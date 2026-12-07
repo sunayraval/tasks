@@ -245,13 +245,43 @@ export type StudyVisualType =
   | "svg"
   | "comparison_table"
   | "visual_cards"
-  | "interactive_html";
+  | "interactive_html"
+  | "linear_transform"
+  | "span_subspace"
+  | "row_reduction";
 
 export interface StudyVisualCardItem {
   title: string;
   badge?: string;
   points: string[];
   highlight?: string;
+}
+
+export interface StudyLinearTransformConfig {
+  matrix: [[number, number], [number, number]];
+  vector?: [number, number];
+  label?: string;
+}
+
+export interface StudySpanSubspaceConfig {
+  v1: [number, number];
+  v2?: [number, number];
+  target?: [number, number];
+  preset?: "subspace_line" | "shifted_line" | "quadrant" | "span_2d" | "collinear";
+}
+
+export interface StudyRowReductionStep {
+  operation: string;
+  explanation?: string;
+  matrix: number[][];
+  highlightRow?: number;
+  pivot?: [number, number];
+}
+
+export interface StudyRowReductionConfig {
+  initialMatrix: number[][];
+  augmented?: boolean;
+  steps?: StudyRowReductionStep[];
 }
 
 export interface StudyVisualPayload {
@@ -264,6 +294,9 @@ export interface StudyVisualPayload {
   tableHeaders?: string[];
   tableRows?: string[][];
   cards?: StudyVisualCardItem[];
+  linearTransform?: StudyLinearTransformConfig;
+  spanSubspace?: StudySpanSubspaceConfig;
+  rowReduction?: StudyRowReductionConfig;
 }
 
 export interface StudyMCQOption {
@@ -316,6 +349,7 @@ export interface StudyLessonTurn {
   subtopicTitle?: string | null;
   moduleTitle?: string | null;
   content: string;
+  prerequisiteBridge?: string[];
   keyTakeaways?: string[];
   visual?: StudyVisualPayload | null;
   checkpoint?: StudyCheckpoint | null;

@@ -207,6 +207,13 @@ export const StudyModeView: React.FC<StudyModeViewProps> = ({
   const [isDraggingFiles, setIsDraggingFiles] = useState<boolean>(false);
   const [streamingLessonText, setStreamingLessonText] = useState<string>("");
   const [revealedWorkedSteps, setRevealedWorkedSteps] = useState<number>(0);
+  const [activeRecallBlur, setActiveRecallBlur] = useState<boolean>(false);
+  const [studentStepDraft, setStudentStepDraft] = useState<string>("");
+  const [checkingStep, setCheckingStep] = useState<boolean>(false);
+  const [stepCheckFeedback, setStepCheckFeedback] = useState<{
+    status: "correct" | "nudge";
+    feedback: string;
+  } | null>(null);
   const [showDiagnostic, setShowDiagnostic] = useState<boolean>(false);
   const [isLaunchingLab, setIsLaunchingLab] = useState<boolean>(false);
   const [editingExamDate, setEditingExamDate] = useState<boolean>(false);
@@ -1296,6 +1303,59 @@ export const StudyModeView: React.FC<StudyModeViewProps> = ({
       userMessage: text,
       appendUserBubble: true,
     });
+  };
+
+  const handleCheckNextWorkedStep = async (
+    subtopicTitle: string,
+    workedSteps: Array<{ title: string; detail: string }>
+  ) => {
+    const attempt = studentStepDraft.trim();
+    if (!attempt || checkingStep) return;
+    setCheckingStep(true);
+    setStepCheckFeedback(null);
+    try {
+      const headers: Record<string, string> = {
+        "Content-Type": "application/json",
+      };
+      if (effectiveApiKey) {
+        if (activeProvider === "nvidia") {
+          headers["x-nvidia-api-key"] = effectiveApiKey;
+        } else {
+          headers["x-gemini-api-key"] = effectiveApiKey;
+        }
+      }
+      const res = await fetch("/api/study", {
+        method: "POST",
+        headers,
+        body: JSON.stringify({
+          mode: "check_worked_step",
+          subtopicTitle,
+          studentStep: attempt,
+          previousSteps: workedSteps.slice(0, revealedWorkedSteps),
+          expectedNextStep: workedSteps[revealedWorkedSteps] || null,
+          aiProvider: activeProvider,
+          nvidiaModel: activeNvidiaModel,
+          geminiTier,
+          apiKey: effectiveApiKey,
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        onShowToast?.(data.error || "Could not check step right now.");
+        return;
+      }
+      setStepCheckFeedback({
+        status: data.status === "correct" ? "correct" : "nudge",
+        feedback: String(data.feedback || ""),
+      });
+      if (data.status === "correct") {
+        setStudentStepDraft("");
+      }
+    } catch {
+      onShowToast?.("Network error checking your step.");
+    } finally {
+      setCheckingStep(false);
+    }
   };
 
   // ===========================================================================
@@ -3248,6 +3308,20 @@ export const StudyModeView: React.FC<StudyModeViewProps> = ({
 
                       <button
                         type="button"
+                        onClick={() => setActiveRecallBlur((v) => !v)}
+                        className={`inline-flex items-center gap-1.5 rounded-xl border px-3 py-1.5 text-xs font-medium transition-colors ${
+                          activeRecallBlur
+                            ? "border-primary/45 bg-primary/15 text-highlight"
+                            : "border-white/10 bg-white/[0.04] text-white/80 hover:border-primary/45 hover:text-white"
+                        }`}
+                        title="Blur formulas & key terms inline — hover to peek for active recall"
+                      >
+                        <Eye className="h-3.5 w-3.5 text-primary" />
+                        <span>{activeRecallBlur ? "Unblur Terms" : "Recall Blur"}</span>
+                      </button>
+
+                      <button
+                        type="button"
                         onClick={() => setLessonStyleOpen((v) => !v)}
                         className={`inline-flex items-center gap-1.5 rounded-xl border px-3 py-1.5 text-xs font-medium transition-colors ${
                           lessonStyleOpen
@@ -3362,6 +3436,27 @@ export const StudyModeView: React.FC<StudyModeViewProps> = ({
                     </div>
                   )}
 
+                  {/* 30-Second Prerequisite Bridge */}
+                  {activeLessonTurn.prerequisiteBridge &&
+                    activeLessonTurn.prerequisiteBridge.length > 0 && (
+                      <div className="rounded-2xl border border-white/[0.07] bg-white/[0.02] px-4 py-3.5 space-y-2">
+                        <div className="text-[11px] font-mono uppercase tracking-[0.12em] text-white/45">
+                          Before we start · quick refresher
+                        </div>
+                        <ul className="space-y-1.5">
+                          {activeLessonTurn.prerequisiteBridge.map((item, idx) => (
+                            <li
+                              key={idx}
+                              className="flex items-start gap-2 text-xs sm:text-[13px] text-white/75 leading-relaxed"
+                            >
+                              <span className="mt-1.5 h-1 w-1 rounded-full bg-primary shrink-0" />
+                              <span>{renderStudyInline(item)}</span>
+                            </li>
+                          ))}
+                        </ul>
+                      </div>
+                    )}
+
                   {/* Lesson Content, Worked Examples & Key Takeaways wrapped with Highlight-to-Ask Popover */}
                   <StudyHighlightPopover
                     syllabusTitle={syllabus.title}
@@ -3381,9 +3476,17 @@ export const StudyModeView: React.FC<StudyModeViewProps> = ({
                     effectiveApiKey={effectiveApiKey}
                     onAddFlashcard={(card) => handleAddFlashcardsBatch([card])}
                   >
-                    <StudyMarkdown content={activeLessonTurn.content} />
+                    <div
+                      className={
+                        activeRecallBlur
+                          ? "[&_strong]:blur-[5px] [&_strong]:hover:blur-none [&_strong]:transition-all [&_strong]:cursor-pointer [&_.katex]:blur-[5px] [&_.katex]:hover:blur-none [&_.katex]:transition-all [&_.katex]:cursor-pointer"
+                          : ""
+                      }
+                    >
+                      <StudyMarkdown content={activeLessonTurn.content} />
+                    </div>
 
-                    {/* Interactive Step-Through Worked Example Stepper */}
+                    {/* Interactive Step-Through Worked Example Stepper + Check My Next Step */}
                     {activeLessonTurn.workedSteps &&
                       activeLessonTurn.workedSteps.length > 0 && (
                         <div className="mt-6 rounded-2xl border border-white/[0.07] bg-white/[0.02] p-5 space-y-3">
@@ -3400,9 +3503,10 @@ export const StudyModeView: React.FC<StudyModeViewProps> = ({
                               activeLessonTurn.workedSteps.length && (
                               <button
                                 type="button"
-                                onClick={() =>
-                                  setRevealedWorkedSteps((c) => c + 1)
-                                }
+                                onClick={() => {
+                                  setRevealedWorkedSteps((c) => c + 1);
+                                  setStepCheckFeedback(null);
+                                }}
                                 className="inline-flex items-center gap-1 rounded-xl border border-white/[0.12] bg-white/[0.05] px-3 py-1 text-[11px] font-medium text-white hover:border-primary/45 transition-colors"
                               >
                                 <Eye className="h-3 w-3 text-primary" />
@@ -3432,8 +3536,79 @@ export const StudyModeView: React.FC<StudyModeViewProps> = ({
                             </div>
                           ) : (
                             <p className="text-xs text-white/45">
-                              Try working it out yourself first, then click &ldquo;Reveal Step 1&rdquo; to check each step.
+                              Try Step 1 yourself below, or click &ldquo;Reveal Step 1&rdquo; to see how it starts.
                             </p>
+                          )}
+
+                          {/* Check My Next Step Input */}
+                          {revealedWorkedSteps <
+                            activeLessonTurn.workedSteps.length && (
+                            <div className="pt-2 border-t border-white/[0.06] space-y-2">
+                              <form
+                                onSubmit={(e) => {
+                                  e.preventDefault();
+                                  handleCheckNextWorkedStep(
+                                    activeLessonTurn.subtopicTitle ||
+                                      progress.activeSubtopic?.title ||
+                                      syllabus.title,
+                                    activeLessonTurn.workedSteps || []
+                                  );
+                                }}
+                                className="flex items-center gap-2"
+                              >
+                                <input
+                                  type="text"
+                                  value={studentStepDraft}
+                                  onChange={(e) =>
+                                    setStudentStepDraft(e.target.value)
+                                  }
+                                  placeholder={`Try Step ${revealedWorkedSteps + 1} yourself...`}
+                                  className="flex-1 rounded-xl border border-white/[0.08] bg-black/40 px-3 py-1.5 text-xs text-white placeholder:text-white/35 focus:border-white/25 focus:outline-none"
+                                />
+                                <button
+                                  type="submit"
+                                  disabled={
+                                    checkingStep || !studentStepDraft.trim()
+                                  }
+                                  className="inline-flex items-center gap-1.5 rounded-xl bg-white/[0.08] hover:bg-white/[0.14] px-3 py-1.5 text-xs font-medium text-white disabled:opacity-35 transition-colors shrink-0"
+                                >
+                                  {checkingStep ? (
+                                    <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                                  ) : (
+                                    <Check className="h-3.5 w-3.5 text-primary" />
+                                  )}
+                                  <span>Check step</span>
+                                </button>
+                              </form>
+
+                              {stepCheckFeedback && (
+                                <div
+                                  className={`rounded-xl border px-3.5 py-2.5 text-xs leading-relaxed flex items-start justify-between gap-3 ${
+                                    stepCheckFeedback.status === "correct"
+                                      ? "border-emerald-400/30 bg-emerald-500/10 text-emerald-200"
+                                      : "border-amber-400/30 bg-amber-500/10 text-amber-200"
+                                  }`}
+                                >
+                                  <div>
+                                    {renderStudyInline(
+                                      stepCheckFeedback.feedback
+                                    )}
+                                  </div>
+                                  {stepCheckFeedback.status === "correct" && (
+                                    <button
+                                      type="button"
+                                      onClick={() => {
+                                        setRevealedWorkedSteps((c) => c + 1);
+                                        setStepCheckFeedback(null);
+                                      }}
+                                      className="rounded-lg bg-emerald-400/20 hover:bg-emerald-400/30 px-2.5 py-1 text-[11px] font-semibold text-emerald-100 shrink-0"
+                                    >
+                                      Reveal Step {revealedWorkedSteps + 1}
+                                    </button>
+                                  )}
+                                </div>
+                              )}
+                            </div>
                           )}
                         </div>
                       )}
@@ -3466,6 +3641,49 @@ export const StudyModeView: React.FC<StudyModeViewProps> = ({
                   {activeLessonTurn.visual && (
                     <StudyVisualRenderer visual={activeLessonTurn.visual} />
                   )}
+
+                  {/* One-Click "I'm Lost" Confusion Rescue Pills */}
+                  <div className="flex flex-wrap items-center gap-2 pt-1">
+                    <span className="text-[11px] text-white/35 mr-1">
+                      Stuck?
+                    </span>
+                    <button
+                      type="button"
+                      disabled={isTutorThinking}
+                      onClick={() =>
+                        handleSendChatMessage(
+                          "I'm still confused on this subtopic. Please re-explain it in super plain English with zero jargon and a simple everyday analogy."
+                        )
+                      }
+                      className="rounded-full border border-white/[0.08] bg-white/[0.02] px-3 py-1 text-xs text-white/65 hover:text-white hover:border-white/20 hover:bg-white/[0.05] transition-colors disabled:opacity-40"
+                    >
+                      Explain simpler
+                    </button>
+                    <button
+                      type="button"
+                      disabled={isTutorThinking}
+                      onClick={() =>
+                        handleSendChatMessage(
+                          "Walk through this exact concept using tiny concrete 2x2 or 2D numbers (like 1, 2, 3) step by step instead of abstract notation."
+                        )
+                      }
+                      className="rounded-full border border-white/[0.08] bg-white/[0.02] px-3 py-1 text-xs text-white/65 hover:text-white hover:border-white/20 hover:bg-white/[0.05] transition-colors disabled:opacity-40"
+                    >
+                      Show with tiny numbers
+                    </button>
+                    <button
+                      type="button"
+                      disabled={isTutorThinking}
+                      onClick={() =>
+                        handleSendChatMessage(
+                          "What's the point of this concept? Give me the visual/geometric intuition and how it connects to the rest of this course."
+                        )
+                      }
+                      className="rounded-full border border-white/[0.08] bg-white/[0.02] px-3 py-1 text-xs text-white/65 hover:text-white hover:border-white/20 hover:bg-white/[0.05] transition-colors disabled:opacity-40"
+                    >
+                      What&apos;s the point?
+                    </button>
+                  </div>
 
                   {/* Interactive Question Checkpoint */}
                   {activeLessonTurn.checkpoint && (
