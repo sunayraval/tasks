@@ -23,19 +23,25 @@ import {
   getAmbientMixer,
 } from "@/utils/music/ambientMixer";
 import {
+  AlertCircle,
+  BookOpen,
   CalendarClock,
   Check,
   CheckCircle2,
   Clock,
   Disc3,
+  ExternalLink,
+  GraduationCap,
   LayoutGrid,
   Loader2,
   Maximize2,
+  Megaphone,
   Mic,
   Minimize2,
   Pause,
   Play,
   Radio,
+  RefreshCw,
   Repeat,
   Repeat1,
   Shuffle,
@@ -45,6 +51,7 @@ import {
   Sparkles,
   ThumbsDown,
   ThumbsUp,
+  Trash2,
   Volume2,
   Waves,
   X,
@@ -61,6 +68,18 @@ export interface MyViewOverlayProps {
   onToggleMyDayBlockComplete: (block: EnrichedMyDayBlock) => void;
   onSelectTab: (tab: WorkspaceTab) => void;
   onJumpToStudy?: (jump: QueuedStudyJump) => void;
+  onSyncCanvasApi?: (
+    baseUrl: string,
+    accessToken: string
+  ) => Promise<{
+    coursesCount: number;
+    assignmentsImported: number;
+    autoCompleted: number;
+    announcementsCount: number;
+  }>;
+  onOpenCanvasSync?: () => void;
+  onOpenCanvasSettings?: () => void;
+  onPurgeOverdueCanvasTasks?: (taskIds: string[]) => Promise<void> | void;
   onShowToast: (msg: string) => void;
 }
 
@@ -108,6 +127,93 @@ function getGreeting(hour: number): string {
   return "Good evening";
 }
 
+function scoreToLetter(score: number): string {
+  if (score >= 93) return "A";
+  if (score >= 90) return "A-";
+  if (score >= 87) return "B+";
+  if (score >= 83) return "B";
+  if (score >= 80) return "B-";
+  if (score >= 77) return "C+";
+  if (score >= 73) return "C";
+  if (score >= 70) return "C-";
+  if (score >= 67) return "D+";
+  if (score >= 60) return "D";
+  return "F";
+}
+
+function getGradePalette(score: number | null | undefined): {
+  bar: string;
+  badge: string;
+  text: string;
+} {
+  if (score == null || isNaN(score)) {
+    return {
+      bar: "bg-white/25",
+      badge: "border-white/15 bg-white/[0.06] text-white/65",
+      text: "text-white/75",
+    };
+  }
+  if (score >= 90) {
+    return {
+      bar: "bg-gradient-to-r from-emerald-400 to-teal-300",
+      badge: "border-emerald-400/40 bg-emerald-500/15 text-emerald-200",
+      text: "text-emerald-300",
+    };
+  }
+  if (score >= 80) {
+    return {
+      bar: "bg-gradient-to-r from-sky-400 to-cyan-300",
+      badge: "border-sky-400/40 bg-sky-500/15 text-sky-200",
+      text: "text-sky-300",
+    };
+  }
+  if (score >= 70) {
+    return {
+      bar: "bg-gradient-to-r from-amber-400 to-yellow-300",
+      badge: "border-amber-400/40 bg-amber-500/15 text-amber-200",
+      text: "text-amber-300",
+    };
+  }
+  return {
+    bar: "bg-gradient-to-r from-rose-500 to-orange-400",
+    badge: "border-rose-400/40 bg-rose-500/15 text-rose-200",
+    text: "text-rose-300",
+  };
+}
+
+function formatRelativeTime(iso?: string | null): string {
+  if (!iso) return "Never synced";
+  const ts = new Date(iso).getTime();
+  if (isNaN(ts)) return "Recently";
+  const diffMin = Math.max(0, Math.round((Date.now() - ts) / 60_000));
+  if (diffMin < 1) return "Synced just now";
+  if (diffMin < 60) return `Synced ${diffMin}m ago`;
+  const diffHr = Math.round(diffMin / 60);
+  if (diffHr < 24) return `Synced ${diffHr}h ago`;
+  const diffDays = Math.round(diffHr / 24);
+  return `Synced ${diffDays}d ago`;
+}
+
+function formatDueCountdown(
+  dueYmd: string,
+  todayYmd: string
+): { label: string; urgent: boolean } {
+  const t = new Date(`${todayYmd}T00:00:00`).getTime();
+  const d = new Date(`${dueYmd}T00:00:00`).getTime();
+  if (isNaN(t) || isNaN(d)) return { label: dueYmd, urgent: false };
+  const diff = Math.round((d - t) / 86400_000);
+  if (diff === 0) return { label: "Due Today", urgent: true };
+  if (diff === 1) return { label: "Tomorrow", urgent: true };
+  if (diff <= 7) return { label: `In ${diff}d`, urgent: false };
+  return {
+    label: new Date(`${dueYmd}T12:00:00`).toLocaleDateString("en-US", {
+      month: "short",
+      day: "numeric",
+    }),
+    urgent: false,
+  };
+}
+
 export const MyViewOverlay: React.FC<MyViewOverlayProps> = React.memo(
   ({
     isOpen,
@@ -120,6 +226,10 @@ export const MyViewOverlay: React.FC<MyViewOverlayProps> = React.memo(
     onToggleMyDayBlockComplete,
     onSelectTab,
     onJumpToStudy,
+    onSyncCanvasApi,
+    onOpenCanvasSync,
+    onOpenCanvasSettings,
+    onPurgeOverdueCanvasTasks,
     onShowToast,
   }) => {
     const {
@@ -151,6 +261,11 @@ export const MyViewOverlay: React.FC<MyViewOverlayProps> = React.memo(
     );
     const [breadcrumbDraft, setBreadcrumbDraft] = useState("");
     const [isFullscreen, setIsFullscreen] = useState(false);
+    const [canvasSyncing, setCanvasSyncing] = useState(false);
+    const [purgingOverdue, setPurgingOverdue] = useState(false);
+    const [academicTab, setAcademicTab] = useState<"upcoming" | "announcements">(
+      "upcoming"
+    );
 
     useEffect(() => {
       if (isOpen && initialPinnedTaskId) {
@@ -293,17 +408,30 @@ export const MyViewOverlay: React.FC<MyViewOverlayProps> = React.memo(
       [workspaceConfig.myDaySchedule, tasks, nowMinutesOfDay]
     );
 
+    const staleOverdueCanvasTasks = useMemo(() => {
+      return tasks.filter((t) => {
+        if (t.type === "header" || !t.is_canvas_assignment) return false;
+        if (isTaskDoneStatus(t)) return false;
+        if (!t.due_date) return false;
+        return t.due_date.slice(0, 10) < todayYmd;
+      });
+    }, [tasks, todayYmd]);
+
     const todayTasks = useMemo(() => {
       const real = tasks.filter((t) => t.type !== "header");
       const dueOrToday = real.filter((t) => {
+        const ymd = t.due_date ? t.due_date.slice(0, 10) : null;
+        // Keep old overdue Canvas assignments out of Today's Tasks
+        if (t.is_canvas_assignment && ymd && ymd < todayYmd) {
+          return false;
+        }
         if (t.section_group === "TODAY") return true;
-        if (t.due_date) {
-          const ymd = t.due_date.slice(0, 10);
+        if (ymd) {
           return ymd <= todayYmd;
         }
         return false;
       });
-      const pool = dueOrToday.length > 0 ? dueOrToday : real;
+      const pool = dueOrToday.length > 0 ? dueOrToday : real.filter((t) => !(t.is_canvas_assignment && t.due_date && t.due_date.slice(0, 10) < todayYmd));
       return [...pool].sort((a, b) => {
         const aDone = isTaskDoneStatus(a);
         const bDone = isTaskDoneStatus(b);
@@ -316,6 +444,75 @@ export const MyViewOverlay: React.FC<MyViewOverlayProps> = React.memo(
       () => todayTasks.filter((t) => isTaskDoneStatus(t)).length,
       [todayTasks]
     );
+
+    const canvasApi = workspaceConfig.canvasApi;
+    const canvasConnected = Boolean(
+      canvasApi?.baseUrl?.trim() && canvasApi?.accessToken?.trim()
+    );
+    const canvasCourses = useMemo(
+      () => (Array.isArray(canvasApi?.courses) ? canvasApi!.courses! : []),
+      [canvasApi]
+    );
+    const canvasAnnouncements = useMemo(
+      () =>
+        Array.isArray(canvasApi?.announcements)
+          ? canvasApi!.announcements!.slice(0, 5)
+          : [],
+      [canvasApi]
+    );
+
+    const avgCanvasScore = useMemo(() => {
+      const scored = canvasCourses.filter(
+        (c) => typeof c.currentScore === "number" && !isNaN(c.currentScore)
+      );
+      if (scored.length === 0) return null;
+      const sum = scored.reduce((acc, c) => acc + (c.currentScore || 0), 0);
+      return Math.round((sum / scored.length) * 10) / 10;
+    }, [canvasCourses]);
+
+    const upcomingCanvasTasks = useMemo(() => {
+      return tasks
+        .filter((t) => {
+          if (t.type === "header" || !t.is_canvas_assignment) return false;
+          if (isTaskDoneStatus(t)) return false;
+          if (!t.due_date) return false;
+          return t.due_date.slice(0, 10) >= todayYmd;
+        })
+        .sort((a, b) =>
+          (a.due_date || "9999").localeCompare(b.due_date || "9999")
+        )
+        .slice(0, 6);
+    }, [tasks, todayYmd]);
+
+    const handleRefreshCanvas = useCallback(async () => {
+      if (!canvasApi?.baseUrl || !canvasApi?.accessToken || !onSyncCanvasApi) {
+        onOpenCanvasSettings?.();
+        return;
+      }
+      setCanvasSyncing(true);
+      try {
+        await onSyncCanvasApi(canvasApi.baseUrl, canvasApi.accessToken);
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : "Canvas sync failed";
+        onShowToast(msg);
+      } finally {
+        setCanvasSyncing(false);
+      }
+    }, [canvasApi, onSyncCanvasApi, onOpenCanvasSettings, onShowToast]);
+
+    const handleCleanOverdueCanvas = useCallback(async () => {
+      if (!onPurgeOverdueCanvasTasks || staleOverdueCanvasTasks.length === 0) {
+        return;
+      }
+      setPurgingOverdue(true);
+      try {
+        await onPurgeOverdueCanvasTasks(
+          staleOverdueCanvasTasks.map((t) => t.id)
+        );
+      } finally {
+        setPurgingOverdue(false);
+      }
+    }, [onPurgeOverdueCanvasTasks, staleOverdueCanvasTasks]);
 
     const pinnedTask = useMemo(
       () =>
@@ -468,7 +665,7 @@ export const MyViewOverlay: React.FC<MyViewOverlayProps> = React.memo(
           }`}
         >
           <div className="flex items-center gap-2">
-            <div className="inline-flex items-center gap-2 rounded-full border border-white/15 bg-white/[0.06] backdrop-blur-md px-3 py-1.5 text-xs font-bold tracking-tight">
+            <div className="inline-flex items-center gap-2 rounded-full border border-white/15 bg-zinc-900/90 px-3 py-1.5 text-xs font-bold tracking-tight">
               <Snowflake className="w-3.5 h-3.5 text-sky-300" />
               <span>my view</span>
             </div>
@@ -556,14 +753,14 @@ export const MyViewOverlay: React.FC<MyViewOverlayProps> = React.memo(
 
         {/* Main Bento Grid */}
         <div
-          className={`relative z-10 flex-1 w-full max-w-[1560px] mx-auto px-4 sm:px-8 pb-6 pt-2 grid grid-cols-1 lg:grid-cols-12 gap-4 ${
+          className={`relative z-10 flex-1 w-full max-w-[1560px] mx-auto px-4 sm:px-8 pb-8 pt-2 grid grid-cols-1 lg:grid-cols-12 gap-4 ${
             zenMode ? "items-center" : "items-stretch"
           }`}
         >
           {/* WIDGET 1: HERO CLOCK + MELTING ICE POMODORO */}
-          <section className="lg:col-span-7 rounded-3xl border border-white/12 bg-white/[0.04] backdrop-blur-2xl p-5 sm:p-7 grid grid-cols-1 md:grid-cols-12 gap-6 items-center shadow-2xl">
+          <section className="lg:col-span-7 rounded-3xl border border-white/[0.11] bg-[#0d1017]/95 p-5 sm:p-7 grid grid-cols-1 md:grid-cols-12 gap-6 items-center shadow-[inset_0_1px_0_rgba(255,255,255,0.06),0_20px_50px_rgba(0,0,0,0.55)]">
             {/* Big Editorial Clock */}
-            <div className="md:col-span-7 flex flex-col justify-between gap-5">
+            <div className="md:col-span-7 flex flex-col justify-between gap-4">
               <div className="space-y-1">
                 <p className="text-xs font-semibold uppercase tracking-[0.2em] text-sky-300/80">
                   {getGreeting(hours24)}
@@ -605,6 +802,40 @@ export const MyViewOverlay: React.FC<MyViewOverlayProps> = React.memo(
                     style={{ width: `${Math.min(100, Math.max(0, dayPct))}%` }}
                   />
                 </div>
+              </div>
+
+              {/* Quick Glance Telemetry Strip */}
+              <div className="flex flex-wrap items-center gap-2 pt-1">
+                <span className="inline-flex items-center gap-1.5 rounded-xl border border-white/10 bg-white/[0.04] px-2.5 py-1 text-[11px] font-medium text-white/80">
+                  <CheckCircle2 className="w-3.5 h-3.5 text-emerald-300" />
+                  <span className="font-mono font-semibold text-white">
+                    {doneTodayCount}/{todayTasks.length}
+                  </span>
+                  <span className="text-white/55">today</span>
+                </span>
+
+                {avgCanvasScore !== null && (
+                  <span
+                    className={`inline-flex items-center gap-1.5 rounded-xl border px-2.5 py-1 text-[11px] font-semibold ${
+                      getGradePalette(avgCanvasScore).badge
+                    }`}
+                  >
+                    <GraduationCap className="w-3.5 h-3.5" />
+                    <span className="font-mono">{avgCanvasScore}%</span>
+                    <span className="opacity-80">
+                      · {scoreToLetter(avgCanvasScore)}
+                    </span>
+                  </span>
+                )}
+
+                {upcomingCanvasTasks[0]?.due_date && (
+                  <span className="inline-flex items-center gap-1.5 rounded-xl border border-sky-400/25 bg-sky-500/10 px-2.5 py-1 text-[11px] text-sky-200 max-w-[210px] truncate">
+                    <BookOpen className="w-3.5 h-3.5 shrink-0 text-sky-300" />
+                    <span className="truncate">
+                      {upcomingCanvasTasks[0].title}
+                    </span>
+                  </span>
+                )}
               </div>
             </div>
 
@@ -665,7 +896,7 @@ export const MyViewOverlay: React.FC<MyViewOverlayProps> = React.memo(
           </section>
 
           {/* WIDGET 2: LARGE NOW PLAYING & STUDIO CONTROLS */}
-          <section className="lg:col-span-5 rounded-3xl border border-white/12 bg-white/[0.04] backdrop-blur-2xl p-5 sm:p-6 flex flex-col justify-between gap-4 shadow-2xl">
+          <section className="lg:col-span-5 rounded-3xl border border-white/[0.11] bg-[#0d1017]/95 p-5 sm:p-6 flex flex-col justify-between gap-4 shadow-[inset_0_1px_0_rgba(255,255,255,0.06),0_20px_50px_rgba(0,0,0,0.55)]">
             <div className="flex items-center gap-4">
               {playback.track?.albumArt ? (
                 // eslint-disable-next-line @next/next/no-img-element
@@ -859,7 +1090,7 @@ export const MyViewOverlay: React.FC<MyViewOverlayProps> = React.memo(
 
           {/* WIDGET 3: YOUR DAY TIMELINE */}
           {!zenMode && (
-            <section className="lg:col-span-6 rounded-3xl border border-white/12 bg-white/[0.04] backdrop-blur-2xl p-5 flex flex-col gap-3.5 shadow-2xl">
+            <section className="lg:col-span-6 rounded-3xl border border-white/[0.11] bg-[#0d1017]/95 p-5 flex flex-col gap-3.5 shadow-[inset_0_1px_0_rgba(255,255,255,0.06),0_20px_50px_rgba(0,0,0,0.55)]">
               <div className="flex items-center justify-between gap-2">
                 <div className="flex items-center gap-2">
                   <CalendarClock className="w-4 h-4 text-sky-300" />
@@ -1008,7 +1239,7 @@ export const MyViewOverlay: React.FC<MyViewOverlayProps> = React.memo(
 
           {/* WIDGET 4: TODAY'S TASKS */}
           {!zenMode && (
-            <section className="lg:col-span-6 rounded-3xl border border-white/12 bg-white/[0.04] backdrop-blur-2xl p-5 flex flex-col gap-3.5 shadow-2xl">
+            <section className="lg:col-span-6 rounded-3xl border border-white/[0.11] bg-[#0d1017]/95 p-5 flex flex-col gap-3.5 shadow-[inset_0_1px_0_rgba(255,255,255,0.06),0_20px_50px_rgba(0,0,0,0.55)]">
               <div className="flex items-center justify-between gap-2">
                 <div className="flex items-center gap-2">
                   <CheckCircle2 className="w-4 h-4 text-emerald-300" />
@@ -1082,10 +1313,15 @@ export const MyViewOverlay: React.FC<MyViewOverlayProps> = React.memo(
                               {t.title}
                             </p>
                             <div className="flex items-center gap-2 text-[10px] text-white/45">
+                              {t.canvas_course_code && (
+                                <span className="text-cyan-300/85 font-semibold uppercase">
+                                  {t.canvas_course_code}
+                                </span>
+                              )}
                               {t.priority && (
                                 <span
                                   className={
-                                    t.priority === "High"
+                                    t.priority === "High" || t.priority === "Urgent"
                                       ? "text-rose-300 font-semibold"
                                       : t.priority === "Medium"
                                       ? "text-amber-300"
@@ -1124,6 +1360,369 @@ export const MyViewOverlay: React.FC<MyViewOverlayProps> = React.memo(
                   })
                 )}
               </div>
+            </section>
+          )}
+
+          {/* WIDGET 5: LIVE CANVAS GRADES & ACADEMIC PULSE */}
+          {!zenMode && (
+            <section className="lg:col-span-12 rounded-3xl border border-white/[0.11] bg-[#0d1017]/95 p-5 sm:p-6 flex flex-col gap-4 shadow-[inset_0_1px_0_rgba(255,255,255,0.06),0_20px_50px_rgba(0,0,0,0.55)]">
+              {/* Header */}
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <div className="flex flex-wrap items-center gap-2.5">
+                  <div className="flex items-center gap-2">
+                    <span className="flex h-7 w-7 items-center justify-center rounded-xl border border-cyan-400/35 bg-cyan-500/15 text-cyan-300">
+                      <GraduationCap className="w-4 h-4" />
+                    </span>
+                    <h3 className="text-sm font-bold text-white tracking-tight">
+                      canvas grades
+                    </h3>
+                  </div>
+
+                  {avgCanvasScore !== null && (
+                    <span
+                      className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 text-[11px] font-bold ${
+                        getGradePalette(avgCanvasScore).badge
+                      }`}
+                    >
+                      <span>Avg {avgCanvasScore}%</span>
+                      <span className="opacity-80">
+                        ({scoreToLetter(avgCanvasScore)})
+                      </span>
+                    </span>
+                  )}
+
+                  {canvasConnected && (
+                    <span className="text-[11px] text-white/45 font-medium">
+                      {formatRelativeTime(canvasApi?.lastSyncedAt)}
+                    </span>
+                  )}
+                </div>
+
+                <div className="flex flex-wrap items-center gap-2">
+                  {staleOverdueCanvasTasks.length > 0 && onPurgeOverdueCanvasTasks && (
+                    <button
+                      type="button"
+                      disabled={purgingOverdue}
+                      onClick={() => void handleCleanOverdueCanvas()}
+                      className="inline-flex items-center gap-1.5 rounded-xl border border-rose-400/35 bg-rose-500/15 hover:bg-rose-500/25 px-2.5 py-1.5 text-[11px] font-semibold text-rose-200 transition-colors disabled:opacity-50"
+                      title="Remove old overdue Canvas assignments from your board"
+                    >
+                      {purgingOverdue ? (
+                        <Loader2 className="w-3 h-3 animate-spin" />
+                      ) : (
+                        <Trash2 className="w-3 h-3" />
+                      )}
+                      <span>
+                        Clean {staleOverdueCanvasTasks.length} overdue
+                      </span>
+                    </button>
+                  )}
+
+                  {onOpenCanvasSync && (
+                    <button
+                      type="button"
+                      onClick={() => onOpenCanvasSync()}
+                      className="inline-flex items-center gap-1.5 rounded-xl border border-white/12 bg-white/[0.05] hover:bg-white/10 px-3 py-1.5 text-[11px] font-semibold text-white/80 hover:text-white transition-colors"
+                    >
+                      <BookOpen className="w-3.5 h-3.5 text-cyan-300" />
+                      <span>Pick Assignments</span>
+                    </button>
+                  )}
+
+                  {canvasConnected ? (
+                    <button
+                      type="button"
+                      disabled={canvasSyncing}
+                      onClick={() => void handleRefreshCanvas()}
+                      className="inline-flex items-center gap-1.5 rounded-xl border border-cyan-400/35 bg-cyan-500/15 hover:bg-cyan-500/25 px-3 py-1.5 text-[11px] font-semibold text-cyan-200 transition-colors disabled:opacity-50"
+                    >
+                      <RefreshCw
+                        className={`w-3.5 h-3.5 ${
+                          canvasSyncing ? "animate-spin" : ""
+                        }`}
+                      />
+                      <span>{canvasSyncing ? "Syncing..." : "Sync Grades"}</span>
+                    </button>
+                  ) : (
+                    onOpenCanvasSettings && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          onClose();
+                          onOpenCanvasSettings();
+                        }}
+                        className="inline-flex items-center gap-1.5 rounded-xl border border-cyan-400/40 bg-cyan-500/20 hover:bg-cyan-500/30 px-3 py-1.5 text-[11px] font-bold text-cyan-100 transition-colors"
+                      >
+                        <GraduationCap className="w-3.5 h-3.5" />
+                        <span>Connect Canvas</span>
+                      </button>
+                    )
+                  )}
+                </div>
+              </div>
+
+              {!canvasConnected && canvasCourses.length === 0 ? (
+                <div className="rounded-2xl border border-white/10 bg-black/35 p-6 flex flex-col sm:flex-row items-center justify-between gap-4">
+                  <div className="flex items-center gap-3.5 text-center sm:text-left">
+                    <span className="flex h-11 w-11 items-center justify-center rounded-2xl border border-cyan-400/25 bg-cyan-500/10 text-cyan-300 shrink-0">
+                      <GraduationCap className="w-5 h-5" />
+                    </span>
+                    <div>
+                      <p className="text-sm font-bold text-white">
+                        Live Canvas Grades & Announcements
+                      </p>
+                      <p className="text-xs text-white/55 mt-0.5">
+                        Link your Canvas Personal Access Token in Settings → Integrations to see real-time course grades, category weights, and announcements here.
+                      </p>
+                    </div>
+                  </div>
+                  {onOpenCanvasSettings && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        onClose();
+                        onOpenCanvasSettings();
+                      }}
+                      className="rounded-xl border border-cyan-400/40 bg-cyan-500/20 hover:bg-cyan-500/30 px-4 py-2 text-xs font-bold text-cyan-100 shrink-0 transition-colors"
+                    >
+                      Open Integrations →
+                    </button>
+                  )}
+                </div>
+              ) : (
+                <div className="grid grid-cols-1 lg:grid-cols-12 gap-4">
+                  {/* Left: Course Grade Cards */}
+                  <div className="lg:col-span-7 grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    {canvasCourses.length === 0 ? (
+                      <div className="sm:col-span-2 rounded-2xl border border-white/10 bg-black/30 p-6 flex flex-col items-center justify-center text-center gap-2 text-xs text-white/55">
+                        <AlertCircle className="w-5 h-5 text-cyan-300/70" />
+                        <span>
+                          Connected to Canvas — click <strong>Sync Grades</strong> above to load your courses.
+                        </span>
+                      </div>
+                    ) : (
+                      canvasCourses.map((course) => {
+                        const score =
+                          typeof course.currentScore === "number" &&
+                          !isNaN(course.currentScore)
+                            ? Math.round(course.currentScore * 10) / 10
+                            : null;
+                        const letter =
+                          course.currentGrade ||
+                          (score !== null ? scoreToLetter(score) : "—");
+                        const palette = getGradePalette(score);
+                        const topGroups = (course.assignmentGroups || [])
+                          .filter((g) => g.groupWeight > 0)
+                          .sort((a, b) => b.groupWeight - a.groupWeight)
+                          .slice(0, 3);
+
+                        return (
+                          <div
+                            key={course.id}
+                            className="rounded-2xl border border-white/[0.09] bg-black/40 hover:border-white/20 p-3.5 flex flex-col justify-between gap-2.5 transition-colors"
+                          >
+                            <div className="flex items-start justify-between gap-2">
+                              <div className="min-w-0 flex-1">
+                                <span className="inline-block rounded-md border border-white/10 bg-white/[0.05] px-1.5 py-0.5 text-[10px] font-bold uppercase tracking-wider text-white/65">
+                                  {course.courseCode}
+                                </span>
+                                <h4 className="text-xs sm:text-[13px] font-bold text-white leading-snug mt-1 line-clamp-1">
+                                  {course.name}
+                                </h4>
+                              </div>
+                              <div className="text-right shrink-0">
+                                <div className="flex items-center justify-end gap-1.5">
+                                  <span
+                                    className={`text-base sm:text-lg font-black tabular-nums leading-none ${palette.text}`}
+                                  >
+                                    {score !== null ? `${score}%` : "N/A"}
+                                  </span>
+                                  <span
+                                    className={`rounded-md border px-1.5 py-0.5 text-[10px] font-bold ${palette.badge}`}
+                                  >
+                                    {letter}
+                                  </span>
+                                </div>
+                              </div>
+                            </div>
+
+                            {/* Score Progress Bar */}
+                            <div className="h-1.5 w-full rounded-full bg-white/[0.08] overflow-hidden">
+                              <div
+                                className={`h-full rounded-full transition-all duration-700 ${palette.bar}`}
+                                style={{
+                                  width: `${
+                                    score !== null
+                                      ? Math.min(100, Math.max(4, score))
+                                      : 0
+                                  }%`,
+                                }}
+                              />
+                            </div>
+
+                            {/* Weighted Assignment Groups */}
+                            {topGroups.length > 0 && (
+                              <div className="flex flex-wrap items-center gap-1">
+                                {topGroups.map((g) => (
+                                  <span
+                                    key={g.id}
+                                    className="rounded-md bg-white/[0.04] border border-white/[0.07] px-1.5 py-0.5 text-[10px] text-white/55 truncate max-w-[130px]"
+                                  >
+                                    {g.name} {g.groupWeight}%
+                                  </span>
+                                ))}
+                              </div>
+                            )}
+                          </div>
+                        );
+                      })
+                    )}
+                  </div>
+
+                  {/* Right: Upcoming Canvas Deadlines & Recent Announcements */}
+                  <div className="lg:col-span-5 rounded-2xl border border-white/[0.09] bg-black/35 p-3.5 flex flex-col gap-3">
+                    <div className="flex items-center justify-between gap-2">
+                      <div className="inline-flex rounded-xl border border-white/10 bg-black/40 p-0.5">
+                        <button
+                          type="button"
+                          onClick={() => setAcademicTab("upcoming")}
+                          className={`inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1 text-[11px] font-semibold transition-colors ${
+                            academicTab === "upcoming"
+                              ? "bg-white/12 text-white"
+                              : "text-white/50 hover:text-white/80"
+                          }`}
+                        >
+                          <BookOpen className="w-3 h-3 text-sky-300" />
+                          <span>Upcoming ({upcomingCanvasTasks.length})</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setAcademicTab("announcements")}
+                          className={`inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1 text-[11px] font-semibold transition-colors ${
+                            academicTab === "announcements"
+                              ? "bg-white/12 text-white"
+                              : "text-white/50 hover:text-white/80"
+                          }`}
+                        >
+                          <Megaphone className="w-3 h-3 text-amber-300" />
+                          <span>
+                            Announcements ({canvasAnnouncements.length})
+                          </span>
+                        </button>
+                      </div>
+                    </div>
+
+                    <div className="flex-1 overflow-y-auto space-y-2 max-h-[260px] pr-1">
+                      {academicTab === "upcoming" ? (
+                        upcomingCanvasTasks.length === 0 ? (
+                          <div className="h-32 flex flex-col items-center justify-center text-center gap-2 text-xs text-white/50">
+                            <CheckCircle2 className="w-5 h-5 text-emerald-300/60" />
+                            <span>No upcoming Canvas assignments on your board.</span>
+                            {onOpenCanvasSync && (
+                              <button
+                                type="button"
+                                onClick={() => onOpenCanvasSync()}
+                                className="rounded-lg border border-white/15 bg-white/[0.06] hover:bg-white/12 px-2.5 py-1 text-[11px] font-semibold text-white/80"
+                              >
+                                Pick upcoming from Canvas
+                              </button>
+                            )}
+                          </div>
+                        ) : (
+                          upcomingCanvasTasks.map((t) => {
+                            const dueYmd = t.due_date!.slice(0, 10);
+                            const cd = formatDueCountdown(dueYmd, todayYmd);
+                            const isPinned = pinnedTaskId === t.id;
+                            return (
+                              <div
+                                key={t.id}
+                                className={`flex items-center justify-between gap-2 rounded-xl border px-3 py-2 transition-colors ${
+                                  isPinned
+                                    ? "border-sky-400/45 bg-sky-500/15"
+                                    : "border-white/[0.08] bg-white/[0.02] hover:bg-white/[0.05]"
+                                }`}
+                              >
+                                <div className="min-w-0 flex-1">
+                                  <div className="flex items-center gap-1.5">
+                                    {t.canvas_course_code && (
+                                      <span className="text-[10px] font-bold uppercase text-cyan-300/90 shrink-0">
+                                        {t.canvas_course_code}
+                                      </span>
+                                    )}
+                                    <span
+                                      className={`rounded-md px-1.5 py-0.5 text-[10px] font-semibold ${
+                                        cd.urgent
+                                          ? "bg-rose-500/20 text-rose-200"
+                                          : "bg-white/[0.07] text-white/65"
+                                      }`}
+                                    >
+                                      {cd.label}
+                                    </span>
+                                  </div>
+                                  <p className="text-xs font-semibold text-white truncate mt-0.5">
+                                    {t.title}
+                                  </p>
+                                </div>
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    setPinnedTaskId(isPinned ? null : t.id)
+                                  }
+                                  className={`inline-flex items-center gap-1 rounded-lg border px-2 py-1 text-[10px] font-semibold shrink-0 transition-colors ${
+                                    isPinned
+                                      ? "border-sky-400/50 bg-sky-500/25 text-sky-100"
+                                      : "border-white/10 bg-white/[0.04] text-white/65 hover:border-sky-400/40 hover:text-sky-200"
+                                  }`}
+                                >
+                                  <Snowflake className="w-3 h-3" />
+                                  {isPinned ? "Pinned" : "Melt"}
+                                </button>
+                              </div>
+                            );
+                          })
+                        )
+                      ) : canvasAnnouncements.length === 0 ? (
+                        <div className="h-32 flex flex-col items-center justify-center text-center gap-1.5 text-xs text-white/50">
+                          <Megaphone className="w-5 h-5 opacity-40" />
+                          <span>No recent Canvas announcements.</span>
+                        </div>
+                      ) : (
+                        canvasAnnouncements.map((ann) => (
+                          <div
+                            key={ann.id}
+                            className="rounded-xl border border-white/[0.08] bg-white/[0.02] hover:bg-white/[0.05] p-2.5 space-y-1 transition-colors"
+                          >
+                            <div className="flex items-center justify-between gap-2">
+                              <span className="text-[10px] font-bold uppercase tracking-wider text-amber-300/90">
+                                {ann.courseCode}
+                              </span>
+                              {ann.url && (
+                                <a
+                                  href={ann.url}
+                                  target="_blank"
+                                  rel="noopener noreferrer"
+                                  className="inline-flex items-center gap-1 text-[10px] text-white/45 hover:text-cyan-300 transition-colors"
+                                >
+                                  <span>Open</span>
+                                  <ExternalLink className="w-2.5 h-2.5" />
+                                </a>
+                              )}
+                            </div>
+                            <p className="text-xs font-semibold text-white leading-snug line-clamp-1">
+                              {ann.title}
+                            </p>
+                            {ann.message && (
+                              <p className="text-[11px] text-white/55 line-clamp-2 leading-relaxed">
+                                {ann.message}
+                              </p>
+                            )}
+                          </div>
+                        ))
+                      )}
+                    </div>
+                  </div>
+                </div>
+              )}
             </section>
           )}
         </div>

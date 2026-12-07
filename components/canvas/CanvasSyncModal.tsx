@@ -16,6 +16,7 @@ import {
   X,
   AlertCircle,
   Tag,
+  Trash2,
 } from "lucide-react";
 
 export interface CanvasSyncModalProps {
@@ -25,7 +26,29 @@ export interface CanvasSyncModalProps {
   canvasApi?: { baseUrl: string; accessToken: string } | null;
   existingTasks: TaskItem[];
   onCommitSelected: (selectedTasks: TaskItem[]) => Promise<void> | void;
+  onPurgeOverdueCanvasTasks?: (taskIds: string[]) => Promise<void> | void;
   isCommitting?: boolean;
+}
+
+function getLocalTodayYmd(): string {
+  const d = new Date();
+  const y = d.getFullYear();
+  const m = String(d.getMonth() + 1).padStart(2, "0");
+  const day = String(d.getDate()).padStart(2, "0");
+  return `${y}-${m}-${day}`;
+}
+
+function computeSectionGroupFromDue(dueDate: string | null, todayYmd: string): string {
+  if (!dueDate) return "SOON";
+  const ymd = dueDate.slice(0, 10);
+  if (ymd <= todayYmd) return "TODAY";
+  const t = new Date(`${todayYmd}T00:00:00`).getTime();
+  const d = new Date(`${ymd}T00:00:00`).getTime();
+  if (isNaN(t) || isNaN(d)) return "SOON";
+  const diffDays = Math.round((d - t) / 86400_000);
+  if (diffDays <= 0) return "TODAY";
+  if (diffDays === 1) return "TMR";
+  return "SOON";
 }
 
 export const CanvasSyncModal: React.FC<CanvasSyncModalProps> = ({
@@ -35,6 +58,7 @@ export const CanvasSyncModal: React.FC<CanvasSyncModalProps> = ({
   canvasApi,
   existingTasks,
   onCommitSelected,
+  onPurgeOverdueCanvasTasks,
   isCommitting = false,
 }) => {
   const [loading, setLoading] = useState<boolean>(true);
@@ -43,6 +67,21 @@ export const CanvasSyncModal: React.FC<CanvasSyncModalProps> = ({
   const [usedDemoFeed, setUsedDemoFeed] = useState<boolean>(false);
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
   const [searchQuery, setSearchQuery] = useState<string>("");
+  const [showRecentOverdue, setShowRecentOverdue] = useState<boolean>(false);
+  const [isPurging, setIsPurging] = useState<boolean>(false);
+
+  const todayYmd = useMemo(() => getLocalTodayYmd(), []);
+
+  // Detect any old/overdue Canvas assignments ALREADY sitting on the user's board
+  const existingOverdueCanvasTasks = useMemo(() => {
+    return existingTasks.filter((t) => {
+      if (!t.is_canvas_assignment) return false;
+      const statusLower = (t.status || "").toLowerCase();
+      if (statusLower === "done" || statusLower === "completed") return false;
+      if (!t.due_date) return false;
+      return t.due_date.slice(0, 10) < todayYmd;
+    });
+  }, [existingTasks, todayYmd]);
 
   // Map of existing tasks for quick lookup by normalized title or canvas_uid
   const existingLookup = useMemo(() => {
@@ -82,6 +121,8 @@ export const CanvasSyncModal: React.FC<CanvasSyncModalProps> = ({
       const hasDirectApi = Boolean(
         canvasApi?.baseUrl?.trim() && canvasApi?.accessToken?.trim()
       );
+      const clientDate = new Date().toISOString();
+      const localToday = getLocalTodayYmd();
 
       let incoming: TaskItem[] = [];
       let demoUsed = false;
@@ -97,6 +138,8 @@ export const CanvasSyncModal: React.FC<CanvasSyncModalProps> = ({
             action: "sync_all",
             baseUrl: canvasApi.baseUrl.trim(),
             accessToken: canvasApi.accessToken.trim(),
+            clientDate,
+            includeOverdue: showRecentOverdue,
           }),
         });
         const data = await res.json();
@@ -106,7 +149,16 @@ export const CanvasSyncModal: React.FC<CanvasSyncModalProps> = ({
         const nowIso = new Date().toISOString();
         const rawList = Array.isArray(data.assignments) ? data.assignments : [];
         incoming = rawList
-          .filter((a: { isSubmitted?: boolean }) => !a.isSubmitted)
+          .filter(
+            (a: { isSubmitted?: boolean; dueDate?: string | null }) => {
+              if (a.isSubmitted) return false;
+              if (!a.dueDate) return false;
+              if (!showRecentOverdue && a.dueDate.slice(0, 10) < localToday) {
+                return false;
+              }
+              return true;
+            }
+          )
           .map(
             (
               a: {
@@ -157,7 +209,7 @@ export const CanvasSyncModal: React.FC<CanvasSyncModalProps> = ({
                 ...(a.rubricSummary ? { canvasRubric: a.rubricSummary } : {}),
                 ...(a.htmlUrl ? { canvasUrl: a.htmlUrl } : {}),
               },
-              section_group: "TODAY",
+              section_group: computeSectionGroupFromDue(a.dueDate, localToday),
               order_index: idx,
               completed_at: null,
               created_at: nowIso,
@@ -165,7 +217,6 @@ export const CanvasSyncModal: React.FC<CanvasSyncModalProps> = ({
             })
           );
       } else {
-        const clientDate = new Date().toISOString();
         const res = await fetch("/api/sync/canvas", {
           method: "POST",
           headers: {
@@ -183,14 +234,24 @@ export const CanvasSyncModal: React.FC<CanvasSyncModalProps> = ({
           throw new Error(data.error || "Failed to load Canvas feed");
         }
 
-        incoming = data.tasks || [];
+        incoming = (data.tasks || []).filter((t: TaskItem) => {
+          if (!t.due_date) return false;
+          return t.due_date.slice(0, 10) >= localToday;
+        });
         demoUsed = Boolean(data.usedDemoFeed);
       }
 
       setFetchedTasks(incoming);
       setUsedDemoFeed(demoUsed);
 
-      // Start with none pre-selected if user prefers choosing, or only un-imported ones
+      // Only pre-select upcoming assignments due within the next 7 days that aren't already on the board.
+      // NEVER pre-select overdue assignments.
+      const sevenDaysOut = new Date();
+      sevenDaysOut.setDate(sevenDaysOut.getDate() + 7);
+      const sevenDaysYmd = `${sevenDaysOut.getFullYear()}-${String(
+        sevenDaysOut.getMonth() + 1
+      ).padStart(2, "0")}-${String(sevenDaysOut.getDate()).padStart(2, "0")}`;
+
       const initialSelected = new Set<string>();
       for (const t of incoming) {
         const normTitle = t.title.trim().toLowerCase();
@@ -201,7 +262,11 @@ export const CanvasSyncModal: React.FC<CanvasSyncModalProps> = ({
           existingLookup.titleSet.has(normTitle) ||
           (uid && existingLookup.uidSet.has(String(uid)));
 
-        if (!alreadyExists) {
+        const dueYmd = t.due_date ? t.due_date.slice(0, 10) : null;
+        const isOverdue = Boolean(dueYmd && dueYmd < localToday);
+        const isSoon = Boolean(dueYmd && dueYmd >= localToday && dueYmd <= sevenDaysYmd);
+
+        if (!alreadyExists && !isOverdue && isSoon) {
           initialSelected.add(t.id);
         }
       }
@@ -213,7 +278,7 @@ export const CanvasSyncModal: React.FC<CanvasSyncModalProps> = ({
     } finally {
       setLoading(false);
     }
-  }, [feedUrl, canvasApi, existingLookup]);
+  }, [feedUrl, canvasApi, existingLookup, showRecentOverdue]);
 
   useEffect(() => {
     if (isOpen) {
@@ -221,6 +286,16 @@ export const CanvasSyncModal: React.FC<CanvasSyncModalProps> = ({
       setSearchQuery("");
     }
   }, [isOpen, fetchPreview]);
+
+  const handlePurgeOverdue = async () => {
+    if (!onPurgeOverdueCanvasTasks || existingOverdueCanvasTasks.length === 0) return;
+    setIsPurging(true);
+    try {
+      await onPurgeOverdueCanvasTasks(existingOverdueCanvasTasks.map((t) => t.id));
+    } finally {
+      setIsPurging(false);
+    }
+  };
 
   // Filter tasks by query
   const filteredTasks = useMemo(() => {
@@ -351,8 +426,38 @@ export const CanvasSyncModal: React.FC<CanvasSyncModalProps> = ({
           </button>
         </div>
 
-        {/* Toolbar: Search & Select All */}
-        {!loading && !error && fetchedTasks.length > 0 && (
+        {/* Cleanup Banner for Existing Overdue Canvas Tasks on Board */}
+        {onPurgeOverdueCanvasTasks && existingOverdueCanvasTasks.length > 0 && (
+          <div className="flex flex-wrap items-center justify-between gap-2 px-4 sm:px-6 py-2.5 border-b border-rose-500/25 bg-rose-500/10">
+            <div className="flex items-center gap-2 text-xs text-rose-200">
+              <AlertCircle className="w-4 h-4 text-rose-400 shrink-0" />
+              <span>
+                <strong className="font-bold text-white">
+                  {existingOverdueCanvasTasks.length}
+                </strong>{" "}
+                old overdue Canvas task
+                {existingOverdueCanvasTasks.length === 1 ? "" : "s"} currently on
+                your board
+              </span>
+            </div>
+            <button
+              type="button"
+              disabled={isPurging}
+              onClick={handlePurgeOverdue}
+              className="inline-flex items-center gap-1.5 rounded-lg border border-rose-400/40 bg-rose-500/20 hover:bg-rose-500/35 px-2.5 py-1 text-[11px] font-semibold text-rose-100 transition-colors disabled:opacity-50"
+            >
+              {isPurging ? (
+                <Loader2 className="w-3 h-3 animate-spin" />
+              ) : (
+                <Trash2 className="w-3 h-3" />
+              )}
+              <span>Remove Overdue</span>
+            </button>
+          </div>
+        )}
+
+        {/* Toolbar: Search, Overdue Filter & Select All */}
+        {!loading && !error && (fetchedTasks.length > 0 || canvasApi?.baseUrl) && (
           <div className="flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-2.5 px-4 sm:px-6 py-3 border-b border-white/10 bg-black/40">
             {/* Search Input */}
             <div className="relative flex-1">
@@ -375,8 +480,23 @@ export const CanvasSyncModal: React.FC<CanvasSyncModalProps> = ({
               )}
             </div>
 
-            {/* Select All Toggle */}
+            {/* Filters & Select All */}
             <div className="flex items-center justify-between sm:justify-end gap-2 shrink-0">
+              {canvasApi?.baseUrl && (
+                <button
+                  type="button"
+                  onClick={() => setShowRecentOverdue((v) => !v)}
+                  className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-[11px] font-medium transition-colors ${
+                    showRecentOverdue
+                      ? "border-amber-400/45 bg-amber-500/20 text-amber-200"
+                      : "border-white/15 bg-white/5 text-white/65 hover:bg-white/10 hover:text-white"
+                  }`}
+                  title="Only upcoming assignments are shown by default"
+                >
+                  <span>{showRecentOverdue ? "Past 7d: ON" : "Upcoming Only"}</span>
+                </button>
+              )}
+
               <button
                 type="button"
                 onClick={handleSelectAll}

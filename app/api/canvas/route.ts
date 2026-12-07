@@ -86,6 +86,8 @@ interface RawCanvasCourse {
   id: number;
   name?: string;
   course_code?: string;
+  workflow_state?: string;
+  end_at?: string | null;
   access_restricted_by_date?: boolean;
   enrollments?: Array<{
     type?: string;
@@ -130,6 +132,7 @@ interface RawCanvasAssignment {
     score?: number | null;
     submitted_at?: string | null;
     missing?: boolean;
+    excused?: boolean;
   };
 }
 
@@ -149,10 +152,13 @@ export async function POST(request: Request) {
       baseUrl?: string;
       accessToken?: string;
       courseId?: number;
+      includeOverdue?: boolean;
+      clientDate?: string;
     };
 
     const baseUrl = normalizeCanvasBaseUrl(body.baseUrl || "");
     const token = String(body.accessToken || "").trim();
+    const includeOverdue = Boolean(body.includeOverdue);
 
     if (!baseUrl) {
       return NextResponse.json(
@@ -193,18 +199,38 @@ export async function POST(request: Request) {
       );
     }
 
+    const nowMs = Date.now();
     const rawCourses = ((await coursesRes.json()) as RawCanvasCourse[]).filter(
-      (c) => c && c.id && c.name && !c.access_restricted_by_date
+      (c) => {
+        if (!c || !c.id || !c.name || c.access_restricted_by_date) return false;
+        if (c.workflow_state === "completed" || c.workflow_state === "deleted") {
+          return false;
+        }
+        if (c.end_at) {
+          const endMs = new Date(c.end_at).getTime();
+          if (!isNaN(endMs) && endMs < nowMs - 7 * 86400_000) return false;
+        }
+        return true;
+      }
     );
 
-    const activeCourses = rawCourses.slice(0, 10);
+    const activeCourses = rawCourses.slice(0, 12);
 
     const courses: CanvasCourseSummary[] = [];
     const assignments: CanvasSyncedAssignment[] = [];
 
-    const nowMs = Date.now();
-    const horizonPastMs = nowMs - 14 * 86400_000;
-    const horizonFutureMs = nowMs + 60 * 86400_000;
+    const clientNow = body.clientDate ? new Date(body.clientDate) : new Date(nowMs);
+    const baseDate = isNaN(clientNow.getTime()) ? new Date(nowMs) : clientNow;
+    const startOfToday = new Date(baseDate);
+    startOfToday.setHours(0, 0, 0, 0);
+    const startOfTodayMs = startOfToday.getTime();
+
+    // Default: strictly upcoming assignments (today through +45 days).
+    // When includeOverdue is explicitly requested, allow up to 7 days back — NEVER months/semesters ago.
+    const horizonPastMs = includeOverdue
+      ? startOfTodayMs - 7 * 86400_000
+      : startOfTodayMs;
+    const horizonFutureMs = nowMs + 45 * 86400_000;
 
     // Fetch assignment groups, assignments + submissions, and modules per course in parallel
     await Promise.all(
@@ -272,22 +298,21 @@ export async function POST(request: Request) {
         for (const a of rawAssignments || []) {
           if (!a || !a.name) continue;
           const dueMs = a.due_at ? new Date(a.due_at).getTime() : null;
-          // Keep assignments with upcoming/recent due dates or missing ones
+          if (dueMs === null || isNaN(dueMs)) continue;
+
+          // Strictly enforce time window — never pull ancient overdue/missing items from weeks/months ago
+          if (dueMs < horizonPastMs || dueMs > horizonFutureMs) continue;
+
           const sub = a.submission;
           const workflowState = sub?.workflow_state || "unsubmitted";
           const isSubmitted =
             workflowState === "submitted" ||
             workflowState === "graded" ||
             workflowState === "pending_review" ||
-            Boolean(sub?.submitted_at);
-          const isMissing = Boolean(sub?.missing);
-
-          if (dueMs !== null) {
-            if (dueMs < horizonPastMs && !isMissing) continue;
-            if (dueMs > horizonFutureMs) continue;
-          } else if (!isMissing) {
-            continue;
-          }
+            Boolean(sub?.submitted_at) ||
+            Boolean(sub?.excused) ||
+            sub?.score != null;
+          const isMissing = Boolean(sub?.missing) && !isSubmitted;
 
           const lowerTitle = a.name.toLowerCase();
           const subTypes = a.submission_types || [];

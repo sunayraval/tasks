@@ -1613,6 +1613,21 @@ export default function KiteWorkspacePage() {
     [handleOpenCanvasSyncModal]
   );
 
+  const handlePurgeOverdueCanvasTasks = useCallback(
+    async (taskIds: string[]) => {
+      if (!taskIds || taskIds.length === 0) return;
+      for (const id of taskIds) {
+        await handleDeleteTask(id);
+      }
+      showToast(
+        `Removed ${taskIds.length} old overdue Canvas task${
+          taskIds.length === 1 ? "" : "s"
+        }`
+      );
+    },
+    [handleDeleteTask, showToast]
+  );
+
   // 11a. Toggle temporary session-scoped AI opt-out (always switchable in Settings -> AI)
   const handleSetAiTemporarilyDisabled = useCallback(
     (disabled: boolean) => {
@@ -2407,6 +2422,7 @@ export default function KiteWorkspacePage() {
           action: "sync_all",
           baseUrl: baseUrl.trim(),
           accessToken: accessToken.trim(),
+          clientDate: new Date().toISOString(),
         }),
       });
       const data = await res.json();
@@ -2921,6 +2937,13 @@ export default function KiteWorkspacePage() {
                 onToggleMyDayBlockComplete={handleToggleMyDayBlockComplete}
                 onSelectTab={setActiveTab}
                 onJumpToStudy={handleJumpToStudy}
+                onSyncCanvasApi={handleSyncCanvasApi}
+                onOpenCanvasSync={handleOpenCanvasSyncModal}
+                onOpenCanvasSettings={() => {
+                  setSettingsTab("integrations");
+                  setIsSettingsOpen(true);
+                }}
+                onPurgeOverdueCanvasTasks={handlePurgeOverdueCanvasTasks}
                 onShowToast={showToast}
               />
             )}
@@ -2984,6 +3007,7 @@ export default function KiteWorkspacePage() {
           }
           existingTasks={syncedTasks}
           onCommitSelected={handleCommitCanvasSelected}
+          onPurgeOverdueCanvasTasks={handlePurgeOverdueCanvasTasks}
           isCommitting={isCommittingCanvas}
         />
       )}
