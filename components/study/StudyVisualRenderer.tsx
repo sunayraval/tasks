@@ -8,6 +8,7 @@ import {
   RowReductionStepper,
   SpanSubspacePlayground,
 } from "@/components/study/StudyLinearAlgebraVisuals";
+import { StudyCommonsDiagramCard } from "@/components/study/StudyCommonsDiagramCard";
 import {
   Code2,
   Eye,
@@ -264,6 +265,7 @@ export const StudyVisualRenderer: React.FC<{
     linear_transform: { label: "2×2 Transform Lab", icon: Sparkles },
     span_subspace: { label: "Span & Subspace Lab", icon: Sparkles },
     row_reduction: { label: "RREF Stepper", icon: Table2 },
+    commons_diagram: { label: "Textbook Diagram", icon: Eye },
   }[visual.type] || { label: "Visual Aid", icon: Layers };
 
   const IconComp = badgeMeta.icon;
@@ -315,6 +317,14 @@ export const StudyVisualRenderer: React.FC<{
 
         {/* Visual Body */}
         <div className={`p-3.5 sm:p-4 ${expanded ? "sm:p-6" : ""}`}>
+          {visual.type === "commons_diagram" && visual.diagramQuery && (
+            <StudyCommonsDiagramCard
+              initialQuery={visual.diagramQuery}
+              caption={visual.caption}
+              embedded
+            />
+          )}
+
           {visual.type === "linear_transform" && visual.linearTransform && (
             <LinearTransformPlayground config={visual.linearTransform} />
           )}

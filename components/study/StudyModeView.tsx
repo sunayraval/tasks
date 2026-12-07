@@ -44,6 +44,7 @@ import {
   renderStudyTitle,
 } from "@/components/study/StudyMarkdown";
 import { StudyVisualRenderer } from "@/components/study/StudyVisualRenderer";
+import { StudyCommonsDiagramCard } from "@/components/study/StudyCommonsDiagramCard";
 import { StudyCheckpointCard } from "@/components/study/StudyCheckpointCard";
 import { StudyAdaptiveQuizCard } from "@/components/study/StudyAdaptiveQuizCard";
 import { StudyCramView } from "@/components/study/StudyCramView";
@@ -78,6 +79,7 @@ import {
   FolderSync,
   GraduationCap,
   HelpCircle,
+  Image as ImageIcon,
   KeyRound,
   Layers,
   Loader2,
@@ -208,6 +210,7 @@ export const StudyModeView: React.FC<StudyModeViewProps> = ({
   const [streamingLessonText, setStreamingLessonText] = useState<string>("");
   const [revealedWorkedSteps, setRevealedWorkedSteps] = useState<number>(0);
   const [activeRecallBlur, setActiveRecallBlur] = useState<boolean>(false);
+  const [commonsDiagramOpen, setCommonsDiagramOpen] = useState<boolean>(false);
   const [studentStepDraft, setStudentStepDraft] = useState<string>("");
   const [checkingStep, setCheckingStep] = useState<boolean>(false);
   const [stepCheckFeedback, setStepCheckFeedback] = useState<{
@@ -3306,6 +3309,20 @@ export const StudyModeView: React.FC<StudyModeViewProps> = ({
 
                       <button
                         type="button"
+                        onClick={() => setCommonsDiagramOpen((v) => !v)}
+                        className={`inline-flex items-center gap-1.5 rounded-xl border px-3 py-1.5 text-xs font-medium transition-colors ${
+                          commonsDiagramOpen
+                            ? "border-primary/45 bg-primary/15 text-highlight"
+                            : "border-white/10 bg-white/[0.04] text-white/80 hover:border-primary/45 hover:text-white"
+                        }`}
+                        title="Browse real labeled diagrams from Wikimedia Commons for this topic"
+                      >
+                        <ImageIcon className="h-3.5 w-3.5 text-primary" />
+                        <span>Diagrams</span>
+                      </button>
+
+                      <button
+                        type="button"
                         onClick={() => setActiveRecallBlur((v) => !v)}
                         className={`inline-flex items-center gap-1.5 rounded-xl border px-3 py-1.5 text-xs font-medium transition-colors ${
                           activeRecallBlur
@@ -3432,6 +3449,18 @@ export const StudyModeView: React.FC<StudyModeViewProps> = ({
                     >
                       {activeLessonTurn.evaluationResult.feedback}
                     </div>
+                  )}
+
+                  {/* On-Demand Wikimedia Commons Diagram Viewer */}
+                  {commonsDiagramOpen && (
+                    <StudyCommonsDiagramCard
+                      initialQuery={
+                        activeLessonTurn.subtopicTitle ||
+                        progress.activeSubtopic?.title ||
+                        syllabus.title
+                      }
+                      onClose={() => setCommonsDiagramOpen(false)}
+                    />
                   )}
 
                   {/* 30-Second Prerequisite Bridge */}

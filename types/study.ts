@@ -248,7 +248,8 @@ export type StudyVisualType =
   | "interactive_html"
   | "linear_transform"
   | "span_subspace"
-  | "row_reduction";
+  | "row_reduction"
+  | "commons_diagram";
 
 export interface StudyVisualCardItem {
   title: string;
@@ -297,6 +298,7 @@ export interface StudyVisualPayload {
   linearTransform?: StudyLinearTransformConfig;
   spanSubspace?: StudySpanSubspaceConfig;
   rowReduction?: StudyRowReductionConfig;
+  diagramQuery?: string;
 }
 
 export interface StudyMCQOption {

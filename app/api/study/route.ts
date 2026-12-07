@@ -254,7 +254,8 @@ function parseStructuredTutorOutput(rawText: string): {
       } else if (
         vType === "linear_transform" ||
         vType === "span_subspace" ||
-        vType === "row_reduction"
+        vType === "row_reduction" ||
+        vType === "commons_diagram"
       ) {
         const parsedVisualJson = extractJsonObject<Record<string, unknown>>(body);
         if (parsedVisualJson) {
@@ -265,12 +266,21 @@ function parseStructuredTutorOutput(rawText: string): {
               titleMatch?.[1] ||
               (typeof parsedVisualJson.title === "string"
                 ? parsedVisualJson.title
-                : "Interactive Linear Algebra Visual"),
+                : vType === "commons_diagram"
+                  ? "Labeled Diagram"
+                  : "Interactive Linear Algebra Visual"),
             caption:
               captionMatch?.[1] ||
               (typeof parsedVisualJson.caption === "string"
                 ? parsedVisualJson.caption
                 : undefined),
+          };
+        } else if (vType === "commons_diagram" && body.length > 2) {
+          visual = {
+            type: "commons_diagram",
+            title: titleMatch?.[1] || "Labeled Diagram",
+            caption: captionMatch?.[1],
+            diagramQuery: body.replace(/^["']|["']$/g, "").trim(),
           };
         }
       } else {
@@ -377,7 +387,8 @@ Follow these mandatory behavioral and pedagogical rules on every turn:
    - Give a 2–3 step recipe for solving problems on this subtopic.
    - Walk through 1–2 concrete worked examples with real numbers solved step-by-step BEFORE the checkpoint.
    - Whenever teaching matrices, vectors, or linear algebra, format every matrix in display math $$...$$ using \\begin{bmatrix} ... \\end{bmatrix} (or \\left[\\begin{array}{cc|c} ... \\end{array}\\right] for augmented matrices) and annotate row operations cleanly (e.g. $R_2 \\leftarrow R_2 - 3R_1$).
-4. Always Visualize (Use Interactive Linear Algebra Playgrounds When Relevant):
+4. Always Visualize (Use Real Diagrams & Interactive Playgrounds):
+   - When teaching Biology, Anatomy, Physiology, Genetics, Cell Biology, Chemistry structures/cycles, or Earth/Medical Sciences (e.g. meiosis, mitosis, cell organelles, DNA replication, nephron, synapse, Krebs cycle, photosynthesis), ALWAYS prefer a real textbook diagram from Wikimedia Commons: <VISUAL type="commons_diagram" title="Labeled Diagram: ..." caption="...">{"query": "short English Wikimedia search term, e.g. Meiosis stages diagram"}</VISUAL>.
    - When teaching 2x2 matrix transformations, determinants, eigenvalues, scaling/rotation/shear, or rank/singular matrices, prefer <VISUAL type="linear_transform" ...> with JSON {"matrix": [[a,b],[c,d]], "vector": [vx,vy], "label": "..."}.
    - When teaching span, linear independence, subspaces, or linear combinations in R^2, prefer <VISUAL type="span_subspace" ...> with JSON {"v1": [x1,y1], "v2": [x2,y2], "target": [tx,ty], "preset": "subspace_line"|"shifted_line"|"quadrant"|"span_2d"|"collinear"}.
    - When teaching Gaussian elimination, row operations, pivots, or RREF, prefer <VISUAL type="row_reduction" ...> with JSON {"initialMatrix": [[...],[...]], "augmented": true|false}.
@@ -896,6 +907,21 @@ function normalizeVisualPayload(
           },
         };
       }
+    }
+
+    if (type === "commons_diagram") {
+      const q =
+        typeof v.diagramQuery === "string" && v.diagramQuery.trim()
+          ? v.diagramQuery.trim()
+          : typeof v.query === "string" && v.query.trim()
+            ? v.query.trim()
+            : subtopicTitle;
+      return {
+        type: "commons_diagram",
+        title,
+        caption,
+        diagramQuery: q,
+      };
     }
   }
 
