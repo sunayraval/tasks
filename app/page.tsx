@@ -2390,6 +2390,176 @@ export default function KiteWorkspacePage() {
     profile.id,
   ]);
 
+  const handleSyncCanvasApi = useCallback(
+    async (
+      baseUrl: string,
+      accessToken: string
+    ): Promise<{
+      coursesCount: number;
+      assignmentsImported: number;
+      autoCompleted: number;
+      announcementsCount: number;
+    }> => {
+      const res = await fetch("/api/canvas", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          action: "sync_all",
+          baseUrl: baseUrl.trim(),
+          accessToken: accessToken.trim(),
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        throw new Error(data.error || "Canvas API sync failed.");
+      }
+
+      const autoComplete =
+        workspaceConfig.canvasApi?.autoCompleteSubmitted ?? true;
+      const defaultStatus = workspaceConfig.statuses[0]?.label || "To Do";
+      const doneStatus =
+        workspaceConfig.statuses.find((s) => /done|complete/i.test(s.label))
+          ?.label || "Done";
+
+      const existingByCanvasId = new Map<string, TaskItem>();
+      const existingByTitle = new Map<string, TaskItem>();
+      for (const t of tasks) {
+        const cid = t.custom_properties?.canvasAssignmentId;
+        if (typeof cid === "string") existingByCanvasId.set(cid, t);
+        existingByTitle.set(t.title.trim().toLowerCase(), t);
+      }
+
+      let assignmentsImported = 0;
+      let autoCompleted = 0;
+
+      const syncedList = Array.isArray(data.assignments)
+        ? (data.assignments as Array<{
+            canvasAssignmentId: string;
+            courseCode: string;
+            title: string;
+            description: string;
+            dueDate: string | null;
+            pointsPossible: number | null;
+            score: number | null;
+            submissionState: string;
+            isSubmitted: boolean;
+            isQuizOrExam: boolean;
+            groupWeight: number | null;
+            rubricSummary: string | null;
+            estimatedMinutes: number;
+            priority: "Urgent" | "High" | "Medium" | "Low";
+            htmlUrl: string | null;
+          }>)
+        : [];
+
+      for (const item of syncedList) {
+        const existing =
+          existingByCanvasId.get(item.canvasAssignmentId) ||
+          existingByTitle.get(item.title.trim().toLowerCase());
+
+        const richProps: Record<string, string | number | boolean | null> = {
+          canvasAssignmentId: item.canvasAssignmentId,
+          canvasSubmissionState: item.submissionState,
+          ...(item.pointsPossible != null
+            ? { canvasPointsPossible: item.pointsPossible }
+            : {}),
+          ...(item.score != null ? { canvasScore: item.score } : {}),
+          ...(item.groupWeight != null
+            ? { canvasGroupWeight: item.groupWeight }
+            : {}),
+          ...(item.rubricSummary ? { canvasRubric: item.rubricSummary } : {}),
+          ...(item.htmlUrl ? { canvasUrl: item.htmlUrl } : {}),
+        };
+
+        if (existing) {
+          const shouldComplete =
+            autoComplete && item.isSubmitted && !isTaskDoneStatus(existing);
+          handleUpdateTask(existing.id, {
+            ...(shouldComplete
+              ? {
+                  status: doneStatus,
+                  completed_at: new Date().toISOString(),
+                }
+              : {}),
+            ...(item.dueDate && !existing.due_date
+              ? { due_date: item.dueDate }
+              : {}),
+            custom_properties: {
+              ...(existing.custom_properties || {}),
+              ...richProps,
+            },
+          });
+          if (shouldComplete) autoCompleted++;
+          continue;
+        }
+
+        const isDoneNow = autoComplete && item.isSubmitted;
+        handleCreateTask({
+          user_id: profile.id,
+          title: item.title,
+          content: item.description ? `<p>${item.description}</p>` : "",
+          status: isDoneNow ? doneStatus : defaultStatus,
+          type: item.isQuizOrExam ? "Exam" : "Assignment",
+          priority: item.priority,
+          due_date: item.dueDate,
+          estimated_minutes: item.estimatedMinutes || 45,
+          tags: ["#Canvas"],
+          notes: item.rubricSummary
+            ? `Rubric: ${item.rubricSummary}`
+            : item.description.slice(0, 220),
+          subtasks: [],
+          is_canvas_assignment: true,
+          canvas_course_code: item.courseCode,
+          custom_properties: richProps,
+          section_group: "TODAY",
+          order_index: tasks.length + assignmentsImported,
+          completed_at: isDoneNow ? new Date().toISOString() : null,
+        });
+        assignmentsImported++;
+        if (isDoneNow) autoCompleted++;
+      }
+
+      handleUpdateWorkspaceConfig({
+        canvasApi: {
+          baseUrl: baseUrl.trim(),
+          accessToken: accessToken.trim(),
+          autoCompleteSubmitted: autoComplete,
+          lastSyncedAt: data.syncedAt || new Date().toISOString(),
+          courses: Array.isArray(data.courses) ? data.courses : [],
+          announcements: Array.isArray(data.announcements)
+            ? data.announcements
+            : [],
+        },
+      });
+
+      const coursesCount = Array.isArray(data.courses) ? data.courses.length : 0;
+      const announcementsCount = Array.isArray(data.announcements)
+        ? data.announcements.length
+        : 0;
+      showToast(
+        `Canvas API synced: ${coursesCount} courses, ${assignmentsImported} new tasks${
+          autoCompleted > 0 ? `, ${autoCompleted} auto-completed` : ""
+        }`
+      );
+      return {
+        coursesCount,
+        assignmentsImported,
+        autoCompleted,
+        announcementsCount,
+      };
+    },
+    [
+      workspaceConfig.canvasApi?.autoCompleteSubmitted,
+      workspaceConfig.statuses,
+      tasks,
+      handleUpdateTask,
+      handleCreateTask,
+      handleUpdateWorkspaceConfig,
+      profile.id,
+      showToast,
+    ]
+  );
+
   const effectiveTab: WorkspaceTab =
     aiTemporarilyDisabled && activeTab === "chat" ? "tasks" : activeTab;
 
@@ -2815,6 +2985,7 @@ export default function KiteWorkspacePage() {
           onCustomVideoUploaded={() => setCustomVideoVersion((v) => v + 1)}
           onOpenCanvasSync={handleOpenCanvasSyncModal}
           onSyncCanvasTasks={handleSyncCanvasTasks}
+          onSyncCanvasApi={handleSyncCanvasApi}
           onImportCalendarDeadlines={handleImportCalendarDeadlines}
           onShowToast={showToast}
         />

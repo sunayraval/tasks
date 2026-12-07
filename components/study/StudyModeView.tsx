@@ -858,9 +858,15 @@ export const StudyModeView: React.FC<StudyModeViewProps> = ({
         .map((st) => `- ${st.title}${st.completed ? " (done)" : ""}`)
         .join("\n");
       const contentText = stripHtmlForStudy(task.content || "");
+      const rubricNote =
+        typeof task.custom_properties?.canvasRubric === "string" &&
+        task.custom_properties.canvasRubric.trim()
+          ? `Grading Rubric: ${task.custom_properties.canvasRubric}`
+          : "";
       const combinedNotes = [
         task.canvas_course_code ? `Course: ${task.canvas_course_code}` : "",
         task.due_date ? `Due: ${task.due_date.slice(0, 10)}` : "",
+        rubricNote,
         task.notes ? `Task Notes: ${task.notes}` : "",
         subtasksText ? `Subtasks:\n${subtasksText}` : "",
         contentText ? `Details:\n${contentText}` : "",
@@ -2484,6 +2490,66 @@ export const StudyModeView: React.FC<StudyModeViewProps> = ({
                         <ArrowRight className="h-3.5 w-3.5 text-white/25 group-hover:text-primary group-hover:translate-x-0.5 transition-all shrink-0" />
                       </button>
                     ))}
+                  </div>
+                </div>
+              )}
+
+              {/* Direct Canvas API Courses — 1-Click Module Import */}
+              {(workspaceConfig.canvasApi?.courses || []).length > 0 && (
+                <div className="space-y-3">
+                  <div className="flex items-center justify-between px-0.5">
+                    <h2 className="text-xs font-medium text-white/45">
+                      Canvas courses
+                    </h2>
+                  </div>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                    {(workspaceConfig.canvasApi?.courses || []).map((course) => {
+                      const modCount = course.modules?.length || 0;
+                      return (
+                        <button
+                          key={course.id}
+                          type="button"
+                          disabled={isGeneratingSyllabus}
+                          onClick={() => {
+                            const moduleOutline = (course.modules || [])
+                              .map((m) => {
+                                const items = (m.items || [])
+                                  .slice(0, 6)
+                                  .map((it) => `  - ${it.title}`)
+                                  .join("\n");
+                                return `${m.name}${items ? `\n${items}` : ""}`;
+                              })
+                              .join("\n");
+                            const prompt = moduleOutline
+                              ? `Course: ${course.name} (${course.courseCode})\n\nCanvas Modules:\n${moduleOutline}`
+                              : `${course.name} (${course.courseCode})`;
+                            setTopicInput(prompt);
+                            handleGenerateSyllabus(prompt, {
+                              courseCode: course.courseCode,
+                              referenceNotes: moduleOutline || undefined,
+                            });
+                          }}
+                          className="group text-left rounded-xl border border-white/[0.06] bg-white/[0.015] hover:border-white/[0.14] hover:bg-white/[0.04] px-4 py-3 transition-all flex items-center justify-between gap-3 disabled:opacity-50"
+                        >
+                          <div className="min-w-0 space-y-0.5">
+                            <div className="text-sm font-medium text-white/85 group-hover:text-white truncate">
+                              {course.name}
+                            </div>
+                            <div className="text-[11px] text-white/40 truncate">
+                              {course.courseCode}
+                              {course.currentScore != null
+                                ? ` · ${course.currentScore.toFixed(1)}%`
+                                : ""}
+                              {modCount > 0
+                                ? ` · ${modCount} module${modCount === 1 ? "" : "s"}`
+                                : ""}
+                            </div>
+                          </div>
+                          <ArrowRight className="h-3.5 w-3.5 text-white/25 group-hover:text-primary group-hover:translate-x-0.5 transition-all shrink-0" />
+                        </button>
+                      );
+                    })}
                   </div>
                 </div>
               )}

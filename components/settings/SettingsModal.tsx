@@ -91,6 +91,15 @@ interface SettingsModalProps {
     count: number;
     usedDemoFeed: boolean;
   }>;
+  onSyncCanvasApi?: (
+    baseUrl: string,
+    accessToken: string
+  ) => Promise<{
+    coursesCount: number;
+    assignmentsImported: number;
+    autoCompleted: number;
+    announcementsCount: number;
+  }>;
   onImportCalendarDeadlines?: () => Promise<{
     imported: number;
     skipped: number;
@@ -268,6 +277,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   onCustomVideoUploaded,
   onOpenCanvasSync,
   onSyncCanvasTasks,
+  onSyncCanvasApi,
   onImportCalendarDeadlines,
   onShowToast,
 }) => {
@@ -275,6 +285,12 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   const [uploadStatus, setUploadStatus] = useState<string>("");
   const [canvasSyncLoading, setCanvasSyncLoading] = useState(false);
   const [canvasSyncMessage, setCanvasSyncMessage] = useState<string>("");
+  const [canvasApiLoading, setCanvasApiLoading] = useState(false);
+  const [canvasApiMessage, setCanvasApiMessage] = useState<string>("");
+  const [showCanvasToken, setShowCanvasToken] = useState(false);
+  const [gradeTargetPct, setGradeTargetPct] = useState<number>(90);
+  const [finalWeightPct, setFinalWeightPct] = useState<number>(20);
+  const [selectedGradeCourseId, setSelectedGradeCourseId] = useState<number | null>(null);
   const [gcalSyncLoading, setGcalSyncLoading] = useState(false);
   const [gcalMessage, setGcalMessage] = useState<string>("");
   const [copiedIcs, setCopiedIcs] = useState(false);
@@ -2315,6 +2331,289 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
           {/* TAB 6: INTEGRATIONS */}
           {activeTab === "integrations" && (
             <div className="space-y-6">
+              {/* 0. Direct Canvas REST API (Live Grades, Auto-Complete & Flo Modules) */}
+              <div className="rounded-xl border border-primary/25 bg-white/[0.03] p-4 space-y-3.5">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <h4 className="text-xs font-bold text-white">
+                      Canvas REST API (Direct Integration)
+                    </h4>
+                    <p className="text-[11px] text-white/55">
+                      Syncs live grades, auto-completes submitted tasks, pulls rubrics, announcements &amp; course modules for my flo.
+                    </p>
+                  </div>
+                  <span className="rounded-full bg-primary/15 border border-primary/35 px-2.5 py-0.5 text-[10px] font-semibold text-highlight">
+                    Recommended
+                  </span>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                  <div className="space-y-1">
+                    <label className="text-[10.5px] text-white/50">
+                      Canvas Instance URL
+                    </label>
+                    <input
+                      type="url"
+                      value={workspaceConfig.canvasApi?.baseUrl || ""}
+                      onChange={(e) =>
+                        onUpdateWorkspaceConfig({
+                          canvasApi: {
+                            baseUrl: e.target.value,
+                            accessToken:
+                              workspaceConfig.canvasApi?.accessToken || "",
+                            autoCompleteSubmitted:
+                              workspaceConfig.canvasApi?.autoCompleteSubmitted ??
+                              true,
+                            lastSyncedAt: workspaceConfig.canvasApi?.lastSyncedAt,
+                            courses: workspaceConfig.canvasApi?.courses,
+                            announcements:
+                              workspaceConfig.canvasApi?.announcements,
+                          },
+                        })
+                      }
+                      placeholder="https://school.instructure.com"
+                      className="w-full rounded-xl border border-white/15 bg-black/60 px-3 py-2 text-xs text-white placeholder-white/30 focus:border-primary focus:outline-none"
+                    />
+                  </div>
+
+                  <div className="space-y-1">
+                    <label className="text-[10.5px] text-white/50">
+                      Personal Access Token
+                    </label>
+                    <div className="relative flex items-center">
+                      <input
+                        type={showCanvasToken ? "text" : "password"}
+                        value={workspaceConfig.canvasApi?.accessToken || ""}
+                        onChange={(e) =>
+                          onUpdateWorkspaceConfig({
+                            canvasApi: {
+                              baseUrl: workspaceConfig.canvasApi?.baseUrl || "",
+                              accessToken: e.target.value,
+                              autoCompleteSubmitted:
+                                workspaceConfig.canvasApi
+                                  ?.autoCompleteSubmitted ?? true,
+                              lastSyncedAt:
+                                workspaceConfig.canvasApi?.lastSyncedAt,
+                              courses: workspaceConfig.canvasApi?.courses,
+                              announcements:
+                                workspaceConfig.canvasApi?.announcements,
+                            },
+                          })
+                        }
+                        placeholder="Paste token from Canvas → Settings"
+                        className="w-full rounded-xl border border-white/15 bg-black/60 pl-3 pr-9 py-2 text-xs text-white placeholder-white/30 focus:border-primary focus:outline-none"
+                      />
+                      <button
+                        type="button"
+                        onClick={() => setShowCanvasToken((v) => !v)}
+                        className="absolute right-2.5 text-white/45 hover:text-white"
+                        title={showCanvasToken ? "Hide token" : "Show token"}
+                      >
+                        {showCanvasToken ? (
+                          <EyeOff className="w-3.5 h-3.5" />
+                        ) : (
+                          <Eye className="w-3.5 h-3.5" />
+                        )}
+                      </button>
+                    </div>
+                  </div>
+                </div>
+
+                <div className="flex flex-wrap items-center justify-between gap-2 pt-0.5">
+                  <label className="inline-flex items-center gap-2 text-[11px] text-white/70 cursor-pointer select-none">
+                    <input
+                      type="checkbox"
+                      checked={
+                        workspaceConfig.canvasApi?.autoCompleteSubmitted ?? true
+                      }
+                      onChange={(e) =>
+                        onUpdateWorkspaceConfig({
+                          canvasApi: {
+                            baseUrl: workspaceConfig.canvasApi?.baseUrl || "",
+                            accessToken:
+                              workspaceConfig.canvasApi?.accessToken || "",
+                            autoCompleteSubmitted: e.target.checked,
+                            lastSyncedAt: workspaceConfig.canvasApi?.lastSyncedAt,
+                            courses: workspaceConfig.canvasApi?.courses,
+                            announcements:
+                              workspaceConfig.canvasApi?.announcements,
+                          },
+                        })
+                      }
+                      className="rounded border-white/25 bg-black/50 accent-primary"
+                    />
+                    <span>Auto-complete tasks when submitted on Canvas</span>
+                  </label>
+
+                  <button
+                    type="button"
+                    disabled={
+                      canvasApiLoading ||
+                      !workspaceConfig.canvasApi?.baseUrl?.trim() ||
+                      !workspaceConfig.canvasApi?.accessToken?.trim()
+                    }
+                    onClick={async () => {
+                      if (!onSyncCanvasApi) return;
+                      setCanvasApiLoading(true);
+                      setCanvasApiMessage("");
+                      try {
+                        const res = await onSyncCanvasApi(
+                          workspaceConfig.canvasApi?.baseUrl || "",
+                          workspaceConfig.canvasApi?.accessToken || ""
+                        );
+                        setCanvasApiMessage(
+                          `Synced ${res.coursesCount} courses · ${res.assignmentsImported} assignments · ${res.autoCompleted} auto-completed · ${res.announcementsCount} announcements`
+                        );
+                      } catch (err) {
+                        setCanvasApiMessage(
+                          err instanceof Error
+                            ? err.message
+                            : "Canvas API sync failed."
+                        );
+                      } finally {
+                        setCanvasApiLoading(false);
+                      }
+                    }}
+                    className="inline-flex items-center gap-1.5 rounded-xl bg-primary px-4 py-2 text-xs font-bold text-black hover:brightness-110 disabled:opacity-45 transition-all shrink-0"
+                  >
+                    {canvasApiLoading ? (
+                      <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                    ) : (
+                      <RefreshCw className="w-3.5 h-3.5" />
+                    )}
+                    <span>Sync Canvas API</span>
+                  </button>
+                </div>
+
+                {canvasApiMessage && (
+                  <p className="text-xs text-emerald-300 font-medium">
+                    {canvasApiMessage}
+                  </p>
+                )}
+
+                {/* Live Synced Courses & Grade Calculator */}
+                {(workspaceConfig.canvasApi?.courses || []).length > 0 && (
+                  <div className="pt-3 border-t border-white/10 space-y-3">
+                    <div className="flex items-center justify-between text-[11px] text-white/50">
+                      <span>Live Course Grades</span>
+                      {workspaceConfig.canvasApi?.lastSyncedAt && (
+                        <span className="font-mono text-[10px]">
+                          Synced{" "}
+                          {new Date(
+                            workspaceConfig.canvasApi.lastSyncedAt
+                          ).toLocaleTimeString([], {
+                            hour: "numeric",
+                            minute: "2-digit",
+                          })}
+                        </span>
+                      )}
+                    </div>
+
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                      {(workspaceConfig.canvasApi?.courses || []).map((c) => {
+                        const isSelected = selectedGradeCourseId === c.id;
+                        return (
+                          <button
+                            key={c.id}
+                            type="button"
+                            onClick={() =>
+                              setSelectedGradeCourseId(isSelected ? null : c.id)
+                            }
+                            className={`text-left rounded-xl border px-3 py-2 transition-colors ${
+                              isSelected
+                                ? "border-primary/45 bg-primary/10"
+                                : "border-white/10 bg-black/35 hover:border-white/20"
+                            }`}
+                          >
+                            <div className="flex items-center justify-between gap-2">
+                              <span className="text-xs font-semibold text-white truncate">
+                                {c.courseCode}
+                              </span>
+                              <span className="font-mono text-xs font-bold text-highlight shrink-0">
+                                {c.currentScore != null
+                                  ? `${c.currentScore.toFixed(1)}%${
+                                      c.currentGrade ? ` (${c.currentGrade})` : ""
+                                    }`
+                                  : "N/A"}
+                              </span>
+                            </div>
+                            <div className="text-[10.5px] text-white/45 truncate mt-0.5">
+                              {c.name}
+                            </div>
+                          </button>
+                        );
+                      })}
+                    </div>
+
+                    {/* "What do I need on the final?" Quick Calculator */}
+                    {(() => {
+                      const courseList = workspaceConfig.canvasApi?.courses || [];
+                      const targetCourse =
+                        courseList.find((c) => c.id === selectedGradeCourseId) ||
+                        courseList.find((c) => c.currentScore != null);
+                      if (!targetCourse || targetCourse.currentScore == null) {
+                        return null;
+                      }
+                      const w = Math.max(1, Math.min(99, finalWeightPct)) / 100;
+                      const needed =
+                        (gradeTargetPct - targetCourse.currentScore * (1 - w)) /
+                        w;
+                      return (
+                        <div className="rounded-xl border border-white/10 bg-black/45 p-3 space-y-2 text-xs">
+                          <div className="flex flex-wrap items-center justify-between gap-2">
+                            <span className="text-white/75 font-medium">
+                              Final Exam Calculator ·{" "}
+                              <span className="text-white">
+                                {targetCourse.courseCode}
+                              </span>
+                            </span>
+                            <span
+                              className={`font-mono font-bold ${
+                                needed <= 85
+                                  ? "text-emerald-300"
+                                  : needed <= 100
+                                    ? "text-amber-300"
+                                    : "text-rose-300"
+                              }`}
+                            >
+                              Need {needed.toFixed(1)}%
+                            </span>
+                          </div>
+                          <div className="flex flex-wrap items-center gap-3 text-[11px] text-white/55">
+                            <label className="inline-flex items-center gap-1.5">
+                              <span>Target %</span>
+                              <input
+                                type="number"
+                                min={50}
+                                max={100}
+                                value={gradeTargetPct}
+                                onChange={(e) =>
+                                  setGradeTargetPct(Number(e.target.value) || 90)
+                                }
+                                className="w-14 rounded-lg border border-white/15 bg-black/60 px-2 py-0.5 text-center font-mono text-white"
+                              />
+                            </label>
+                            <label className="inline-flex items-center gap-1.5">
+                              <span>Final Weight %</span>
+                              <input
+                                type="number"
+                                min={5}
+                                max={80}
+                                value={finalWeightPct}
+                                onChange={(e) =>
+                                  setFinalWeightPct(Number(e.target.value) || 20)
+                                }
+                                className="w-14 rounded-lg border border-white/15 bg-black/60 px-2 py-0.5 text-center font-mono text-white"
+                              />
+                            </label>
+                          </div>
+                        </div>
+                      );
+                    })()}
+                  </div>
+                )}
+              </div>
+
               {/* 1. HCPSS Canvas iCal Feed */}
               <div className="rounded-xl border border-white/15 bg-white/[0.03] p-4 space-y-3">
                 <div className="flex items-center justify-between">

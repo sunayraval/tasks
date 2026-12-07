@@ -110,7 +110,19 @@ export function buildMorningBriefPayload(params: {
     }
   }
 
-  // 4. Decay Radar fading concepts
+  // 4. Recent Canvas Professor Announcements (last 48h)
+  const recentAnnouncements = (workspaceConfig.canvasApi?.announcements || []).filter(
+    (a) => {
+      const t = new Date(a.postedAt).getTime();
+      return Number.isFinite(t) && now.getTime() - t <= 48 * 3600_000;
+    }
+  );
+  if (recentAnnouncements.length > 0) {
+    const latest = recentAnnouncements[0];
+    lines.push(`📣 ${latest.courseCode}: ${latest.title}`);
+  }
+
+  // 5. Decay Radar fading concepts
   if (includeDecayRadar) {
     const decaying = getDecayRadarQueue(workspaceConfig, 3).filter(
       (d) => d.retentionPct < 78 || d.needsReview

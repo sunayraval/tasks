@@ -256,6 +256,54 @@ export interface TaskContextSnapshot {
   savedAt: string;
 }
 
+export interface CanvasAssignmentGroup {
+  id: number;
+  name: string;
+  groupWeight: number;
+}
+
+export interface CanvasModuleItemSummary {
+  id: number;
+  title: string;
+  type: string;
+  htmlUrl?: string;
+}
+
+export interface CanvasModuleSummary {
+  id: number;
+  name: string;
+  items: CanvasModuleItemSummary[];
+}
+
+export interface CanvasCourseSummary {
+  id: number;
+  name: string;
+  courseCode: string;
+  currentScore?: number | null;
+  currentGrade?: string | null;
+  assignmentGroups?: CanvasAssignmentGroup[];
+  modules?: CanvasModuleSummary[];
+}
+
+export interface CanvasAnnouncementItem {
+  id: number;
+  courseId: number;
+  courseCode: string;
+  title: string;
+  message: string;
+  postedAt: string;
+  url?: string;
+}
+
+export interface CanvasApiSettings {
+  baseUrl: string;
+  accessToken: string;
+  autoCompleteSubmitted?: boolean;
+  lastSyncedAt?: string | null;
+  courses?: CanvasCourseSummary[];
+  announcements?: CanvasAnnouncementItem[];
+}
+
 export interface NtfyBriefSettings {
   enabled: boolean;
   topic: string;
@@ -299,6 +347,7 @@ export interface WorkspaceConfig {
   taskSnapshots?: Record<string, TaskContextSnapshot>;
   calendarIcsUrl?: string | null;
   ntfySettings?: NtfyBriefSettings;
+  canvasApi?: CanvasApiSettings;
 }
 
 export type NavPosition = "left" | "top";
