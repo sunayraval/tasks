@@ -295,6 +295,20 @@ export interface CanvasAnnouncementItem {
   url?: string;
 }
 
+export interface ActiveFlightSnapshot {
+  phase: "preflight" | "airborne" | "landed";
+  originCode: string;
+  originCity: string;
+  destCode: string;
+  destCity: string;
+  totalSeconds: number;
+  deadlineMs: number;
+  isPaused: boolean;
+  pausedRemainingMs: number;
+  objective: string;
+  updatedAt: string;
+}
+
 export interface CanvasApiSettings {
   baseUrl: string;
   accessToken: string;
@@ -348,6 +362,8 @@ export interface WorkspaceConfig {
   calendarIcsUrl?: string | null;
   ntfySettings?: NtfyBriefSettings;
   canvasApi?: CanvasApiSettings;
+  widgetToken?: string | null;
+  activeFlight?: ActiveFlightSnapshot | null;
 }
 
 export type NavPosition = "left" | "top";
@@ -1023,6 +1039,28 @@ export function getWorkspaceConfig(profile: UserProfile): WorkspaceConfig {
               : [],
           }
         : undefined,
+    widgetToken:
+      typeof raw.widgetToken === "string" ? raw.widgetToken : null,
+    activeFlight:
+      raw.activeFlight && typeof raw.activeFlight === "object"
+        ? {
+            phase:
+              raw.activeFlight.phase === "airborne" ||
+              raw.activeFlight.phase === "landed"
+                ? raw.activeFlight.phase
+                : "preflight",
+            originCode: String(raw.activeFlight.originCode || ""),
+            originCity: String(raw.activeFlight.originCity || ""),
+            destCode: String(raw.activeFlight.destCode || ""),
+            destCity: String(raw.activeFlight.destCity || ""),
+            totalSeconds: Number(raw.activeFlight.totalSeconds || 0),
+            deadlineMs: Number(raw.activeFlight.deadlineMs || 0),
+            isPaused: Boolean(raw.activeFlight.isPaused),
+            pausedRemainingMs: Number(raw.activeFlight.pausedRemainingMs || 0),
+            objective: String(raw.activeFlight.objective || ""),
+            updatedAt: String(raw.activeFlight.updatedAt || ""),
+          }
+        : null,
     spotifyClientId:
       typeof raw.spotifyClientId === "string" ? raw.spotifyClientId : null,
     spotifyDjPrefs:

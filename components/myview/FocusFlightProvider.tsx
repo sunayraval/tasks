@@ -371,7 +371,10 @@ export const useFocusFlight = (): FocusFlightContextValue => {
 export const FocusFlightProvider: React.FC<{
   children: React.ReactNode;
   onShowToast?: (msg: string) => void;
-}> = ({ children, onShowToast }) => {
+  onSyncFlightSnapshot?: (
+    snapshot: import("@/types/taskit").ActiveFlightSnapshot | null
+  ) => void;
+}> = ({ children, onShowToast, onSyncFlightSnapshot }) => {
   const [phase, setPhase] = useState<FlightPhase>("preflight");
   const [originCode, setOriginCode] = useState<string>("JFK");
   const [destCode, setDestCode] = useState<string>("BOS");
@@ -397,6 +400,35 @@ export const FocusFlightProvider: React.FC<{
   const landedLoggedRef = useRef<boolean>(false);
   const onShowToastRef = useRef(onShowToast);
   onShowToastRef.current = onShowToast;
+  const onSyncFlightRef = useRef(onSyncFlightSnapshot);
+  onSyncFlightRef.current = onSyncFlightSnapshot;
+  const hasSyncedFlightOnceRef = useRef(false);
+
+  useEffect(() => {
+    // Avoid writing null on initial mount before any flight starts
+    if (!hasSyncedFlightOnceRef.current && phase === "preflight") return;
+    hasSyncedFlightOnceRef.current = true;
+    const orig = findAirport(originCode);
+    const dest = findAirport(destCode);
+    if (phase === "preflight") {
+      onSyncFlightRef.current?.(null);
+      return;
+    }
+    onSyncFlightRef.current?.({
+      phase,
+      originCode: orig.code,
+      originCity: orig.city,
+      destCode: dest.code,
+      destCity: dest.city,
+      totalSeconds,
+      deadlineMs: flightDeadlineMsRef.current,
+      isPaused,
+      pausedRemainingMs: remainingMs,
+      objective: objective.trim(),
+      updatedAt: new Date().toISOString(),
+    });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [phase, isPaused, originCode, destCode, totalSeconds]);
 
   useEffect(() => {
     setFlightLog(readFlightLog());

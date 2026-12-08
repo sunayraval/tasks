@@ -2698,7 +2698,12 @@ export default function KiteWorkspacePage() {
             onShowToast={showToast}
             onSpotifyConnectedNavigate={handleOpenPlayerTab}
           >
-            <FocusFlightProvider onShowToast={showToast}>
+            <FocusFlightProvider
+              onShowToast={showToast}
+              onSyncFlightSnapshot={(activeFlight) =>
+                handleUpdateWorkspaceConfig({ activeFlight })
+              }
+            >
             <div
               className={`flex flex-1 min-h-screen w-full ${
                 (workspaceConfig.navPosition || "left") === "left"
