@@ -169,7 +169,7 @@ final class KiteAppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHan
         let frame = NSRect(x: initX, y: initY, width: initWidth, height: initHeight)
         panel = HUDPanel(
             contentRect: frame,
-            styleMask: [.borderless, .nonactivatingPanel],
+            styleMask: [.borderless],
             backing: .buffered,
             defer: false
         )
@@ -178,6 +178,8 @@ final class KiteAppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHan
         panel.hasShadow = true
         panel.isMovableByWindowBackground = true
         panel.hidesOnDeactivate = false
+        panel.ignoresMouseEvents = false
+        panel.acceptsMouseMovedEvents = true
         panel.collectionBehavior = [.canJoinAllSpaces, .stationary, .ignoresCycle]
         applyWindowLevel()
 
@@ -215,9 +217,9 @@ final class KiteAppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHan
         if isFloatingMode {
             panel.level = .floating
         } else {
-            // Sit directly behind desktop files/icons (above wallpaper, below files)
-            let behindFilesLevel = Int(CGWindowLevelForKey(.desktopIconWindow)) - 1
-            panel.level = NSWindow.Level(rawValue: behindFilesLevel)
+            // Same layer as native macOS desktop widgets: behind all apps, 100% clickable & interactive
+            let desktopWidgetLevel = Int(CGWindowLevelForKey(.desktopIconWindow))
+            panel.level = NSWindow.Level(rawValue: desktopWidgetLevel)
         }
         desktopModeItem?.state = isFloatingMode ? .off : .on
         floatingModeItem?.state = isFloatingMode ? .on : .off
