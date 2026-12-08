@@ -122,9 +122,13 @@ function applyOperationToRoadmap(
   highlightLabel?: string;
 } {
   const nowISO = new Date().toISOString();
-  const nextMilestones = roadmap.milestones.map((m) => ({
+  const nextMilestones: JourneyMilestone[] = roadmap.milestones.map((m) => ({
     ...m,
     checkpoints: m.checkpoints.map((c) => ({ ...c })),
+    subMilestones: (m.subMilestones || []).map((sm) => ({
+      ...sm,
+      checkpoints: (sm.checkpoints || []).map((st) => ({ ...st })),
+    })),
   }));
 
   if (op.type === "set_journey_meta") {
@@ -165,6 +169,20 @@ function applyOperationToRoadmap(
           title: title.trim(),
           completed: status === "completed",
         })),
+      subMilestones: (op.milestone.subMilestones || []).map((sm) => ({
+        id: makeLocalId("sub"),
+        title: sm.title.trim(),
+        timeframe: sm.timeframe?.trim() || undefined,
+        description: sm.description?.trim() || undefined,
+        status: normalizeJourneyStatus(sm.status),
+        checkpoints: (sm.checkpoints || [])
+          .filter((s) => typeof s === "string" && s.trim().length > 0)
+          .map((t) => ({
+            id: makeLocalId("subcp"),
+            title: t.trim(),
+            completed: sm.status === "completed",
+          })),
+      })),
       orderIndex: nextMilestones.length,
       createdAt: nowISO,
       completedAt: status === "completed" ? nowISO : null,
@@ -227,6 +245,20 @@ function applyOperationToRoadmap(
         }));
       target.checkpoints = [...target.checkpoints, ...extra];
     }
+    if (u.deleteCheckpointTitle) {
+      const delLower = u.deleteCheckpointTitle.trim().toLowerCase();
+      target.checkpoints = target.checkpoints.filter(
+        (cp) => !cp.title.toLowerCase().includes(delLower)
+      );
+    }
+    if (u.renameCheckpoint) {
+      const oldLower = u.renameCheckpoint.targetTitle.trim().toLowerCase();
+      target.checkpoints = target.checkpoints.map((cp) =>
+        cp.title.toLowerCase().includes(oldLower)
+          ? { ...cp, title: u.renameCheckpoint!.newTitle.trim() }
+          : cp
+      );
+    }
     if (u.toggleCheckpointTitle) {
       const qLower = u.toggleCheckpointTitle.trim().toLowerCase();
       const toggledCps = target.checkpoints.map((cp) =>
@@ -258,6 +290,148 @@ function applyOperationToRoadmap(
       },
       touchedMilestoneId: target.id,
       highlightLabel: "Updated by Agent",
+    };
+  }
+
+  if (op.type === "add_sub_milestone") {
+    const idx = findMilestoneIndex(nextMilestones, op.targetMilestoneIdOrTitle);
+    if (idx === -1) return { nextRoadmap: roadmap };
+    const target = { ...nextMilestones[idx] };
+    const smStatus = normalizeJourneyStatus(op.subMilestone.status);
+    const createdSub = {
+      id: makeLocalId("sub"),
+      title: op.subMilestone.title.trim(),
+      timeframe: op.subMilestone.timeframe?.trim() || undefined,
+      description: op.subMilestone.description?.trim() || undefined,
+      status: smStatus,
+      checkpoints: (op.subMilestone.checkpoints || [])
+        .filter((s) => typeof s === "string" && s.trim().length > 0)
+        .map((t) => ({
+          id: makeLocalId("subcp"),
+          title: t.trim(),
+          completed: smStatus === "completed",
+        })),
+    };
+    target.subMilestones = [...(target.subMilestones || []), createdSub];
+    nextMilestones[idx] = target;
+    return {
+      nextRoadmap: {
+        ...roadmap,
+        milestones: nextMilestones,
+        updatedAt: nowISO,
+      },
+      touchedMilestoneId: target.id,
+      highlightLabel: "Sub-milestone added",
+    };
+  }
+
+  if (op.type === "update_sub_milestone") {
+    const idx = findMilestoneIndex(nextMilestones, op.targetMilestoneIdOrTitle);
+    if (idx === -1) return { nextRoadmap: roadmap };
+    const target = { ...nextMilestones[idx] };
+    const qLower = op.targetSubIdOrTitle.trim().toLowerCase();
+    const u = op.updates;
+    target.subMilestones = (target.subMilestones || []).map((sm) => {
+      const matches =
+        sm.id === op.targetSubIdOrTitle ||
+        sm.title.toLowerCase() === qLower ||
+        sm.title.toLowerCase().includes(qLower);
+      if (!matches) return sm;
+      let nextTasks = [...(sm.checkpoints || [])];
+      if (u.replaceSubtasks && u.replaceSubtasks.length > 0) {
+        nextTasks = u.replaceSubtasks.map((st) => ({
+          id: makeLocalId("subcp"),
+          title: st.title.trim(),
+          completed: Boolean(st.completed),
+        }));
+      } else if (u.addSubtasks && u.addSubtasks.length > 0) {
+        nextTasks = [
+          ...nextTasks,
+          ...u.addSubtasks
+            .filter((s) => s.trim().length > 0)
+            .map((t) => ({
+              id: makeLocalId("subcp"),
+              title: t.trim(),
+              completed: false,
+            })),
+        ];
+      }
+      if (u.deleteSubtaskTitle) {
+        const delLower = u.deleteSubtaskTitle.trim().toLowerCase();
+        nextTasks = nextTasks.filter(
+          (st) => !st.title.toLowerCase().includes(delLower)
+        );
+      }
+      if (u.renameSubtask) {
+        const oldLower = u.renameSubtask.targetTitle.trim().toLowerCase();
+        nextTasks = nextTasks.map((st) =>
+          st.title.toLowerCase().includes(oldLower)
+            ? { ...st, title: u.renameSubtask!.newTitle.trim() }
+            : st
+        );
+      }
+      if (u.toggleSubtaskTitle) {
+        const togLower = u.toggleSubtaskTitle.trim().toLowerCase();
+        nextTasks = nextTasks.map((st) =>
+          st.title.toLowerCase().includes(togLower)
+            ? { ...st, completed: !st.completed }
+            : st
+        );
+      }
+      let nextStatus = u.status ? normalizeJourneyStatus(u.status) : sm.status;
+      if (!u.status && (u.toggleSubtaskTitle || u.replaceSubtasks) && nextTasks.length > 0) {
+        const doneCount = nextTasks.filter((st) => st.completed).length;
+        nextStatus =
+          doneCount === nextTasks.length
+            ? "completed"
+            : doneCount > 0
+            ? "in_progress"
+            : "upcoming";
+      }
+      return {
+        ...sm,
+        title: u.title ? u.title.trim() : sm.title,
+        timeframe: u.timeframe !== undefined ? u.timeframe.trim() || undefined : sm.timeframe,
+        description:
+          u.description !== undefined
+            ? u.description.trim() || undefined
+            : sm.description,
+        status: nextStatus,
+        checkpoints: nextTasks,
+      };
+    });
+    nextMilestones[idx] = target;
+    return {
+      nextRoadmap: {
+        ...roadmap,
+        milestones: nextMilestones,
+        updatedAt: nowISO,
+      },
+      touchedMilestoneId: target.id,
+      highlightLabel: "Sub-milestone updated",
+    };
+  }
+
+  if (op.type === "delete_sub_milestone") {
+    const idx = findMilestoneIndex(nextMilestones, op.targetMilestoneIdOrTitle);
+    if (idx === -1) return { nextRoadmap: roadmap };
+    const target = { ...nextMilestones[idx] };
+    const qLower = op.targetSubIdOrTitle.trim().toLowerCase();
+    target.subMilestones = (target.subMilestones || []).filter(
+      (sm) =>
+        sm.id !== op.targetSubIdOrTitle &&
+        sm.title.toLowerCase() !== qLower &&
+        !sm.title.toLowerCase().includes(qLower)
+    );
+    nextMilestones[idx] = target;
+    return {
+      nextRoadmap: {
+        ...roadmap,
+        milestones: nextMilestones,
+        updatedAt: nowISO,
+      },
+      touchedMilestoneId: target.id,
+      highlightLabel: "Sub-milestone removed",
     };
   }
 
@@ -324,6 +498,20 @@ function buildTraceLabel(op: JourneyAgentOperation): {
       };
     case "update_milestone":
       return { label: `Updating "${op.targetIdOrTitle}"`, detail: op.detail };
+    case "add_sub_milestone":
+      return {
+        label: `Adding sub-milestone "${op.subMilestone.title}"`,
+        detail: op.subMilestone.timeframe,
+      };
+    case "update_sub_milestone":
+      return {
+        label: `Updating sub-milestone "${op.targetSubIdOrTitle}"`,
+        detail: op.detail,
+      };
+    case "delete_sub_milestone":
+      return {
+        label: `Removing sub-milestone "${op.targetSubIdOrTitle}"`,
+      };
     case "delete_milestone":
       return { label: `Removing "${op.targetIdOrTitle}"` };
     case "reorder_milestones":

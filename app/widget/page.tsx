@@ -244,20 +244,20 @@ function KiteWidgetInner() {
     return { remainingSec, pct };
   }, [flight, isFlightActive, nowMs]);
 
-  // Sync compact status string to native macOS Menu Bar (zero extra polling in Swift!)
+  // Sync compact status string to native macOS Menu Bar (icon is drawn natively in Swift)
   const menuBarTitle = useMemo(() => {
     if (isFlightActive && flight) {
       if (flight.phase === "landed") {
-        return `✈ ${flight.originCode}→${flight.destCode} LANDED`;
+        return ` ${flight.originCode}→${flight.destCode} LANDED`;
       }
-      return `✈ ${flight.originCode}→${flight.destCode} ${formatMMSS(
+      return ` ${flight.originCode}→${flight.destCode} ${formatMMSS(
         flightMetrics.remainingSec
       )}`;
     }
     if (data?.tasks) {
-      return `✦ Kite · ${data.tasks.done}/${data.tasks.total}`;
+      return ` ${data.tasks.done}/${data.tasks.total}`;
     }
-    return "✦ Kite";
+    return " Kite";
   }, [isFlightActive, flight, flightMetrics.remainingSec, data?.tasks]);
 
   const lastPostedStatusRef = useRef<string>("");
@@ -380,11 +380,22 @@ function KiteWidgetInner() {
           ref={rootRef}
           className="inline-flex items-center gap-2.5 rounded-full border border-white/15 bg-[#0b0d12]/90 backdrop-blur-xl px-3.5 py-2 text-xs text-zinc-100 shadow-2xl"
         >
-          <span
-            className={`h-2 w-2 rounded-full shrink-0 ${
-              isFlightActive ? "bg-sky-400" : "bg-emerald-400"
+          <svg
+            viewBox="0 0 24 24"
+            className={`h-3.5 w-3.5 shrink-0 ${
+              isFlightActive ? "text-sky-400" : "text-emerald-400"
             }`}
-          />
+            fill="none"
+            stroke="currentColor"
+            strokeWidth="1.9"
+            strokeLinecap="round"
+            strokeLinejoin="round"
+            aria-hidden="true"
+          >
+            <path d="M12 2L20 9.5L12 19L4 9.5L12 2Z" fill="currentColor" fillOpacity="0.18" />
+            <path d="M12 2V19M4 9.5H20" opacity="0.55" />
+            <path d="M12 19C12 21 14 21.5 15.5 22.5" />
+          </svg>
           <span className="font-bold tracking-widest uppercase text-[11px]">
             kite
           </span>
@@ -420,11 +431,22 @@ function KiteWidgetInner() {
           {/* Header Bar */}
           <div className="flex items-center justify-between gap-2">
             <div className="flex items-center gap-2">
-              <span
-                className={`h-2 w-2 rounded-full ${
-                  isFlightActive ? "bg-sky-400" : "bg-emerald-400"
+              <svg
+                viewBox="0 0 24 24"
+                className={`h-4 w-4 shrink-0 ${
+                  isFlightActive ? "text-sky-400" : "text-emerald-400"
                 }`}
-              />
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="1.9"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+                aria-hidden="true"
+              >
+                <path d="M12 2L20 9.5L12 19L4 9.5L12 2Z" fill="currentColor" fillOpacity="0.18" />
+                <path d="M12 2V19M4 9.5H20" opacity="0.55" />
+                <path d="M12 19C12 21 14 21.5 15.5 22.5" />
+              </svg>
               <span className="text-xs font-bold tracking-[0.14em] uppercase text-white">
                 kite
               </span>

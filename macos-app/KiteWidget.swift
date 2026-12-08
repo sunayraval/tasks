@@ -64,10 +64,59 @@ final class KiteAppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHan
         return URL(string: urlStr) ?? URL(string: "https://kite.sunayraval.com/widget?transparent=1")!
     }
 
+    private func makeKiteMenuBarIcon() -> NSImage {
+        let size = NSSize(width: 16, height: 16)
+        let img = NSImage(size: size, flipped: false) { _ in
+            NSColor.labelColor.setStroke()
+            NSColor.labelColor.withAlphaComponent(0.22).setFill()
+
+            // Crisp diamond kite body
+            let body = NSBezierPath()
+            body.move(to: NSPoint(x: 9.5, y: 15.0))   // top tip
+            body.line(to: NSPoint(x: 14.5, y: 10.0))  // right wing
+            body.line(to: NSPoint(x: 7.5, y: 4.5))    // bottom tip
+            body.line(to: NSPoint(x: 3.5, y: 10.5))   // left wing
+            body.close()
+            body.lineWidth = 1.4
+            body.lineJoinStyle = .round
+            body.fill()
+            body.stroke()
+
+            // Subtle inner cross-spar
+            let spar = NSBezierPath()
+            spar.move(to: NSPoint(x: 9.5, y: 15.0))
+            spar.line(to: NSPoint(x: 7.5, y: 4.5))
+            spar.move(to: NSPoint(x: 3.5, y: 10.5))
+            spar.line(to: NSPoint(x: 14.5, y: 10.0))
+            spar.lineWidth = 0.85
+            NSColor.labelColor.withAlphaComponent(0.65).setStroke()
+            spar.stroke()
+
+            // Flowing kite tail
+            let tail = NSBezierPath()
+            tail.move(to: NSPoint(x: 7.5, y: 4.5))
+            tail.curve(
+                to: NSPoint(x: 2.0, y: 1.2),
+                controlPoint1: NSPoint(x: 6.5, y: 2.0),
+                controlPoint2: NSPoint(x: 4.0, y: 3.2)
+            )
+            tail.lineWidth = 1.25
+            tail.lineCapStyle = .round
+            NSColor.labelColor.setStroke()
+            tail.stroke()
+
+            return true
+        }
+        img.isTemplate = true
+        return img
+    }
+
     private func setupStatusBar() {
         statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
         if let btn = statusItem.button {
-            btn.title = "✦ Kite"
+            btn.image = makeKiteMenuBarIcon()
+            btn.imagePosition = .imageLeading
+            btn.title = " Kite"
             btn.font = NSFont.monospacedDigitSystemFont(ofSize: 12, weight: .medium)
             btn.target = self
             btn.action = #selector(handleStatusBarClick(_:))

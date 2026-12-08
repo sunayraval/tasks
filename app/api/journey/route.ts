@@ -290,6 +290,20 @@ function sanitizeOperations(rawOps: unknown): JourneyAgentOperation[] {
       if (typeof uRaw.toggleCheckpointTitle === "string" && uRaw.toggleCheckpointTitle.trim()) {
         updates.toggleCheckpointTitle = uRaw.toggleCheckpointTitle.trim();
       }
+      if (typeof uRaw.deleteCheckpointTitle === "string" && uRaw.deleteCheckpointTitle.trim()) {
+        updates.deleteCheckpointTitle = uRaw.deleteCheckpointTitle.trim();
+      }
+      if (
+        uRaw.renameCheckpoint &&
+        typeof uRaw.renameCheckpoint === "object"
+      ) {
+        const rc = uRaw.renameCheckpoint as Record<string, unknown>;
+        const targetTitle = String(rc.targetTitle || "").trim();
+        const newTitle = String(rc.newTitle || "").trim();
+        if (targetTitle && newTitle) {
+          updates.renameCheckpoint = { targetTitle, newTitle };
+        }
+      }
 
       ops.push({
         type: "update_milestone",
@@ -307,6 +321,159 @@ function sanitizeOperations(rawOps: unknown): JourneyAgentOperation[] {
             : undefined,
         targetIdOrTitle,
         updates,
+      });
+      continue;
+    }
+
+    if (type === "add_sub_milestone") {
+      const targetMilestoneIdOrTitle = String(
+        raw.targetMilestoneIdOrTitle || raw.targetMilestone || raw.milestoneId || ""
+      ).trim();
+      const smRaw = (
+        raw.subMilestone && typeof raw.subMilestone === "object"
+          ? raw.subMilestone
+          : raw
+      ) as Record<string, unknown>;
+      const title = String(smRaw.title || "").trim();
+      if (!targetMilestoneIdOrTitle || !title) continue;
+      const checkpoints = Array.isArray(smRaw.checkpoints || smRaw.subtasks)
+        ? ((smRaw.checkpoints || smRaw.subtasks) as unknown[])
+            .map((c) => String(c || "").trim())
+            .filter(Boolean)
+            .slice(0, 8)
+        : undefined;
+      ops.push({
+        type: "add_sub_milestone",
+        label:
+          typeof raw.label === "string" && raw.label.trim()
+            ? raw.label.trim()
+            : `Adding sub-milestone "${title}"`,
+        detail:
+          typeof raw.detail === "string" && raw.detail.trim()
+            ? raw.detail.trim()
+            : typeof smRaw.timeframe === "string"
+            ? smRaw.timeframe.trim()
+            : undefined,
+        targetMilestoneIdOrTitle,
+        subMilestone: {
+          title,
+          timeframe:
+            typeof smRaw.timeframe === "string" && smRaw.timeframe.trim()
+              ? smRaw.timeframe.trim()
+              : undefined,
+          description:
+            typeof smRaw.description === "string" && smRaw.description.trim()
+              ? smRaw.description.trim()
+              : undefined,
+          status:
+            typeof smRaw.status === "string"
+              ? normalizeJourneyStatus(smRaw.status)
+              : undefined,
+          checkpoints,
+        },
+      });
+      continue;
+    }
+
+    if (type === "update_sub_milestone") {
+      const targetMilestoneIdOrTitle = String(
+        raw.targetMilestoneIdOrTitle || raw.targetMilestone || raw.milestoneId || ""
+      ).trim();
+      const targetSubIdOrTitle = String(
+        raw.targetSubIdOrTitle || raw.targetSub || raw.subMilestoneId || ""
+      ).trim();
+      if (!targetMilestoneIdOrTitle || !targetSubIdOrTitle) continue;
+      const uRaw = (
+        raw.updates && typeof raw.updates === "object" ? raw.updates : raw
+      ) as Record<string, unknown>;
+
+      const updates: Extract<
+        JourneyAgentOperation,
+        { type: "update_sub_milestone" }
+      >["updates"] = {};
+
+      if (typeof uRaw.title === "string" && uRaw.title.trim()) {
+        updates.title = uRaw.title.trim();
+      }
+      if (typeof uRaw.timeframe === "string") {
+        updates.timeframe = uRaw.timeframe.trim();
+      }
+      if (typeof uRaw.description === "string") {
+        updates.description = uRaw.description.trim();
+      }
+      if (typeof uRaw.status === "string" && uRaw.status.trim()) {
+        updates.status = normalizeJourneyStatus(uRaw.status);
+      }
+      if (Array.isArray(uRaw.addSubtasks)) {
+        updates.addSubtasks = uRaw.addSubtasks
+          .map((c) => String(c || "").trim())
+          .filter(Boolean)
+          .slice(0, 8);
+      }
+      if (Array.isArray(uRaw.replaceSubtasks)) {
+        updates.replaceSubtasks = uRaw.replaceSubtasks
+          .map((c) => {
+            if (typeof c === "string") return { title: c.trim(), completed: false };
+            if (c && typeof c === "object") {
+              const obj = c as Record<string, unknown>;
+              return {
+                title: String(obj.title || "").trim(),
+                completed: Boolean(obj.completed),
+              };
+            }
+            return { title: "", completed: false };
+          })
+          .filter((c) => c.title.length > 0)
+          .slice(0, 10);
+      }
+      if (typeof uRaw.toggleSubtaskTitle === "string" && uRaw.toggleSubtaskTitle.trim()) {
+        updates.toggleSubtaskTitle = uRaw.toggleSubtaskTitle.trim();
+      }
+      if (typeof uRaw.deleteSubtaskTitle === "string" && uRaw.deleteSubtaskTitle.trim()) {
+        updates.deleteSubtaskTitle = uRaw.deleteSubtaskTitle.trim();
+      }
+      if (uRaw.renameSubtask && typeof uRaw.renameSubtask === "object") {
+        const rs = uRaw.renameSubtask as Record<string, unknown>;
+        const targetTitle = String(rs.targetTitle || "").trim();
+        const newTitle = String(rs.newTitle || "").trim();
+        if (targetTitle && newTitle) {
+          updates.renameSubtask = { targetTitle, newTitle };
+        }
+      }
+
+      ops.push({
+        type: "update_sub_milestone",
+        label:
+          typeof raw.label === "string" && raw.label.trim()
+            ? raw.label.trim()
+            : `Updating sub-milestone "${targetSubIdOrTitle}"`,
+        detail:
+          typeof raw.detail === "string" ? raw.detail.trim() : undefined,
+        targetMilestoneIdOrTitle,
+        targetSubIdOrTitle,
+        updates,
+      });
+      continue;
+    }
+
+    if (type === "delete_sub_milestone") {
+      const targetMilestoneIdOrTitle = String(
+        raw.targetMilestoneIdOrTitle || raw.targetMilestone || raw.milestoneId || ""
+      ).trim();
+      const targetSubIdOrTitle = String(
+        raw.targetSubIdOrTitle || raw.targetSub || raw.subMilestoneId || ""
+      ).trim();
+      if (!targetMilestoneIdOrTitle || !targetSubIdOrTitle) continue;
+      ops.push({
+        type: "delete_sub_milestone",
+        label:
+          typeof raw.label === "string" && raw.label.trim()
+            ? raw.label.trim()
+            : `Removing sub-milestone "${targetSubIdOrTitle}"`,
+        detail:
+          typeof raw.detail === "string" ? raw.detail.trim() : undefined,
+        targetMilestoneIdOrTitle,
+        targetSubIdOrTitle,
       });
       continue;
     }
@@ -484,9 +651,28 @@ export async function POST(request: Request) {
                       .map((c) => `${c.completed ? "[x]" : "[ ]"} ${c.title}`)
                       .join("; ")}`
                   : "";
+              const subSummary =
+                m.subMilestones && m.subMilestones.length > 0
+                  ? ` | Sub-milestones: ${m.subMilestones
+                      .map((sm) => {
+                        const subTasks =
+                          sm.checkpoints && sm.checkpoints.length > 0
+                            ? ` (Subtasks: ${sm.checkpoints
+                                .map(
+                                  (st) =>
+                                    `${st.completed ? "[x]" : "[ ]"} ${st.title}`
+                                )
+                                .join(", ")})`
+                            : "";
+                        return `[SubID="${sm.id}"] "${sm.title}" [${sm.status}${
+                          sm.timeframe ? `, ${sm.timeframe}` : ""
+                        }]${subTasks}`;
+                      })
+                      .join("; ")}`
+                  : "";
               return `${idx + 1}. [ID="${m.id}"] "${m.title}" • Timeframe: "${m.timeframe}" • Category: ${m.category} • Status: ${m.status}${
                 m.description ? ` • Outcome: "${m.description}"` : ""
-              }${cpSummary}`;
+              }${cpSummary}${subSummary}`;
             })
             .join("\n")
         : "(Empty — no milestones set yet)";
@@ -571,8 +757,46 @@ EXACT JSON OUTPUT SCHEMA:
         "category": "optional",
         "status": "upcoming | in_progress | completed",
         "addCheckpoints": ["optional new step"],
-        "replaceCheckpoints": [{ "title": "step", "completed": false }]
+        "replaceCheckpoints": [{ "title": "step", "completed": false }],
+        "toggleCheckpointTitle": "optional step title to toggle",
+        "deleteCheckpointTitle": "optional step title to delete",
+        "renameCheckpoint": { "targetTitle": "old step", "newTitle": "new step" }
       }
+    },
+    {
+      "type": "add_sub_milestone",
+      "label": "Adding sub-milestone",
+      "targetMilestoneIdOrTitle": "parent milestone ID or title",
+      "subMilestone": {
+        "title": "Sub-milestone title",
+        "timeframe": "optional e.g. Week 2",
+        "description": "optional short outcome",
+        "status": "upcoming | in_progress | completed",
+        "checkpoints": ["sub-subtask 1", "sub-subtask 2"]
+      }
+    },
+    {
+      "type": "update_sub_milestone",
+      "label": "Updating sub-milestone or its subtasks",
+      "targetMilestoneIdOrTitle": "parent milestone ID or title",
+      "targetSubIdOrTitle": "sub-milestone ID or title",
+      "updates": {
+        "title": "optional",
+        "timeframe": "optional",
+        "description": "optional",
+        "status": "upcoming | in_progress | completed",
+        "addSubtasks": ["optional new sub-subtask"],
+        "replaceSubtasks": [{ "title": "sub-subtask", "completed": false }],
+        "toggleSubtaskTitle": "optional sub-subtask to toggle",
+        "deleteSubtaskTitle": "optional sub-subtask to delete",
+        "renameSubtask": { "targetTitle": "old", "newTitle": "new" }
+      }
+    },
+    {
+      "type": "delete_sub_milestone",
+      "label": "Removing sub-milestone",
+      "targetMilestoneIdOrTitle": "parent milestone ID or title",
+      "targetSubIdOrTitle": "sub-milestone ID or title"
     },
     {
       "type": "delete_milestone",

@@ -75,6 +75,13 @@ export type JourneyAgentOperation =
         category?: JourneyCategory;
         status?: JourneyMilestoneStatus;
         checkpoints?: string[];
+        subMilestones?: Array<{
+          title: string;
+          timeframe?: string;
+          description?: string;
+          status?: JourneyMilestoneStatus;
+          checkpoints?: string[];
+        }>;
         insertAtIndex?: number;
       };
     }
@@ -92,7 +99,47 @@ export type JourneyAgentOperation =
         addCheckpoints?: string[];
         replaceCheckpoints?: Array<{ title: string; completed?: boolean }>;
         toggleCheckpointTitle?: string;
+        deleteCheckpointTitle?: string;
+        renameCheckpoint?: { targetTitle: string; newTitle: string };
       };
+    }
+  | {
+      type: "add_sub_milestone";
+      label?: string;
+      detail?: string;
+      targetMilestoneIdOrTitle: string;
+      subMilestone: {
+        title: string;
+        timeframe?: string;
+        description?: string;
+        status?: JourneyMilestoneStatus;
+        checkpoints?: string[];
+      };
+    }
+  | {
+      type: "update_sub_milestone";
+      label?: string;
+      detail?: string;
+      targetMilestoneIdOrTitle: string;
+      targetSubIdOrTitle: string;
+      updates: {
+        title?: string;
+        timeframe?: string;
+        description?: string;
+        status?: JourneyMilestoneStatus;
+        addSubtasks?: string[];
+        replaceSubtasks?: Array<{ title: string; completed?: boolean }>;
+        toggleSubtaskTitle?: string;
+        deleteSubtaskTitle?: string;
+        renameSubtask?: { targetTitle: string; newTitle: string };
+      };
+    }
+  | {
+      type: "delete_sub_milestone";
+      label?: string;
+      detail?: string;
+      targetMilestoneIdOrTitle: string;
+      targetSubIdOrTitle: string;
     }
   | {
       type: "delete_milestone";
