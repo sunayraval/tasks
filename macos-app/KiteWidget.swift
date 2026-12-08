@@ -7,9 +7,10 @@ final class HUDPanel: NSPanel {
 }
 
 @MainActor
-final class KiteAppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHandler {
+final class KiteAppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScriptMessageHandler {
     private var statusItem: NSStatusItem!
     private var panel: HUDPanel!
+    private var glassView: NSVisualEffectView!
     private var webView: WKWebView!
     private var statusMenu: NSMenu!
     private var desktopModeItem: NSMenuItem!
@@ -158,13 +159,33 @@ final class KiteAppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHan
         statusMenu.addItem(quitItem)
     }
 
+    private func makeRoundedMaskImage(cornerRadius: CGFloat) -> NSImage {
+        let edgeLength = 2.0 * cornerRadius + 2.0
+        let maskImage = NSImage(size: NSSize(width: edgeLength, height: edgeLength), flipped: false) { rect in
+            let bezierPath = NSBezierPath(roundedRect: rect, xRadius: cornerRadius, yRadius: cornerRadius)
+            NSColor.black.set()
+            bezierPath.fill()
+            return true
+        }
+        maskImage.capInsets = NSEdgeInsets(top: cornerRadius, left: cornerRadius, bottom: cornerRadius, right: cornerRadius)
+        maskImage.resizingMode = .stretch
+        return maskImage
+    }
+
     private func setupPanel() {
         let screenFrame = NSScreen.main?.visibleFrame ?? NSRect(x: 0, y: 0, width: 1440, height: 900)
         let initWidth: CGFloat = 348
         let initHeight: CGFloat = 440
-        // Centered on the desktop
-        let initX = round(screenFrame.midX - initWidth / 2)
-        let initY = round(screenFrame.midY - initHeight / 2)
+        let defaults = UserDefaults.standard
+        let initX: CGFloat
+        let initY: CGFloat
+        if defaults.object(forKey: "kitePanelX") != nil && defaults.object(forKey: "kitePanelY") != nil {
+            initX = CGFloat(defaults.double(forKey: "kitePanelX"))
+            initY = CGFloat(defaults.double(forKey: "kitePanelY"))
+        } else {
+            initX = round(screenFrame.midX - initWidth / 2)
+            initY = round(screenFrame.midY - initHeight / 2)
+        }
 
         let frame = NSRect(x: initX, y: initY, width: initWidth, height: initHeight)
         panel = HUDPanel(
@@ -173,6 +194,7 @@ final class KiteAppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHan
             backing: .buffered,
             defer: false
         )
+        panel.delegate = self
         panel.isOpaque = false
         panel.backgroundColor = .clear
         panel.hasShadow = true
@@ -183,12 +205,13 @@ final class KiteAppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHan
         panel.collectionBehavior = [.canJoinAllSpaces, .stationary, .ignoresCycle]
         applyWindowLevel()
 
-        // Native macOS Liquid Glass backdrop with curved 28px corners
-        let glassView = NSVisualEffectView(frame: NSRect(origin: .zero, size: frame.size))
+        // Native macOS Liquid Glass backdrop with true curved 28px maskImage (no rectangular edges!)
+        glassView = NSVisualEffectView(frame: NSRect(origin: .zero, size: frame.size))
         glassView.autoresizingMask = [.width, .height]
         glassView.material = .hudWindow
         glassView.blendingMode = .behindWindow
         glassView.state = .active
+        glassView.maskImage = makeRoundedMaskImage(cornerRadius: 28)
         glassView.wantsLayer = true
         glassView.layer?.cornerRadius = 28
         glassView.layer?.masksToBounds = true
@@ -197,6 +220,7 @@ final class KiteAppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHan
         contentController.add(self, name: "kiteStatus")
         contentController.add(self, name: "kiteResize")
         contentController.add(self, name: "kiteOpenExternal")
+        contentController.add(self, name: "kiteStartDrag")
 
         let config = WKWebViewConfiguration()
         config.userContentController = contentController
@@ -209,8 +233,15 @@ final class KiteAppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHan
 
         glassView.addSubview(webView)
         panel.contentView = glassView
+        panel.invalidateShadow()
         webView.load(URLRequest(url: widgetURL()))
         panel.orderFrontRegardless()
+    }
+
+    func windowDidMove(_ notification: Notification) {
+        let f = panel.frame
+        UserDefaults.standard.set(Double(f.origin.x), forKey: "kitePanelX")
+        UserDefaults.standard.set(Double(f.origin.y), forKey: "kitePanelY")
     }
 
     private func applyWindowLevel() {
@@ -307,7 +338,11 @@ final class KiteAppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHan
         let name = message.name
         let body = message.body
         Task { @MainActor in
-            if name == "kiteOpenExternal", let urlStr = body as? String, let url = URL(string: urlStr) {
+            if name == "kiteStartDrag" {
+                if let event = NSApp.currentEvent {
+                    self.panel.performDrag(with: event)
+                }
+            } else if name == "kiteOpenExternal", let urlStr = body as? String, let url = URL(string: urlStr) {
                 NSWorkspace.shared.open(url)
             } else if name == "kiteStatus" {
                 var titleText = ""
@@ -346,9 +381,10 @@ final class KiteAppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHan
                 let newX = round(oldFrame.midX - newWidth / 2)
                 let newY = round(oldFrame.maxY - newHeight)
                 self.panel.setFrame(NSRect(x: newX, y: newY, width: newWidth, height: newHeight), display: true, animate: false)
-                if let glass = self.panel.contentView {
-                    glass.layer?.cornerRadius = newHeight <= 56 ? newHeight / 2 : 28
-                }
+                let radius: CGFloat = newHeight <= 56 ? floor(newHeight / 2) : 28
+                self.glassView.maskImage = self.makeRoundedMaskImage(cornerRadius: radius)
+                self.glassView.layer?.cornerRadius = radius
+                self.panel.invalidateShadow()
             }
         }
     }

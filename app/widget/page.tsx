@@ -94,6 +94,7 @@ declare global {
       messageHandlers?: {
         kiteStatus?: { postMessage: (msg: string) => void };
         kiteOpenExternal?: { postMessage: (url: string) => void };
+        kiteStartDrag?: { postMessage: (msg: null) => void };
         kiteResize?: {
           postMessage: (dims: { width: number; height: number }) => void;
         };
@@ -430,6 +431,16 @@ function KiteWidgetInner() {
   const px = (1 - t) * (1 - t) * 16 + 2 * (1 - t) * t * 150 + t * t * 284;
   const py = (1 - t) * (1 - t) * 32 + 2 * (1 - t) * t * 4 + t * t * 32;
 
+  const handleStartNativeDrag = (e: React.MouseEvent) => {
+    const target = e.target as HTMLElement | null;
+    if (target?.closest("button, a, input, select, textarea")) return;
+    try {
+      window.webkit?.messageHandlers?.kiteStartDrag?.postMessage(null);
+    } catch {
+      // Not inside native macOS wrapper
+    }
+  };
+
   return (
     <div
       className={
@@ -441,7 +452,8 @@ function KiteWidgetInner() {
       {collapsed ? (
         <div
           ref={rootRef}
-          className="inline-flex items-center gap-2.5 rounded-full border border-white/[0.22] bg-[#1a1a1c]/68 backdrop-blur-2xl px-4 py-2 text-xs text-zinc-300 shadow-[inset_0_1px_0_0_rgba(255,255,255,0.26),inset_0_-1px_0_0_rgba(255,255,255,0.10)]"
+          onMouseDown={handleStartNativeDrag}
+          className="inline-flex items-center gap-2.5 rounded-full border border-white/[0.22] bg-[#1a1a1c]/68 backdrop-blur-2xl px-4 py-2 text-xs text-zinc-300 shadow-[inset_0_1px_0_0_rgba(255,255,255,0.26),inset_0_-1px_0_0_rgba(255,255,255,0.10)] cursor-grab active:cursor-grabbing"
         >
           <svg
             viewBox="0 0 24 24"
@@ -484,10 +496,11 @@ function KiteWidgetInner() {
       ) : (
         <div
           ref={rootRef}
+          onMouseDown={handleStartNativeDrag}
           className="w-[348px] rounded-[28px] border border-white/[0.22] bg-[#1a1a1c]/68 backdrop-blur-2xl p-4 text-zinc-300 shadow-[inset_0_1px_0_0_rgba(255,255,255,0.28),inset_0_-1px_0_0_rgba(255,255,255,0.10)] space-y-3"
         >
-          {/* Header Bar */}
-          <div className="flex items-center justify-between gap-2">
+          {/* Header Bar (drag handle) */}
+          <div className="flex items-center justify-between gap-2 cursor-grab active:cursor-grabbing">
             <div className="flex items-center gap-2">
               <svg
                 viewBox="0 0 24 24"
