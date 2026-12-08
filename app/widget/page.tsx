@@ -428,11 +428,6 @@ function KiteWidgetInner() {
   const journey = data?.journey || null;
   const study = data?.study || null;
 
-  // Quadratic SVG flight arc coordinates
-  const t = flightMetrics.pct / 100;
-  const px = (1 - t) * (1 - t) * 16 + 2 * (1 - t) * t * 150 + t * t * 284;
-  const py = (1 - t) * (1 - t) * 32 + 2 * (1 - t) * t * 4 + t * t * 32;
-
   const handleStartNativeDrag = (e: React.MouseEvent) => {
     const target = e.target as HTMLElement | null;
     if (target?.closest("button, a, input, select, textarea")) return;
@@ -445,6 +440,10 @@ function KiteWidgetInner() {
 
   return (
     <div
+      style={{
+        fontFamily:
+          '-apple-system, BlinkMacSystemFont, "SF Pro Display", "SF Pro Text", sans-serif',
+      }}
       className={
         isTransparent
           ? "flex justify-center select-none"
@@ -455,33 +454,35 @@ function KiteWidgetInner() {
         <div
           ref={rootRef}
           onMouseDown={handleStartNativeDrag}
-          className="inline-flex items-center gap-2.5 rounded-full border border-white/[0.22] bg-[#1a1a1c]/68 backdrop-blur-2xl px-4 py-2 text-xs text-zinc-300 shadow-[inset_0_1px_0_0_rgba(255,255,255,0.26),inset_0_-1px_0_0_rgba(255,255,255,0.10)] cursor-grab active:cursor-grabbing"
+          className="inline-flex items-center gap-2.5 rounded-full border border-white/[0.22] bg-[#1a1a1c]/70 backdrop-blur-2xl px-4 py-2 text-xs text-zinc-200 shadow-[inset_0_1px_0_0_rgba(255,255,255,0.28),inset_0_-1px_0_0_rgba(255,255,255,0.10)] cursor-grab active:cursor-grabbing"
         >
           <svg
             viewBox="0 0 24 24"
             className="h-3.5 w-3.5 shrink-0 text-zinc-300"
             fill="none"
             stroke="currentColor"
-            strokeWidth="1.9"
+            strokeWidth="1.8"
             strokeLinecap="round"
             strokeLinejoin="round"
             aria-hidden="true"
           >
             <path d="M12 2L20 9.5L12 19L4 9.5L12 2Z" fill="currentColor" fillOpacity="0.16" />
-            <path d="M12 2V19M4 9.5H20" opacity="0.5" />
+            <path d="M12 2V19M4 9.5H20" opacity="0.45" />
             <path d="M12 19C12 21 14 21.5 15.5 22.5" />
           </svg>
           {isFlightActive && flight ? (
-            <span className="font-mono text-[11.5px] tabular-nums text-zinc-200">
-              {flight.originCode}→{flight.destCode}{" "}
-              <strong className="text-zinc-100">
+            <span className="text-[12px] font-medium tabular-nums text-zinc-200 flex items-center gap-1.5">
+              <span>{flight.originCode}</span>
+              <span className="text-sky-400">✈</span>
+              <span>{flight.destCode}</span>
+              <span className="text-zinc-400">
                 {flight.phase === "landed"
-                  ? "LANDED"
+                  ? "Landed"
                   : formatMMSS(flightMetrics.remainingSec)}
-              </strong>
+              </span>
             </span>
           ) : (
-            <span className="text-zinc-300 font-mono text-[11.5px]">
+            <span className="text-zinc-300 text-[12px] font-medium tabular-nums">
               {tasksDone}/{tasksTotal} today
             </span>
           )}
@@ -499,9 +500,9 @@ function KiteWidgetInner() {
         <div
           ref={rootRef}
           onMouseDown={handleStartNativeDrag}
-          className="w-[348px] rounded-[28px] border border-white/[0.22] bg-[#1a1a1c]/68 backdrop-blur-2xl p-4 text-zinc-300 shadow-[inset_0_1px_0_0_rgba(255,255,255,0.28),inset_0_-1px_0_0_rgba(255,255,255,0.10)] space-y-3"
+          className="w-[348px] rounded-[28px] border border-white/[0.22] bg-[#1a1a1c]/68 backdrop-blur-2xl px-5 py-4 text-zinc-200 shadow-[inset_0_1px_0_0_rgba(255,255,255,0.28),inset_0_-1px_0_0_rgba(255,255,255,0.10)] space-y-3.5"
         >
-          {/* Header Bar (drag handle) */}
+          {/* Apple-Clean Header Bar (drag handle) */}
           <div className="flex items-center justify-between gap-2 cursor-grab active:cursor-grabbing">
             <div className="flex items-center gap-2">
               <svg
@@ -509,30 +510,30 @@ function KiteWidgetInner() {
                 className="h-4 w-4 shrink-0 text-zinc-300"
                 fill="none"
                 stroke="currentColor"
-                strokeWidth="1.9"
+                strokeWidth="1.8"
                 strokeLinecap="round"
                 strokeLinejoin="round"
                 aria-hidden="true"
               >
                 <path d="M12 2L20 9.5L12 19L4 9.5L12 2Z" fill="currentColor" fillOpacity="0.16" />
-                <path d="M12 2V19M4 9.5H20" opacity="0.5" />
+                <path d="M12 2V19M4 9.5H20" opacity="0.45" />
                 <path d="M12 19C12 21 14 21.5 15.5 22.5" />
               </svg>
-              <span className="text-xs font-semibold tracking-[0.12em] uppercase text-zinc-200">
-                kite
+              <span className="text-[13px] font-semibold tracking-tight text-zinc-200">
+                Kite
               </span>
               {data?.todayYmd && (
-                <span className="font-mono text-[10.5px] text-zinc-400">
+                <span className="text-[11px] font-medium text-zinc-500 tabular-nums">
                   {data.todayYmd}
                 </span>
               )}
             </div>
 
-            <div className="flex items-center gap-1">
+            <div className="flex items-center gap-0.5">
               <button
                 type="button"
                 onClick={() => void fetchSummary()}
-                className="rounded-lg p-1 text-zinc-400 hover:text-zinc-100 hover:bg-white/[0.08] transition-colors"
+                className="rounded-full p-1.5 text-zinc-500 hover:text-zinc-200 hover:bg-white/[0.08] transition-colors"
                 title="Refresh now"
               >
                 <RefreshCw className="w-3 h-3" />
@@ -541,7 +542,7 @@ function KiteWidgetInner() {
                 href="/"
                 target="_blank"
                 rel="noreferrer"
-                className="rounded-lg p-1 text-zinc-400 hover:text-zinc-100 hover:bg-white/[0.08] transition-colors"
+                className="rounded-full p-1.5 text-zinc-500 hover:text-zinc-200 hover:bg-white/[0.08] transition-colors"
                 title="Open full Kite workspace"
               >
                 <ExternalLink className="w-3 h-3" />
@@ -549,7 +550,7 @@ function KiteWidgetInner() {
               <button
                 type="button"
                 onClick={() => setCollapsed(true)}
-                className="rounded-lg border border-white/[0.14] bg-white/[0.05] hover:bg-white/[0.12] p-1 text-zinc-300 hover:text-zinc-100 transition-colors"
+                className="rounded-full p-1.5 text-zinc-400 hover:text-zinc-100 hover:bg-white/[0.10] transition-colors"
                 title="Reduce widget (-)"
                 aria-label="Reduce widget"
               >
@@ -560,28 +561,28 @@ function KiteWidgetInner() {
 
           {/* Loading or Sign-In State */}
           {handoffSent ? (
-            <div className="py-6 text-center space-y-2">
-              <p className="text-xs font-medium text-zinc-200">
-                Connected to Kite Widget!
+            <div className="py-6 text-center space-y-1.5">
+              <p className="text-[13px] font-semibold text-zinc-200">
+                Connected to Kite Widget
               </p>
-              <p className="text-[11px] text-zinc-400">
+              <p className="text-[11.5px] text-zinc-400">
                 You can close this browser tab now.
               </p>
             </div>
           ) : loading ? (
-            <div className="py-6 text-center text-xs text-white/45">
-              Syncing Kite...
+            <div className="py-8 text-center text-xs font-medium text-zinc-500">
+              Syncing…
             </div>
           ) : data?.needsSignIn ? (
-            <div className="space-y-2.5 pt-2 border-t border-white/[0.07]">
-              <p className="text-xs text-white/70 leading-relaxed">
-                Sign in once to link your live Kite workspace to this widget:
+            <div className="space-y-3 pt-2 border-t border-white/[0.08]">
+              <p className="text-[12px] text-zinc-400 leading-relaxed">
+                Sign in once to connect your live Kite workspace.
               </p>
               <button
                 type="button"
                 disabled={authBusy}
                 onClick={handleGoogleSignIn}
-                className="w-full inline-flex items-center justify-center gap-2 rounded-xl bg-white text-black font-semibold text-xs py-2 hover:bg-zinc-200 transition-colors disabled:opacity-50"
+                className="w-full inline-flex items-center justify-center gap-2 rounded-2xl bg-zinc-200 text-zinc-950 font-semibold text-xs py-2.5 hover:bg-white transition-colors disabled:opacity-50"
               >
                 <LogIn className="w-3.5 h-3.5" />
                 <span>Continue with Google</span>
@@ -592,7 +593,7 @@ function KiteWidgetInner() {
                   value={email}
                   onChange={(e) => setEmail(e.target.value)}
                   placeholder="Email"
-                  className="w-full rounded-xl border border-white/12 bg-black/50 px-2.5 py-1.5 text-xs text-white placeholder:text-white/35 focus:outline-none focus:border-white/30"
+                  className="w-full rounded-xl border border-white/[0.12] bg-black/30 px-3 py-1.5 text-xs text-zinc-100 placeholder:text-zinc-500 focus:outline-none focus:border-white/30"
                 />
                 <div className="flex gap-1.5">
                   <input
@@ -600,19 +601,19 @@ function KiteWidgetInner() {
                     value={password}
                     onChange={(e) => setPassword(e.target.value)}
                     placeholder="Password"
-                    className="flex-1 rounded-xl border border-white/12 bg-black/50 px-2.5 py-1.5 text-xs text-white placeholder:text-white/35 focus:outline-none focus:border-white/30"
+                    className="flex-1 rounded-xl border border-white/[0.12] bg-black/30 px-3 py-1.5 text-xs text-zinc-100 placeholder:text-zinc-500 focus:outline-none focus:border-white/30"
                   />
                   <button
                     type="submit"
                     disabled={authBusy || !email.trim() || !password}
-                    className="rounded-xl bg-zinc-200 px-3 py-1.5 text-xs font-semibold text-zinc-900 hover:bg-white disabled:opacity-40"
+                    className="rounded-xl bg-white/[0.14] hover:bg-white/[0.22] px-3 py-1.5 text-xs font-semibold text-zinc-100 disabled:opacity-40"
                   >
                     Sign in
                   </button>
                 </div>
               </form>
               {authError && (
-                <p className="text-[11px] text-zinc-300">{authError}</p>
+                <p className="text-[11px] text-zinc-400">{authError}</p>
               )}
             </div>
           ) : data?.error ? (
@@ -621,85 +622,123 @@ function KiteWidgetInner() {
             </div>
           ) : (
             <>
-              {/* 1. LIVE FOCUS FLIGHT HUD */}
+              {/* 1. APPLE LIVE-ACTIVITY FOCUS FLIGHT SECTION */}
               {isFlightActive && flight && (
-                <div className="rounded-2xl border border-white/[0.12] bg-white/[0.04] px-3 py-2.5 space-y-1.5">
-                  <div className="flex items-center justify-between">
-                    <span className="inline-flex items-center gap-1.5 font-mono text-xs font-semibold tracking-wider text-zinc-200">
-                      <Plane className="w-3.5 h-3.5 text-zinc-400" />
-                      {flight.originCode}{" "}
-                      <span className="text-zinc-500">→</span> {flight.destCode}
-                    </span>
-                    <span className="font-mono text-sm font-semibold tabular-nums text-zinc-100">
-                      {flight.phase === "landed"
-                        ? "LANDED"
-                        : flight.isPaused
-                        ? `HOLD ${formatMMSS(flightMetrics.remainingSec)}`
-                        : formatMMSS(flightMetrics.remainingSec)}
+                <div className="pt-1 space-y-2.5">
+                  <div className="flex items-baseline justify-between">
+                    <div className="flex items-baseline gap-2">
+                      <span className="text-[28px] font-light tracking-tight tabular-nums leading-none text-zinc-100">
+                        {flight.phase === "landed"
+                          ? "Landed"
+                          : formatMMSS(flightMetrics.remainingSec)}
+                      </span>
+                      {flight.isPaused && flight.phase === "airborne" && (
+                        <span className="text-[11px] font-medium text-zinc-400">
+                          Holding
+                        </span>
+                      )}
+                    </div>
+                    <span className="text-[11.5px] font-medium tabular-nums text-zinc-400">
+                      {flightMetrics.pct}%
                     </span>
                   </div>
 
-                  <svg
-                    viewBox="0 0 300 40"
-                    className="w-full h-8 overflow-visible"
-                  >
-                    <path
-                      d="M 16 32 Q 150 4 284 32"
-                      fill="none"
-                      stroke="rgba(255,255,255,0.18)"
-                      strokeWidth="1.5"
-                      strokeDasharray="3 3"
-                    />
-                    <circle
-                      cx="16"
-                      cy="32"
-                      r="2.8"
-                      fill="rgba(255,255,255,0.45)"
-                    />
-                    <circle cx="284" cy="32" r="2.8" fill="rgba(255,255,255,0.8)" />
-                    <g transform={`translate(${px}, ${py})`}>
-                      <circle r="5" fill="#ffffff" opacity="0.2" />
-                      <circle r="2.6" fill="#e4e4e7" />
-                    </g>
-                  </svg>
-
-                  <div className="flex items-center justify-between text-[10.5px] text-zinc-400">
-                    <span className="truncate max-w-[225px]">
-                      {flight.objective ||
-                        `${flight.originCity} to ${flight.destCity}`}
+                  {/* Exact Apple Live-Activity Track: JFK ━━━ (✈ glow) ┄┄┄┄ BOS */}
+                  <div className="flex items-center gap-2.5">
+                    <span className="text-[12px] font-semibold tracking-wide text-zinc-200 shrink-0">
+                      {flight.originCode}
                     </span>
-                    <span className="font-mono">{flightMetrics.pct}%</span>
+
+                    <div className="relative flex-1 h-5 flex items-center">
+                      {/* Remaining dashed track */}
+                      <div
+                        className="w-full border-t-[1.5px] border-dashed border-white/25"
+                        aria-hidden="true"
+                      />
+                      {/* Completed solid white track */}
+                      <div
+                        className="absolute left-0 h-[2px] rounded-full bg-white/90 transition-all duration-500"
+                        style={{
+                          width: `${Math.max(4, Math.min(96, flightMetrics.pct))}%`,
+                        }}
+                      />
+                      {/* Glowing Apple-blue airplane indicator */}
+                      <div
+                        className="absolute top-1/2 -translate-y-1/2 -translate-x-1/2 flex items-center justify-center transition-all duration-500"
+                        style={{
+                          left: `${Math.max(5, Math.min(95, flightMetrics.pct))}%`,
+                        }}
+                      >
+                        <span
+                          className={`absolute h-5 w-5 rounded-full blur-[3px] ${
+                            flight.phase === "landed"
+                              ? "bg-emerald-400/35"
+                              : "bg-sky-400/35"
+                          }`}
+                        />
+                        <span
+                          className={`relative flex h-4 w-4 items-center justify-center rounded-full ${
+                            flight.phase === "landed"
+                              ? "bg-emerald-400/20 text-emerald-300"
+                              : "bg-sky-400/20 text-sky-400"
+                          }`}
+                        >
+                          <Plane className="w-2.5 h-2.5 rotate-45 fill-current" />
+                        </span>
+                      </div>
+                    </div>
+
+                    <span className="text-[12px] font-semibold tracking-wide text-zinc-200 shrink-0">
+                      {flight.destCode}
+                    </span>
                   </div>
+
+                  <p className="text-[11.5px] text-zinc-400 truncate">
+                    {flight.objective ||
+                      `${flight.originCity} to ${flight.destCity}`}
+                  </p>
                 </div>
               )}
 
               {/* 2. MY DAY TIMELINE */}
               {blocks.length > 0 && (
-                <div className="pt-2.5 border-t border-white/[0.08] space-y-1.5">
-                  <div className="flex items-center justify-between font-mono text-[10px] uppercase tracking-widest text-zinc-500">
+                <div className="pt-3 border-t border-white/[0.08] space-y-2">
+                  <div className="flex items-center justify-between text-[11px] font-semibold text-zinc-400">
                     <span>My Day</span>
-                    <span>{blocks.length} blocks</span>
+                    <span className="font-normal text-zinc-500 tabular-nums">
+                      {blocks.length} blocks
+                    </span>
                   </div>
                   <div className="space-y-1">
                     {blocks.slice(0, 4).map((b) => (
                       <div
                         key={b.id}
-                        className={`flex items-center justify-between gap-2 rounded-xl px-2.5 py-1.5 text-xs border ${
+                        className={`flex items-center justify-between gap-3 rounded-xl px-2.5 py-1.5 text-[12px] transition-colors ${
                           b.isCurrent
-                            ? "bg-white/[0.09] border-white/[0.22] text-zinc-100"
-                            : "bg-white/[0.025] border-white/[0.06] text-zinc-300"
+                            ? "bg-white/[0.09] text-zinc-100 font-medium"
+                            : "text-zinc-300"
                         }`}
                       >
-                        <span
-                          className={`truncate ${
-                            b.completed ? "line-through text-zinc-500" : ""
-                          }`}
-                        >
-                          {b.isCurrent ? "● " : ""}
-                          {b.title}
+                        <span className="flex items-center gap-2 min-w-0">
+                          <span
+                            className={`h-1.5 w-1.5 rounded-full shrink-0 ${
+                              b.isCurrent
+                                ? "bg-sky-400 shadow-[0_0_8px_rgba(56,189,248,0.8)]"
+                                : b.completed
+                                ? "bg-zinc-600"
+                                : "bg-zinc-500/60"
+                            }`}
+                          />
+                          <span
+                            className={`truncate ${
+                              b.completed ? "line-through text-zinc-500" : ""
+                            }`}
+                          >
+                            {b.title}
+                          </span>
                         </span>
                         <span
-                          className={`font-mono text-[10.5px] shrink-0 ${
+                          className={`text-[11px] tabular-nums shrink-0 ${
                             b.isCurrent ? "text-zinc-200" : "text-zinc-500"
                           }`}
                         >
@@ -711,16 +750,16 @@ function KiteWidgetInner() {
                 </div>
               )}
 
-              {/* 3. INTERACTIVE TODAY TASKS */}
-              <div className="pt-2.5 border-t border-white/[0.08] space-y-1.5">
-                <div className="flex items-center justify-between font-mono text-[10px] uppercase tracking-widest text-zinc-500">
-                  <span>Today&apos;s Tasks</span>
-                  <span>
-                    {tasksDone}/{tasksTotal}
+              {/* 3. APPLE REMINDERS-STYLE TODAY TASKS */}
+              <div className="pt-3 border-t border-white/[0.08] space-y-2">
+                <div className="flex items-center justify-between text-[11px] font-semibold text-zinc-400">
+                  <span>Today</span>
+                  <span className="font-normal text-zinc-500 tabular-nums">
+                    {tasksDone} of {tasksTotal}
                   </span>
                 </div>
                 {tasks.length === 0 ? (
-                  <p className="text-xs text-zinc-500">All clear for today.</p>
+                  <p className="text-[12px] text-zinc-500">All clear today.</p>
                 ) : (
                   <div className="space-y-0.5">
                     {tasks.slice(0, 5).map((taskItem) => {
@@ -735,13 +774,13 @@ function KiteWidgetInner() {
                           onClick={() =>
                             void handleToggleTask(taskItem.id, isDone)
                           }
-                          className="w-full flex items-center gap-2 rounded-lg px-1.5 py-1 text-left text-xs hover:bg-white/[0.06] transition-colors"
+                          className="w-full flex items-center gap-2.5 rounded-xl px-1.5 py-1.5 text-left text-[12.5px] hover:bg-white/[0.06] transition-colors"
                         >
                           <span
-                            className={`flex h-3.5 w-3.5 shrink-0 items-center justify-center rounded border ${
+                            className={`flex h-4 w-4 shrink-0 items-center justify-center rounded-full border transition-colors ${
                               isDone
-                                ? "border-zinc-400 bg-white/[0.16] text-zinc-100"
-                                : "border-white/25 bg-black/25 text-transparent"
+                                ? "border-zinc-300 bg-zinc-300 text-zinc-950"
+                                : "border-white/25 bg-transparent text-transparent"
                             }`}
                           >
                             <Check className="w-2.5 h-2.5" strokeWidth={3} />
@@ -756,7 +795,7 @@ function KiteWidgetInner() {
                             {taskItem.title}
                           </span>
                           {taskItem.courseCode && (
-                            <span className="font-mono text-[9.5px] text-zinc-500 shrink-0">
+                            <span className="text-[10.5px] text-zinc-500 shrink-0">
                               {taskItem.courseCode.slice(0, 10)}
                             </span>
                           )}
@@ -769,26 +808,28 @@ function KiteWidgetInner() {
 
               {/* 4. MY JOURNEY + MY FLO */}
               {(journey || study) && (
-                <div className="pt-2.5 border-t border-white/[0.08] space-y-2">
+                <div className="pt-3 border-t border-white/[0.08] space-y-2.5">
                   {journey && (
-                    <div className="space-y-1">
-                      <div className="flex items-center justify-between font-mono text-[10px] uppercase tracking-widest text-zinc-500">
-                        <span>My Journey</span>
-                        <span>{journey.percentage}%</span>
+                    <div className="space-y-1.5">
+                      <div className="flex items-center justify-between text-[11px] font-semibold text-zinc-400">
+                        <span>Journey</span>
+                        <span className="font-normal text-zinc-400 tabular-nums">
+                          {journey.percentage}%
+                        </span>
                       </div>
-                      <div className="text-xs font-medium text-zinc-200 truncate">
+                      <div className="text-[12.5px] font-medium text-zinc-200 truncate">
                         {journey.activeMilestone?.title || journey.title}
                       </div>
                       {journey.activeMilestone &&
                         journey.activeMilestone.subTotal > 0 && (
-                          <div className="font-mono text-[10px] text-zinc-500">
-                            Sub-journey: {journey.activeMilestone.subDone}/
-                            {journey.activeMilestone.subTotal} reached
+                          <div className="text-[11px] text-zinc-500 tabular-nums">
+                            {journey.activeMilestone.subDone} of{" "}
+                            {journey.activeMilestone.subTotal} sub-milestones
                           </div>
                         )}
-                      <div className="h-[2.5px] w-full rounded-full bg-white/[0.10] overflow-hidden">
+                      <div className="h-[3px] w-full rounded-full bg-white/[0.10] overflow-hidden">
                         <div
-                          className="h-full bg-zinc-300"
+                          className="h-full rounded-full bg-zinc-200/90"
                           style={{ width: `${journey.percentage}%` }}
                         />
                       </div>
@@ -796,11 +837,11 @@ function KiteWidgetInner() {
                   )}
 
                   {study && (
-                    <div className="flex items-center justify-between gap-2 text-[11px] text-zinc-400">
+                    <div className="flex items-center justify-between gap-2 text-[11.5px] text-zinc-400">
                       <span className="truncate">
-                        flo · {study.activeSubtopic || study.title}
+                        {study.activeSubtopic || study.title}
                       </span>
-                      <span className="font-mono font-semibold text-zinc-200 shrink-0">
+                      <span className="font-medium text-zinc-300 tabular-nums shrink-0">
                         {study.percentage}%
                       </span>
                     </div>
@@ -810,19 +851,21 @@ function KiteWidgetInner() {
 
               {/* 5. LIVE CANVAS GRADES */}
               {grades.length > 0 && (
-                <div className="pt-2.5 border-t border-white/[0.08] space-y-1.5">
-                  <div className="flex items-center justify-between font-mono text-[10px] uppercase tracking-widest text-zinc-500">
-                    <span>Canvas Grades</span>
-                    <span>{grades.length} courses</span>
+                <div className="pt-3 border-t border-white/[0.08] space-y-2">
+                  <div className="flex items-center justify-between text-[11px] font-semibold text-zinc-400">
+                    <span>Grades</span>
+                    <span className="font-normal text-zinc-500 tabular-nums">
+                      {grades.length}
+                    </span>
                   </div>
                   <div className="flex flex-wrap gap-1.5">
                     {grades.slice(0, 6).map((g) => (
                       <span
                         key={g.courseCode}
-                        className="rounded-lg border border-white/[0.10] bg-white/[0.04] px-2 py-0.5 font-mono text-[10.5px] text-zinc-300"
+                        className="rounded-full border border-white/[0.10] bg-white/[0.05] px-2.5 py-0.5 text-[11px] tabular-nums text-zinc-300"
                       >
                         {g.courseCode.slice(0, 10)}{" "}
-                        <strong className="text-zinc-100">
+                        <strong className="font-semibold text-zinc-100">
                           {Number(g.score).toFixed(1)}%
                         </strong>
                       </span>
