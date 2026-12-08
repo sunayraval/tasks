@@ -16,6 +16,14 @@ export interface JourneyCheckpoint {
   completed: boolean;
 }
 
+export interface JourneySubMilestone {
+  id: string;
+  title: string;
+  timeframe?: string;
+  description?: string;
+  status: JourneyMilestoneStatus;
+}
+
 export interface JourneyMilestone {
   id: string;
   title: string;
@@ -24,6 +32,7 @@ export interface JourneyMilestone {
   category: JourneyCategory;
   status: JourneyMilestoneStatus;
   checkpoints: JourneyCheckpoint[];
+  subMilestones?: JourneySubMilestone[];
   orderIndex: number;
   createdAt: string;
   completedAt?: string | null;

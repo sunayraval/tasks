@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState } from "react";
+import React, { useEffect, useState } from "react";
 import { motion, AnimatePresence } from "framer-motion";
 import {
   JOURNEY_CATEGORY_META,
@@ -15,6 +15,7 @@ import {
   ChevronDown,
   ChevronUp,
   Flag,
+  GitBranch,
   ListPlus,
   Pencil,
   Plus,
@@ -29,6 +30,7 @@ interface JourneyMilestoneCardProps {
   totalCount: number;
   isHighlighted?: boolean;
   highlightLabel?: string;
+  subJourneyForceState?: { expanded: boolean; nonce: number } | null;
   onCycleStatus: (id: string) => void;
   onSetStatus: (id: string, status: JourneyMilestoneStatus) => void;
   onEdit: (milestone: JourneyMilestone) => void;
@@ -37,6 +39,12 @@ interface JourneyMilestoneCardProps {
   onToggleCheckpoint: (milestoneId: string, checkpointId: string) => void;
   onAddCheckpoint: (milestoneId: string, title: string) => void;
   onDeleteCheckpoint: (milestoneId: string, checkpointId: string) => void;
+  onAddSubMilestone?: (
+    milestoneId: string,
+    payload: { title: string; timeframe?: string; description?: string }
+  ) => void;
+  onCycleSubMilestoneStatus?: (milestoneId: string, subId: string) => void;
+  onDeleteSubMilestone?: (milestoneId: string, subId: string) => void;
   onSendToTasks?: (milestone: JourneyMilestone) => void;
 }
 
@@ -46,6 +54,7 @@ export const JourneyMilestoneCard: React.FC<JourneyMilestoneCardProps> = React.m
   totalCount,
   isHighlighted = false,
   highlightLabel,
+  subJourneyForceState,
   onCycleStatus,
   onEdit,
   onDelete,
@@ -53,6 +62,9 @@ export const JourneyMilestoneCard: React.FC<JourneyMilestoneCardProps> = React.m
   onToggleCheckpoint,
   onAddCheckpoint,
   onDeleteCheckpoint,
+  onAddSubMilestone,
+  onCycleSubMilestoneStatus,
+  onDeleteSubMilestone,
   onSendToTasks,
 }) => {
   const [stepsExpanded, setStepsExpanded] = useState<boolean>(
@@ -60,6 +72,44 @@ export const JourneyMilestoneCard: React.FC<JourneyMilestoneCardProps> = React.m
   );
   const [addingStep, setAddingStep] = useState(false);
   const [newStepText, setNewStepText] = useState("");
+
+  const [subJourneyExpanded, setSubJourneyExpanded] = useState<boolean>(false);
+  const [addingSubMilestone, setAddingSubMilestone] = useState(false);
+  const [newSubTitle, setNewSubTitle] = useState("");
+  const [newSubTimeframe, setNewSubTimeframe] = useState("");
+  const [newSubDesc, setNewSubDesc] = useState("");
+
+  useEffect(() => {
+    if (subJourneyForceState) {
+      setSubJourneyExpanded(subJourneyForceState.expanded);
+    }
+  }, [subJourneyForceState]);
+
+  const subMilestones = milestone.subMilestones || [];
+  const completedSubMilestones = subMilestones.filter(
+    (sm) => sm.status === "completed"
+  ).length;
+  const totalSubMilestones = subMilestones.length;
+  const subPct =
+    totalSubMilestones > 0
+      ? Math.round((completedSubMilestones / totalSubMilestones) * 100)
+      : 0;
+
+  const handleSubmitSubMilestone = (e: React.FormEvent) => {
+    e.preventDefault();
+    const cleaned = newSubTitle.trim();
+    if (!cleaned || !onAddSubMilestone) return;
+    onAddSubMilestone(milestone.id, {
+      title: cleaned,
+      timeframe: newSubTimeframe.trim() || undefined,
+      description: newSubDesc.trim() || undefined,
+    });
+    setNewSubTitle("");
+    setNewSubTimeframe("");
+    setNewSubDesc("");
+    setAddingSubMilestone(false);
+    setSubJourneyExpanded(true);
+  };
 
   const catMeta =
     JOURNEY_CATEGORY_META[milestone.category] || JOURNEY_CATEGORY_META.custom;
@@ -384,8 +434,218 @@ export const JourneyMilestoneCard: React.FC<JourneyMilestoneCardProps> = React.m
           </div>
         )}
 
-        {/* Compact inline "+ Add step" trigger / form */}
-        <div className="mt-2.5 flex items-center justify-between">
+        {/* Collapsible Sub-Journey Milestones Section */}
+        {(totalSubMilestones > 0 || addingSubMilestone) && (
+          <div className="mt-3.5 pt-3 border-t border-white/10">
+            <div className="flex items-center justify-between gap-2 mb-2">
+              <button
+                type="button"
+                onClick={() => setSubJourneyExpanded((v) => !v)}
+                aria-expanded={subJourneyExpanded}
+                className="inline-flex items-center gap-1.5 text-[11px] font-semibold text-white/70 hover:text-white transition-colors"
+              >
+                {subJourneyExpanded ? (
+                  <ChevronUp className="w-3.5 h-3.5 text-primary/80" />
+                ) : (
+                  <ChevronDown className="w-3.5 h-3.5 text-primary/80" />
+                )}
+                <GitBranch className="w-3 h-3 text-primary/80" />
+                <span>
+                  Sub-journey ({completedSubMilestones}/{totalSubMilestones})
+                </span>
+              </button>
+
+              {totalSubMilestones > 0 && (
+                <div className="flex items-center gap-2">
+                  <div className="h-1.5 w-20 rounded-full bg-white/10 overflow-hidden">
+                    <div
+                      className="h-full rounded-full transition-all duration-300"
+                      style={{
+                        width: `${subPct}%`,
+                        backgroundColor:
+                          subPct === 100 ? "#34d399" : "var(--primary)",
+                      }}
+                    />
+                  </div>
+                  <span className="text-[10px] font-mono text-white/55 w-7 text-right">
+                    {subPct}%
+                  </span>
+                </div>
+              )}
+            </div>
+
+            <AnimatePresence initial={false}>
+              {subJourneyExpanded && (
+                <motion.div
+                  initial={{ opacity: 0, height: 0 }}
+                  animate={{ opacity: 1, height: "auto" }}
+                  exit={{ opacity: 0, height: 0 }}
+                  transition={{ duration: 0.22 }}
+                  className="overflow-hidden"
+                >
+                  {totalSubMilestones > 0 && (
+                    <div className="relative ml-2 pl-4 border-l border-white/15 space-y-2 py-1">
+                      {subMilestones.map((sm) => {
+                        const smDone = sm.status === "completed";
+                        const smActive = sm.status === "in_progress";
+                        return (
+                          <div
+                            key={sm.id}
+                            className="group/sub relative flex items-start justify-between gap-2 rounded-xl border border-white/[0.07] bg-white/[0.02] hover:bg-white/[0.045] px-3 py-2 transition-colors"
+                          >
+                            {/* Mini node on the nested spine */}
+                            <button
+                              type="button"
+                              onClick={() =>
+                                onCycleSubMilestoneStatus?.(milestone.id, sm.id)
+                              }
+                              title={
+                                smDone
+                                  ? "Reached — click to reset"
+                                  : smActive
+                                  ? "In Progress — click to mark reached"
+                                  : "Upcoming — click to start"
+                              }
+                              className={`absolute -left-[23px] top-3 flex h-3.5 w-3.5 items-center justify-center rounded-full border transition-all ${
+                                smDone
+                                  ? "border-emerald-400 bg-emerald-400 text-zinc-950"
+                                  : smActive
+                                  ? "border-primary bg-black text-primary ring-2 ring-primary/30"
+                                  : "border-white/30 bg-zinc-950 hover:border-primary/70"
+                              }`}
+                            >
+                              {smDone && (
+                                <Check className="w-2.5 h-2.5" strokeWidth={3.2} />
+                              )}
+                              {smActive && (
+                                <span className="h-1.5 w-1.5 rounded-full bg-primary" />
+                              )}
+                            </button>
+
+                            <div className="min-w-0 flex-1 space-y-0.5">
+                              <div className="flex flex-wrap items-center gap-1.5">
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    onCycleSubMilestoneStatus?.(
+                                      milestone.id,
+                                      sm.id
+                                    )
+                                  }
+                                  className={`text-left text-xs font-semibold leading-snug transition-colors ${
+                                    smDone
+                                      ? "text-white/45 line-through decoration-emerald-400/60"
+                                      : "text-white/90 hover:text-white"
+                                  }`}
+                                >
+                                  {sm.title}
+                                </button>
+                                {sm.timeframe && (
+                                  <span className="rounded-full border border-white/10 bg-black/40 px-2 py-0.5 font-mono text-[10px] text-white/55">
+                                    {sm.timeframe}
+                                  </span>
+                                )}
+                                <span
+                                  className={`text-[9.5px] font-mono uppercase tracking-wider ${
+                                    smDone
+                                      ? "text-emerald-300/80"
+                                      : smActive
+                                      ? "text-primary"
+                                      : "text-white/35"
+                                  }`}
+                                >
+                                  {smDone
+                                    ? "reached"
+                                    : smActive
+                                    ? "active"
+                                    : "upcoming"}
+                                </span>
+                              </div>
+                              {sm.description && (
+                                <p className="text-[11.5px] text-white/55 leading-relaxed">
+                                  {sm.description}
+                                </p>
+                              )}
+                            </div>
+
+                            {onDeleteSubMilestone && (
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  onDeleteSubMilestone(milestone.id, sm.id)
+                                }
+                                title="Delete sub-milestone"
+                                className="opacity-0 group-hover/sub:opacity-100 rounded p-1 text-white/35 hover:text-rose-400 transition-all shrink-0"
+                              >
+                                <X className="w-3 h-3" />
+                              </button>
+                            )}
+                          </div>
+                        );
+                      })}
+                    </div>
+                  )}
+
+                  {addingSubMilestone && (
+                    <form
+                      onSubmit={handleSubmitSubMilestone}
+                      className="mt-2 rounded-xl border border-white/12 bg-black/40 p-2.5 space-y-2"
+                    >
+                      <div className="flex flex-col sm:flex-row gap-2">
+                        <input
+                          type="text"
+                          autoFocus
+                          value={newSubTitle}
+                          onChange={(e) => setNewSubTitle(e.target.value)}
+                          placeholder="Sub-milestone title..."
+                          className="flex-1 rounded-lg border theme-input px-2.5 py-1.5 text-xs placeholder:text-white/35 focus:outline-none"
+                        />
+                        <input
+                          type="text"
+                          value={newSubTimeframe}
+                          onChange={(e) => setNewSubTimeframe(e.target.value)}
+                          placeholder="Timeframe (e.g. Week 2)"
+                          className="sm:w-36 rounded-lg border theme-input px-2.5 py-1.5 text-xs placeholder:text-white/35 focus:outline-none"
+                        />
+                      </div>
+                      <input
+                        type="text"
+                        value={newSubDesc}
+                        onChange={(e) => setNewSubDesc(e.target.value)}
+                        placeholder="Optional short note..."
+                        className="w-full rounded-lg border theme-input px-2.5 py-1.5 text-xs placeholder:text-white/35 focus:outline-none"
+                      />
+                      <div className="flex items-center justify-end gap-1.5">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setAddingSubMilestone(false);
+                            setNewSubTitle("");
+                            setNewSubTimeframe("");
+                            setNewSubDesc("");
+                          }}
+                          className="rounded-lg px-2.5 py-1 text-xs text-white/55 hover:text-white"
+                        >
+                          Cancel
+                        </button>
+                        <button
+                          type="submit"
+                          disabled={!newSubTitle.trim()}
+                          className="rounded-lg bg-primary px-3 py-1 text-xs font-bold text-black hover:brightness-110 disabled:opacity-40"
+                        >
+                          Add sub-milestone
+                        </button>
+                      </div>
+                    </form>
+                  )}
+                </motion.div>
+              )}
+            </AnimatePresence>
+          </div>
+        )}
+
+        {/* Compact inline "+ Add step" & "+ Add sub-milestone" triggers */}
+        <div className="mt-2.5 flex flex-wrap items-center justify-between gap-2">
           {addingStep ? (
             <form
               onSubmit={handleSubmitStep}
@@ -418,17 +678,32 @@ export const JourneyMilestoneCard: React.FC<JourneyMilestoneCardProps> = React.m
               </button>
             </form>
           ) : (
-            <button
-              type="button"
-              onClick={() => {
-                setStepsExpanded(true);
-                setAddingStep(true);
-              }}
-              className="inline-flex items-center gap-1 text-[11px] font-medium text-white/40 hover:text-highlight transition-colors"
-            >
-              <Plus className="w-3 h-3" />
-              <span>Add step</span>
-            </button>
+            <div className="flex items-center gap-3.5">
+              <button
+                type="button"
+                onClick={() => {
+                  setStepsExpanded(true);
+                  setAddingStep(true);
+                }}
+                className="inline-flex items-center gap-1 text-[11px] font-medium text-white/40 hover:text-highlight transition-colors"
+              >
+                <Plus className="w-3 h-3" />
+                <span>Add step</span>
+              </button>
+              {onAddSubMilestone && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setSubJourneyExpanded(true);
+                    setAddingSubMilestone(true);
+                  }}
+                  className="inline-flex items-center gap-1 text-[11px] font-medium text-white/40 hover:text-highlight transition-colors"
+                >
+                  <GitBranch className="w-3 h-3" />
+                  <span>Add sub-milestone</span>
+                </button>
+              )}
+            </div>
           )}
         </div>
       </article>

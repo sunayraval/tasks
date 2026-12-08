@@ -781,6 +781,73 @@ export const MyJourneyView: React.FC<MyJourneyViewProps> = ({
     }));
   };
 
+  const [subJourneyForceState, setSubJourneyForceState] = useState<{
+    expanded: boolean;
+    nonce: number;
+  } | null>(null);
+
+  const handleAddSubMilestone = (
+    milestoneId: string,
+    payload: { title: string; timeframe?: string; description?: string }
+  ) => {
+    const nowISO = new Date().toISOString();
+    updateActiveJourney((curr) => ({
+      ...curr,
+      milestones: curr.milestones.map((m) => {
+        if (m.id !== milestoneId) return m;
+        const nextSubs = [
+          ...(m.subMilestones || []),
+          {
+            id: makeLocalId("sub"),
+            title: payload.title,
+            timeframe: payload.timeframe,
+            description: payload.description,
+            status: "upcoming" as JourneyMilestoneStatus,
+          },
+        ];
+        return { ...m, subMilestones: nextSubs };
+      }),
+      updatedAt: nowISO,
+    }));
+  };
+
+  const handleCycleSubMilestoneStatus = (milestoneId: string, subId: string) => {
+    const nowISO = new Date().toISOString();
+    updateActiveJourney((curr) => ({
+      ...curr,
+      milestones: curr.milestones.map((m) => {
+        if (m.id !== milestoneId) return m;
+        const nextSubs = (m.subMilestones || []).map((sm) => {
+          if (sm.id !== subId) return sm;
+          const nextStatus: JourneyMilestoneStatus =
+            sm.status === "upcoming"
+              ? "in_progress"
+              : sm.status === "in_progress"
+              ? "completed"
+              : "upcoming";
+          return { ...sm, status: nextStatus };
+        });
+        return { ...m, subMilestones: nextSubs };
+      }),
+      updatedAt: nowISO,
+    }));
+  };
+
+  const handleDeleteSubMilestone = (milestoneId: string, subId: string) => {
+    const nowISO = new Date().toISOString();
+    updateActiveJourney((curr) => ({
+      ...curr,
+      milestones: curr.milestones.map((m) => {
+        if (m.id !== milestoneId) return m;
+        return {
+          ...m,
+          subMilestones: (m.subMilestones || []).filter((sm) => sm.id !== subId),
+        };
+      }),
+      updatedAt: nowISO,
+    }));
+  };
+
   // =========================================================================
   // SEQUENTIAL AGENT EXECUTOR — adds/updates milestones one-by-one live!
   // =========================================================================
@@ -1318,12 +1385,33 @@ export const MyJourneyView: React.FC<MyJourneyViewProps> = ({
               ))}
             </div>
 
-            {isExecutingSequence && (
-              <span className="inline-flex items-center gap-1.5 rounded-full border border-primary/45 bg-primary/15 px-3 py-1 text-[11px] font-semibold text-highlight">
-                <Sparkles className="w-3 h-3 animate-pulse text-primary" />
-                Agent is placing milestones sequentially...
-              </span>
-            )}
+            <div className="flex items-center gap-2">
+              {activeJourney.milestones.some(
+                (m) => (m.subMilestones?.length || 0) > 0
+              ) && (
+                <button
+                  type="button"
+                  onClick={() =>
+                    setSubJourneyForceState((prev) => ({
+                      expanded: !(prev?.expanded ?? false),
+                      nonce: (prev?.nonce ?? 0) + 1,
+                    }))
+                  }
+                  className="rounded-full border border-white/12 bg-white/[0.04] hover:bg-white/[0.08] px-3 py-1 text-[11px] font-medium text-white/65 hover:text-white transition-colors"
+                >
+                  {subJourneyForceState?.expanded
+                    ? "Hide sub-journeys"
+                    : "Expand sub-journeys"}
+                </button>
+              )}
+
+              {isExecutingSequence && (
+                <span className="inline-flex items-center gap-1.5 rounded-full border border-primary/45 bg-primary/15 px-3 py-1 text-[11px] font-semibold text-highlight">
+                  <Sparkles className="w-3 h-3 animate-pulse text-primary" />
+                  Agent is placing milestones sequentially...
+                </span>
+              )}
+            </div>
           </div>
         )}
 
@@ -1432,6 +1520,7 @@ export const MyJourneyView: React.FC<MyJourneyViewProps> = ({
                         ? highlightedState.label
                         : undefined
                     }
+                    subJourneyForceState={subJourneyForceState}
                     onCycleStatus={handleCycleStatus}
                     onSetStatus={handleSetStatus}
                     onEdit={(m) => {
@@ -1443,6 +1532,9 @@ export const MyJourneyView: React.FC<MyJourneyViewProps> = ({
                     onToggleCheckpoint={handleToggleCheckpoint}
                     onAddCheckpoint={handleAddCheckpoint}
                     onDeleteCheckpoint={handleDeleteCheckpoint}
+                    onAddSubMilestone={handleAddSubMilestone}
+                    onCycleSubMilestoneStatus={handleCycleSubMilestoneStatus}
+                    onDeleteSubMilestone={handleDeleteSubMilestone}
                     onSendToTasks={onPushMilestoneToTasks}
                   />
                 ))}
