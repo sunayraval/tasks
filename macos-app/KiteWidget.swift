@@ -309,9 +309,30 @@ final class KiteAppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHan
         Task { @MainActor in
             if name == "kiteOpenExternal", let urlStr = body as? String, let url = URL(string: urlStr) {
                 NSWorkspace.shared.open(url)
-            } else if name == "kiteStatus", let text = body as? String {
-                // Keep menu bar strictly a sole Kite icon; show live status on hover tooltip
-                self.statusItem.button?.toolTip = "Kite · \(text.trimmingCharacters(in: .whitespaces))"
+            } else if name == "kiteStatus" {
+                var titleText = ""
+                var tooltipText = "Kite Widget"
+                if let dict = body as? [String: Any] {
+                    titleText = (dict["title"] as? String) ?? ""
+                    tooltipText = (dict["tooltip"] as? String) ?? "Kite Widget"
+                } else if let text = body as? String {
+                    tooltipText = "Kite · \(text.trimmingCharacters(in: .whitespaces))"
+                }
+                if let btn = self.statusItem.button {
+                    btn.toolTip = tooltipText
+                    if titleText.isEmpty {
+                        // Grounded: sole Kite icon only
+                        self.statusItem.length = NSStatusItem.squareLength
+                        btn.imagePosition = .imageOnly
+                        btn.title = ""
+                    } else {
+                        // Active Focus Flight: Kite icon + live flight countdown
+                        self.statusItem.length = NSStatusItem.variableLength
+                        btn.imagePosition = .imageLeading
+                        btn.font = NSFont.monospacedDigitSystemFont(ofSize: 12, weight: .medium)
+                        btn.title = titleText
+                    }
+                }
             } else if name == "kiteResize", let dict = body as? [String: Any] {
                 guard let hNum = dict["height"] as? NSNumber else { return }
                 let newHeight = max(44, min(780, CGFloat(truncating: hNum)))

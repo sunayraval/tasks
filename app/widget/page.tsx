@@ -247,32 +247,45 @@ function KiteWidgetInner() {
     return { remainingSec, pct };
   }, [flight, isFlightActive, nowMs]);
 
-  // Sync compact status string to native macOS Menu Bar (icon is drawn natively in Swift)
-  const menuBarTitle = useMemo(() => {
+  // Sync compact status to native macOS Menu Bar:
+  // - Grounded: empty string -> sole Kite icon
+  // - Airborne / Landed: live flight route + countdown right next to the Kite icon
+  const menuBarPayload = useMemo(() => {
     if (isFlightActive && flight) {
       if (flight.phase === "landed") {
-        return ` ${flight.originCode}→${flight.destCode} LANDED`;
+        return {
+          title: ` ${flight.originCode}→${flight.destCode} LANDED`,
+          tooltip: `Kite Flight · Arrived ${flight.destCity}`,
+        };
       }
-      return ` ${flight.originCode}→${flight.destCode} ${formatMMSS(
-        flightMetrics.remainingSec
-      )}`;
+      const clock = formatMMSS(flightMetrics.remainingSec);
+      return {
+        title: ` ${flight.originCode}→${flight.destCode} ${clock}`,
+        tooltip: `Kite Flight · ${flight.originCode} → ${flight.destCode} (${clock})`,
+      };
     }
     if (data?.tasks) {
-      return ` ${data.tasks.done}/${data.tasks.total}`;
+      return {
+        title: "",
+        tooltip: `Kite · ${data.tasks.done}/${data.tasks.total} tasks today`,
+      };
     }
-    return " Kite";
+    return { title: "", tooltip: "Kite Widget" };
   }, [isFlightActive, flight, flightMetrics.remainingSec, data?.tasks]);
 
   const lastPostedStatusRef = useRef<string>("");
   useEffect(() => {
-    if (lastPostedStatusRef.current === menuBarTitle) return;
-    lastPostedStatusRef.current = menuBarTitle;
+    const serialized = `${menuBarPayload.title}|${menuBarPayload.tooltip}`;
+    if (lastPostedStatusRef.current === serialized) return;
+    lastPostedStatusRef.current = serialized;
     try {
-      window.webkit?.messageHandlers?.kiteStatus?.postMessage(menuBarTitle);
+      window.webkit?.messageHandlers?.kiteStatus?.postMessage(
+        menuBarPayload as unknown as string
+      );
     } catch {
       // Not inside native macOS wrapper
     }
-  }, [menuBarTitle]);
+  }, [menuBarPayload]);
 
   // Notify native macOS window when height changes (collapse / expand / content update)
   useEffect(() => {
