@@ -22,6 +22,7 @@ export interface JourneySubMilestone {
   timeframe?: string;
   description?: string;
   status: JourneyMilestoneStatus;
+  checkpoints?: JourneyCheckpoint[];
 }
 
 export interface JourneyMilestone {

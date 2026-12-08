@@ -45,6 +45,21 @@ interface JourneyMilestoneCardProps {
   ) => void;
   onCycleSubMilestoneStatus?: (milestoneId: string, subId: string) => void;
   onDeleteSubMilestone?: (milestoneId: string, subId: string) => void;
+  onAddSubMilestoneTask?: (
+    milestoneId: string,
+    subId: string,
+    title: string
+  ) => void;
+  onToggleSubMilestoneTask?: (
+    milestoneId: string,
+    subId: string,
+    taskId: string
+  ) => void;
+  onDeleteSubMilestoneTask?: (
+    milestoneId: string,
+    subId: string,
+    taskId: string
+  ) => void;
   onSendToTasks?: (milestone: JourneyMilestone) => void;
 }
 
@@ -65,6 +80,9 @@ export const JourneyMilestoneCard: React.FC<JourneyMilestoneCardProps> = React.m
   onAddSubMilestone,
   onCycleSubMilestoneStatus,
   onDeleteSubMilestone,
+  onAddSubMilestoneTask,
+  onToggleSubMilestoneTask,
+  onDeleteSubMilestoneTask,
   onSendToTasks,
 }) => {
   const [stepsExpanded, setStepsExpanded] = useState<boolean>(
@@ -78,6 +96,10 @@ export const JourneyMilestoneCard: React.FC<JourneyMilestoneCardProps> = React.m
   const [newSubTitle, setNewSubTitle] = useState("");
   const [newSubTimeframe, setNewSubTimeframe] = useState("");
   const [newSubDesc, setNewSubDesc] = useState("");
+  const [addingSubTaskForId, setAddingSubTaskForId] = useState<string | null>(
+    null
+  );
+  const [newSubTaskText, setNewSubTaskText] = useState("");
 
   useEffect(() => {
     if (subJourneyForceState) {
@@ -566,6 +588,148 @@ export const JourneyMilestoneCard: React.FC<JourneyMilestoneCardProps> = React.m
                                   {sm.description}
                                 </p>
                               )}
+
+                              {/* Sub-Milestone Subtasks */}
+                              {(() => {
+                                const subTasks = sm.checkpoints || [];
+                                const subDoneCount = subTasks.filter(
+                                  (st) => st.completed
+                                ).length;
+                                const isAddingHere =
+                                  addingSubTaskForId === sm.id;
+                                return (
+                                  <div className="pt-1.5 space-y-1">
+                                    {subTasks.length > 0 && (
+                                      <ul className="space-y-1">
+                                        {subTasks.map((st) => (
+                                          <li
+                                            key={st.id}
+                                            className="group/subtask flex items-center justify-between gap-2 rounded-md px-1.5 py-0.5 hover:bg-white/[0.04] transition-colors"
+                                          >
+                                            <button
+                                              type="button"
+                                              onClick={() =>
+                                                onToggleSubMilestoneTask?.(
+                                                  milestone.id,
+                                                  sm.id,
+                                                  st.id
+                                                )
+                                              }
+                                              className="flex items-center gap-2 text-left flex-1 min-w-0"
+                                            >
+                                              <span
+                                                className={`flex h-3.5 w-3.5 shrink-0 items-center justify-center rounded border transition-colors ${
+                                                  st.completed
+                                                    ? "border-emerald-400/70 bg-emerald-500/25 text-emerald-300"
+                                                    : "border-white/25 bg-black/30 text-transparent hover:border-primary/60"
+                                                }`}
+                                              >
+                                                <Check
+                                                  className="w-2.5 h-2.5"
+                                                  strokeWidth={3}
+                                                />
+                                              </span>
+                                              <span
+                                                className={`text-[11.5px] leading-snug truncate ${
+                                                  st.completed
+                                                    ? "text-white/40 line-through"
+                                                    : "text-white/80"
+                                                }`}
+                                              >
+                                                {st.title}
+                                              </span>
+                                            </button>
+                                            {onDeleteSubMilestoneTask && (
+                                              <button
+                                                type="button"
+                                                onClick={() =>
+                                                  onDeleteSubMilestoneTask(
+                                                    milestone.id,
+                                                    sm.id,
+                                                    st.id
+                                                  )
+                                                }
+                                                title="Remove subtask"
+                                                className="opacity-0 group-hover/subtask:opacity-100 rounded p-0.5 text-white/30 hover:text-rose-400 transition-all"
+                                              >
+                                                <X className="w-2.5 h-2.5" />
+                                              </button>
+                                            )}
+                                          </li>
+                                        ))}
+                                      </ul>
+                                    )}
+
+                                    {isAddingHere ? (
+                                      <form
+                                        onSubmit={(e) => {
+                                          e.preventDefault();
+                                          const cleaned = newSubTaskText.trim();
+                                          if (!cleaned || !onAddSubMilestoneTask)
+                                            return;
+                                          onAddSubMilestoneTask(
+                                            milestone.id,
+                                            sm.id,
+                                            cleaned
+                                          );
+                                          setNewSubTaskText("");
+                                          setAddingSubTaskForId(null);
+                                        }}
+                                        className="flex items-center gap-1.5 pt-0.5"
+                                      >
+                                        <input
+                                          type="text"
+                                          autoFocus
+                                          value={newSubTaskText}
+                                          onChange={(e) =>
+                                            setNewSubTaskText(e.target.value)
+                                          }
+                                          placeholder="Add subtask..."
+                                          className="flex-1 rounded-md border theme-input px-2 py-1 text-[11px] placeholder:text-white/35 focus:outline-none"
+                                        />
+                                        <button
+                                          type="submit"
+                                          disabled={!newSubTaskText.trim()}
+                                          className="rounded-md bg-primary/25 border border-primary/45 px-2 py-1 text-[10.5px] font-semibold text-highlight hover:bg-primary/35 disabled:opacity-40"
+                                        >
+                                          Add
+                                        </button>
+                                        <button
+                                          type="button"
+                                          onClick={() => {
+                                            setAddingSubTaskForId(null);
+                                            setNewSubTaskText("");
+                                          }}
+                                          className="rounded-md p-1 text-white/40 hover:text-white"
+                                        >
+                                          <X className="w-3 h-3" />
+                                        </button>
+                                      </form>
+                                    ) : (
+                                      onAddSubMilestoneTask && (
+                                        <div className="flex items-center gap-2">
+                                          <button
+                                            type="button"
+                                            onClick={() => {
+                                              setAddingSubTaskForId(sm.id);
+                                              setNewSubTaskText("");
+                                            }}
+                                            className="inline-flex items-center gap-1 text-[10.5px] text-white/35 hover:text-highlight transition-colors"
+                                          >
+                                            <Plus className="w-2.5 h-2.5" />
+                                            <span>Add subtask</span>
+                                          </button>
+                                          {subTasks.length > 0 && (
+                                            <span className="font-mono text-[10px] text-white/35">
+                                              ({subDoneCount}/{subTasks.length})
+                                            </span>
+                                          )}
+                                        </div>
+                                      )
+                                    )}
+                                  </div>
+                                );
+                              })()}
                             </div>
 
                             {onDeleteSubMilestone && (

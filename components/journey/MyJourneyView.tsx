@@ -848,6 +848,91 @@ export const MyJourneyView: React.FC<MyJourneyViewProps> = ({
     }));
   };
 
+  const handleAddSubMilestoneTask = (
+    milestoneId: string,
+    subId: string,
+    title: string
+  ) => {
+    const nowISO = new Date().toISOString();
+    updateActiveJourney((curr) => ({
+      ...curr,
+      milestones: curr.milestones.map((m) => {
+        if (m.id !== milestoneId) return m;
+        return {
+          ...m,
+          subMilestones: (m.subMilestones || []).map((sm) => {
+            if (sm.id !== subId) return sm;
+            const nextTasks = [
+              ...(sm.checkpoints || []),
+              { id: makeLocalId("subcp"), title, completed: false },
+            ];
+            return { ...sm, checkpoints: nextTasks };
+          }),
+        };
+      }),
+      updatedAt: nowISO,
+    }));
+  };
+
+  const handleToggleSubMilestoneTask = (
+    milestoneId: string,
+    subId: string,
+    taskId: string
+  ) => {
+    const nowISO = new Date().toISOString();
+    updateActiveJourney((curr) => ({
+      ...curr,
+      milestones: curr.milestones.map((m) => {
+        if (m.id !== milestoneId) return m;
+        return {
+          ...m,
+          subMilestones: (m.subMilestones || []).map((sm) => {
+            if (sm.id !== subId) return sm;
+            const nextTasks = (sm.checkpoints || []).map((cp) =>
+              cp.id === taskId ? { ...cp, completed: !cp.completed } : cp
+            );
+            const doneCount = nextTasks.filter((cp) => cp.completed).length;
+            const nextStatus: JourneyMilestoneStatus =
+              nextTasks.length > 0 && doneCount === nextTasks.length
+                ? "completed"
+                : doneCount > 0
+                ? "in_progress"
+                : "upcoming";
+            return { ...sm, checkpoints: nextTasks, status: nextStatus };
+          }),
+        };
+      }),
+      updatedAt: nowISO,
+    }));
+  };
+
+  const handleDeleteSubMilestoneTask = (
+    milestoneId: string,
+    subId: string,
+    taskId: string
+  ) => {
+    const nowISO = new Date().toISOString();
+    updateActiveJourney((curr) => ({
+      ...curr,
+      milestones: curr.milestones.map((m) => {
+        if (m.id !== milestoneId) return m;
+        return {
+          ...m,
+          subMilestones: (m.subMilestones || []).map((sm) => {
+            if (sm.id !== subId) return sm;
+            return {
+              ...sm,
+              checkpoints: (sm.checkpoints || []).filter(
+                (cp) => cp.id !== taskId
+              ),
+            };
+          }),
+        };
+      }),
+      updatedAt: nowISO,
+    }));
+  };
+
   // =========================================================================
   // SEQUENTIAL AGENT EXECUTOR — adds/updates milestones one-by-one live!
   // =========================================================================
@@ -1535,6 +1620,9 @@ export const MyJourneyView: React.FC<MyJourneyViewProps> = ({
                     onAddSubMilestone={handleAddSubMilestone}
                     onCycleSubMilestoneStatus={handleCycleSubMilestoneStatus}
                     onDeleteSubMilestone={handleDeleteSubMilestone}
+                    onAddSubMilestoneTask={handleAddSubMilestoneTask}
+                    onToggleSubMilestoneTask={handleToggleSubMilestoneTask}
+                    onDeleteSubMilestoneTask={handleDeleteSubMilestoneTask}
                     onSendToTasks={onPushMilestoneToTasks}
                   />
                 ))}
