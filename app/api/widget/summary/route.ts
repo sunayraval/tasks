@@ -23,11 +23,7 @@ const CORS_HEADERS = {
 
 function getSupabaseAdmin() {
   const supabaseUrl = (process.env.NEXT_PUBLIC_SUPABASE_URL || "").trim();
-  const serviceKey = (
-    process.env.SUPABASE_SERVICE_ROLE_KEY ||
-    process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY ||
-    ""
-  ).trim();
+  const serviceKey = (process.env.SUPABASE_SERVICE_ROLE_KEY || "").trim();
   if (!supabaseUrl || !serviceKey) return null;
   return createClient(supabaseUrl, serviceKey, {
     auth: { persistSession: false, autoRefreshToken: false },
@@ -39,7 +35,7 @@ async function findProfileByToken(token: string) {
   if (!admin) {
     return {
       error:
-        "Supabase environment variables (NEXT_PUBLIC_SUPABASE_URL / SUPABASE_SERVICE_ROLE_KEY) are not configured on the server.",
+        "Missing SUPABASE_SERVICE_ROLE_KEY in Vercel/server environment variables. Add it so the macOS widget can read your Kite workspace.",
       status: 500,
     };
   }

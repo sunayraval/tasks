@@ -1,7 +1,7 @@
 import { React, styled } from "uebersicht";
 import { KITE_URL, KITE_TOKEN } from "./config.js";
 
-const API_BASE = `${KITE_URL.replace(/\/+$/, "")}/api/widget/summary`;
+const API_BASE = KITE_URL.replace(/\/+$/, "") + "/api/widget/summary";
 
 export const refreshFrequency = 15000;
 
@@ -18,10 +18,10 @@ export const className = `
 `;
 
 const Shell = styled("div")`
-  background: rgba(11, 13, 18, 0.82);
+  background: rgba(11, 13, 18, 0.84);
   backdrop-filter: blur(28px) saturate(160%);
   -webkit-backdrop-filter: blur(28px) saturate(160%);
-  border: 1px solid rgba(255, 255, 255, 0.11);
+  border: 1px solid rgba(255, 255, 255, 0.12);
   border-radius: 20px;
   padding: 14px 15px;
   box-shadow: 0 24px 60px -16px rgba(0, 0, 0, 0.72),
@@ -32,7 +32,7 @@ const Shell = styled("div")`
 `;
 
 const CollapsedPill = styled("div")`
-  background: rgba(11, 13, 18, 0.86);
+  background: rgba(11, 13, 18, 0.88);
   backdrop-filter: blur(24px);
   -webkit-backdrop-filter: blur(24px);
   border: 1px solid rgba(255, 255, 255, 0.12);
@@ -74,9 +74,10 @@ function formatMMSS(totalSec) {
 }
 
 function format12h(hhmm) {
-  if (!hhmm || !hhmm.includes(":")) return hhmm || "";
-  const [hStr, mStr] = hhmm.split(":");
-  const h = Number(hStr);
+  if (!hhmm || hhmm.indexOf(":") === -1) return hhmm || "";
+  const parts = hhmm.split(":");
+  const h = Number(parts[0]);
+  const mStr = parts[1];
   const ampm = h >= 12 ? "p" : "a";
   const h12 = h % 12 === 0 ? 12 : h % 12;
   return `${h12}:${mStr}${ampm}`;
@@ -87,19 +88,24 @@ const KiteDesktopSuite = ({ data }) => {
   const [nowMs, setNowMs] = React.useState(() => Date.now());
   const [optimisticDone, setOptimisticDone] = React.useState({});
 
-  const flight = data?.flight || null;
+  const flight = data && data.flight ? data.flight : null;
   const isFlightActive =
     flight && (flight.phase === "airborne" || flight.phase === "landed");
+  const flightPhase = flight ? flight.phase : "";
+  const flightPaused = flight ? Boolean(flight.isPaused) : false;
+  const flightDeadlineMs = flight ? flight.deadlineMs : 0;
 
   // 1-second live countdown ticker when a Focus Flight is airborne
   React.useEffect(() => {
-    if (!flight || flight.phase !== "airborne" || flight.isPaused) return;
+    if (!flight || flightPhase !== "airborne" || flightPaused) return;
     const id = setInterval(() => setNowMs(Date.now()), 1000);
     return () => clearInterval(id);
-  }, [flight?.phase, flight?.isPaused, flight?.deadlineMs]);
+  }, [flightPhase, flightPaused, flightDeadlineMs]);
 
   const handleToggleTask = async (taskId, currentDone) => {
-    setOptimisticDone((prev) => ({ ...prev, [taskId]: !currentDone }));
+    setOptimisticDone((prev) =>
+      Object.assign({}, prev, { [taskId]: !currentDone })
+    );
     try {
       await fetch(API_BASE, {
         method: "POST",
@@ -110,9 +116,10 @@ const KiteDesktopSuite = ({ data }) => {
           taskId,
         }),
       });
-    } catch {
-      // Revert on failure
-      setOptimisticDone((prev) => ({ ...prev, [taskId]: currentDone }));
+    } catch (e) {
+      setOptimisticDone((prev) =>
+        Object.assign({}, prev, { [taskId]: currentDone })
+      );
     }
   };
 
@@ -131,15 +138,14 @@ const KiteDesktopSuite = ({ data }) => {
           </span>
           <span style={{ fontSize: 10, color: "#fca5a5" }}>Not connected</span>
         </div>
-        <div style={{ fontSize: 11.5, color: "rgba(255,255,255,0.6)", lineHeight: 1.5 }}>
-          {data?.error ||
+        <div style={{ fontSize: 11.5, color: "rgba(255,255,255,0.65)", lineHeight: 1.5 }}>
+          {(data && data.error) ||
             "Generate a widget token in Kite → Settings → Canvas & Calendars, then run macos-widgets/install.sh."}
         </div>
       </Shell>
     );
   }
 
-  // Compute live flight metrics
   let flightRemainingSec = 0;
   let flightPct = 0;
   if (isFlightActive) {
@@ -152,12 +158,17 @@ const KiteDesktopSuite = ({ data }) => {
         : Math.max(0, (flight.deadlineMs || 0) - nowMs);
       flightRemainingSec = Math.ceil(remMs / 1000);
       const totalMs = Math.max(1, (flight.totalSeconds || 1500) * 1000);
-      flightPct = Math.min(100, Math.max(2, Math.round(((totalMs - remMs) / totalMs) * 100)));
+      flightPct = Math.min(
+        100,
+        Math.max(2, Math.round(((totalMs - remMs) / totalMs) * 100))
+      );
     }
   }
 
-  const tasks = data.tasks?.items || [];
-  const blocks = data.myDay?.blocks || [];
+  const tasks = data.tasks && data.tasks.items ? data.tasks.items : [];
+  const tasksDone = data.tasks ? data.tasks.done || 0 : 0;
+  const tasksTotal = data.tasks ? data.tasks.total || 0 : 0;
+  const blocks = data.myDay && data.myDay.blocks ? data.myDay.blocks : [];
   const grades = data.grades || [];
   const journey = data.journey || null;
   const study = data.study || null;
@@ -187,7 +198,7 @@ const KiteDesktopSuite = ({ data }) => {
           </span>
         ) : (
           <span style={{ color: "rgba(255,255,255,0.65)", fontSize: 11.5 }}>
-            {data.tasks?.done || 0}/{data.tasks?.total || 0} today
+            {tasksDone}/{tasksTotal} today
           </span>
         )}
         <button
@@ -212,7 +223,6 @@ const KiteDesktopSuite = ({ data }) => {
     );
   }
 
-  // Compute plane position along quadratic SVG arc
   const t = flightPct / 100;
   const px = (1 - t) * (1 - t) * 16 + 2 * (1 - t) * t * 150 + t * t * 284;
   const py = (1 - t) * (1 - t) * 34 + 2 * (1 - t) * t * 4 + t * t * 34;
@@ -281,7 +291,7 @@ const KiteDesktopSuite = ({ data }) => {
         </button>
       </div>
 
-      {/* 1. LIVE FOCUS FLIGHT HUD (shows automatically when airborne or landed) */}
+      {/* 1. LIVE FOCUS FLIGHT HUD */}
       {isFlightActive && (
         <div
           style={{
@@ -331,7 +341,6 @@ const KiteDesktopSuite = ({ data }) => {
             </span>
           </div>
 
-          {/* Animated SVG Flight Arc */}
           <svg
             viewBox="0 0 300 44"
             style={{ width: "100%", height: 36, overflow: "visible" }}
@@ -408,7 +417,7 @@ const KiteDesktopSuite = ({ data }) => {
                     overflow: "hidden",
                     textOverflow: "ellipsis",
                     whiteSpace: "nowrap",
-                    color: b.completed ? "rgba(255,255,255,0.4)" : "#f4f4f5",
+                    color: b.completed ? "rgba(255,255,255,0.4)" : "#f4f4e7",
                     textDecoration: b.completed ? "line-through" : "none",
                   }}
                 >
@@ -436,7 +445,7 @@ const KiteDesktopSuite = ({ data }) => {
         <SectionLabel>
           <span>Today&apos;s Tasks</span>
           <span>
-            {data.tasks?.done || 0}/{data.tasks?.total || 0}
+            {tasksDone}/{tasksTotal}
           </span>
         </SectionLabel>
         {tasks.length === 0 ? (
@@ -445,15 +454,15 @@ const KiteDesktopSuite = ({ data }) => {
           </div>
         ) : (
           <div style={{ display: "flex", flexDirection: "column", gap: 4 }}>
-            {tasks.slice(0, 5).map((t) => {
+            {tasks.slice(0, 5).map((taskItem) => {
               const isDone =
-                optimisticDone[t.id] !== undefined
-                  ? optimisticDone[t.id]
-                  : t.done;
+                optimisticDone[taskItem.id] !== undefined
+                  ? optimisticDone[taskItem.id]
+                  : taskItem.done;
               return (
                 <button
-                  key={t.id}
-                  onClick={() => handleToggleTask(t.id, isDone)}
+                  key={taskItem.id}
+                  onClick={() => handleToggleTask(taskItem.id, isDone)}
                   style={{
                     display: "flex",
                     alignItems: "center",
@@ -498,9 +507,9 @@ const KiteDesktopSuite = ({ data }) => {
                       textDecoration: isDone ? "line-through" : "none",
                     }}
                   >
-                    {t.title}
+                    {taskItem.title}
                   </span>
-                  {t.courseCode && (
+                  {taskItem.courseCode && (
                     <span
                       style={{
                         fontSize: 9.5,
@@ -509,7 +518,7 @@ const KiteDesktopSuite = ({ data }) => {
                         flexShrink: 0,
                       }}
                     >
-                      {t.courseCode.slice(0, 10)}
+                      {taskItem.courseCode.slice(0, 10)}
                     </span>
                   )}
                 </button>
@@ -529,7 +538,8 @@ const KiteDesktopSuite = ({ data }) => {
                 <span>{journey.percentage}%</span>
               </SectionLabel>
               <div style={{ fontSize: 11.5, color: "#e4e4e7", fontWeight: 500 }}>
-                {journey.activeMilestone?.title || journey.title}
+                {(journey.activeMilestone && journey.activeMilestone.title) ||
+                  journey.title}
               </div>
               {journey.activeMilestone &&
                 journey.activeMilestone.subTotal > 0 && (
@@ -644,7 +654,7 @@ export const render = ({ output, error }) => {
   let parsed = null;
   try {
     parsed = output ? JSON.parse(output) : null;
-  } catch {
+  } catch (e) {
     parsed = { error: "Waiting for Kite API response..." };
   }
   return <KiteDesktopSuite data={parsed} />;
