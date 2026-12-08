@@ -1,15 +1,18 @@
 "use client";
 
-import React from "react";
+import React, { useState } from "react";
 import { useSpotify } from "@/components/player/SpotifyProvider";
+import { useFocusFlight } from "@/components/myview/FocusFlightProvider";
 import { WorkspaceTab } from "@/types/taskit";
 import {
   Disc3,
   Maximize2,
   Mic,
   MicOff,
+  Minus,
   Pause,
   Play,
+  Plus,
   SkipBack,
   SkipForward,
   ThumbsDown,
@@ -41,11 +44,50 @@ export const MiniPlayerBar: React.FC<MiniPlayerBarProps> = React.memo(
       dislikeAndBlockTrack,
     } = useSpotify();
 
+    const { phase } = useFocusFlight();
+    const [collapsed, setCollapsed] = useState(false);
+
     const isLiked = Boolean(playback.track?.id && likedTrackIds[playback.track.id]);
 
-    // Hide when my view overlay is open, on the full my player tab, or disconnected with nothing active
+    // Hide when my view overlay is open, on the full my player tab, disconnected, or when combined inside InFlightStudyWidget
     if (!isConnected || activeTab === "player" || isMyViewOpen) return null;
+    if (phase !== "preflight") return null;
     if (!playback.track && !handsFreeEnabled) return null;
+
+    if (collapsed) {
+      return (
+        <div className="fixed bottom-4 right-4 z-40 inline-flex items-center gap-2 rounded-full border border-white/15 theme-panel px-3 py-2 text-xs text-white shadow-2xl max-w-[calc(100vw-2rem)]">
+          <button
+            type="button"
+            onClick={togglePlayPause}
+            className="flex h-6 w-6 items-center justify-center rounded-full bg-primary text-black hover:brightness-110 transition-all shrink-0"
+            aria-label={playback.isPlaying ? "Pause" : "Play"}
+          >
+            {playback.isPlaying ? (
+              <Pause className="w-3 h-3 fill-current" />
+            ) : (
+              <Play className="w-3 h-3 fill-current ml-0.5" />
+            )}
+          </button>
+          <button
+            type="button"
+            onClick={onOpenPlayer}
+            className="text-xs font-medium text-white/90 hover:text-white truncate max-w-[140px]"
+          >
+            {playback.track?.name || "kite player"}
+          </button>
+          <button
+            type="button"
+            onClick={() => setCollapsed(false)}
+            className="rounded-full bg-white/[0.08] hover:bg-white/[0.16] p-1 text-white/75 hover:text-white transition-colors shrink-0"
+            title="Expand player (+)"
+            aria-label="Expand player"
+          >
+            <Plus className="w-3 h-3" />
+          </button>
+        </div>
+      );
+    }
 
     return (
       <div className="fixed bottom-4 right-4 z-40 max-w-[calc(100vw-2rem)] sm:max-w-md rounded-2xl border border-white/15 theme-panel px-3.5 py-2.5 shadow-2xl flex items-center gap-3">
@@ -180,6 +222,16 @@ export const MiniPlayerBar: React.FC<MiniPlayerBarProps> = React.memo(
               <Maximize2 className="w-3.5 h-3.5" />
             </button>
           )}
+
+          <button
+            type="button"
+            onClick={() => setCollapsed(true)}
+            className="rounded-xl p-1.5 border border-white/10 bg-white/[0.04] hover:bg-white/10 text-white/60 hover:text-white transition-colors"
+            title="Reduce player (-)"
+            aria-label="Reduce player"
+          >
+            <Minus className="w-3.5 h-3.5" />
+          </button>
         </div>
       </div>
     );

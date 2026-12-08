@@ -2928,6 +2928,7 @@ export default function KiteWorkspacePage() {
               tasks={visibleBoardTasks}
               workspaceConfig={workspaceConfig}
               onOpenFullscreenFlight={() => setMyViewOpen(true)}
+              onOpenPlayer={handleOpenPlayerTab}
               onSelectTab={setActiveTab}
               onCompleteTask={(task) => {
                 handleUpdateTask(task.id, {
