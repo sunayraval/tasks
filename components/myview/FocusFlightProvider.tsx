@@ -398,113 +398,13 @@ export const FocusFlightProvider: React.FC<{
   const onShowToastRef = useRef(onShowToast);
   onShowToastRef.current = onShowToast;
 
-  const audioCtxRef = useRef<AudioContext | null>(null);
-  const cabinGainRef = useRef<GainNode | null>(null);
-  const cabinSourceRef = useRef<AudioBufferSourceNode | null>(null);
-
   useEffect(() => {
     setFlightLog(readFlightLog());
   }, []);
 
-  const stopCabinNoise = useCallback(() => {
-    const ctx = audioCtxRef.current;
-    const gain = cabinGainRef.current;
-    const src = cabinSourceRef.current;
-    if (ctx && gain) {
-      try {
-        gain.gain.cancelScheduledValues(ctx.currentTime);
-        gain.gain.setValueAtTime(gain.gain.value, ctx.currentTime);
-        gain.gain.linearRampToValueAtTime(0.0001, ctx.currentTime + 0.25);
-      } catch {
-        // ignore
-      }
-    }
-    window.setTimeout(() => {
-      try {
-        src?.stop();
-      } catch {
-        // ignore
-      }
-      try {
-        void ctx?.close().catch(() => {});
-      } catch {
-        // ignore
-      }
-    }, 280);
-    audioCtxRef.current = null;
-    cabinGainRef.current = null;
-    cabinSourceRef.current = null;
-  }, []);
-
-  const startCabinNoise = useCallback(() => {
-    if (typeof window === "undefined") return;
-    stopCabinNoise();
-    try {
-      const AudioCtx =
-        window.AudioContext ||
-        (window as unknown as { webkitAudioContext?: typeof AudioContext })
-          .webkitAudioContext;
-      if (!AudioCtx) return;
-      const ctx = new AudioCtx();
-      const sampleRate = ctx.sampleRate;
-      const bufferLength = sampleRate * 3;
-      const buffer = ctx.createBuffer(1, bufferLength, sampleRate);
-      const channel = buffer.getChannelData(0);
-
-      let lastOut = 0;
-      for (let i = 0; i < bufferLength; i++) {
-        const white = Math.random() * 2 - 1;
-        lastOut = (lastOut + 0.025 * white) / 1.025;
-        channel[i] = lastOut * 2.6 + white * 0.06;
-      }
-
-      const source = ctx.createBufferSource();
-      source.buffer = buffer;
-      source.loop = true;
-
-      const lowpass = ctx.createBiquadFilter();
-      lowpass.type = "lowpass";
-      lowpass.frequency.setValueAtTime(340, ctx.currentTime);
-
-      const highpass = ctx.createBiquadFilter();
-      highpass.type = "highpass";
-      highpass.frequency.setValueAtTime(55, ctx.currentTime);
-
-      const gain = ctx.createGain();
-      gain.gain.setValueAtTime(0.0001, ctx.currentTime);
-      gain.gain.linearRampToValueAtTime(0.055, ctx.currentTime + 0.45);
-
-      source.connect(highpass);
-      highpass.connect(lowpass);
-      lowpass.connect(gain);
-      gain.connect(ctx.destination);
-      source.start();
-
-      audioCtxRef.current = ctx;
-      cabinGainRef.current = gain;
-      cabinSourceRef.current = source;
-    } catch {
-      setCabinAudioOn(false);
-    }
-  }, [stopCabinNoise]);
-
   const toggleCabinAudio = useCallback(() => {
-    setCabinAudioOn((prev) => {
-      const next = !prev;
-      if (next) {
-        startCabinNoise();
-      } else {
-        stopCabinNoise();
-      }
-      return next;
-    });
-  }, [startCabinNoise, stopCabinNoise]);
-
-  useEffect(() => {
-    return () => {
-      stopCabinNoise();
-    };
-  }, [stopCabinNoise]);
+    setCabinAudioOn((prev) => !prev);
+  }, []);
 
   const origin = useMemo(() => findAirport(originCode), [originCode]);
   const destination = useMemo(() => findAirport(destCode), [destCode]);
@@ -816,6 +716,16 @@ export const FocusFlightProvider: React.FC<{
   return (
     <FocusFlightContext.Provider value={value}>
       {children}
+      {cabinAudioOn && (
+        <iframe
+          title="Focus Flight Cabin Ambience"
+          src="https://www.youtube.com/embed/_NL7Pk9EqDg?autoplay=1&loop=1&playlist=_NL7Pk9EqDg&controls=0&playsinline=1&rel=0&modestbranding=1"
+          allow="autoplay; encrypted-media"
+          aria-hidden="true"
+          tabIndex={-1}
+          className="pointer-events-none fixed -left-[9999px] top-0 h-px w-px opacity-0"
+        />
+      )}
     </FocusFlightContext.Provider>
   );
 };
