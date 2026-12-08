@@ -1,0 +1,255 @@
+import Cocoa
+import WebKit
+
+final class HUDPanel: NSPanel {
+    override var canBecomeKey: Bool { true }
+    override var canBecomeMain: Bool { false }
+}
+
+@MainActor
+final class KiteAppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHandler {
+    private var statusItem: NSStatusItem!
+    private var panel: HUDPanel!
+    private var webView: WKWebView!
+    private var statusMenu: NSMenu!
+    private var desktopModeItem: NSMenuItem!
+    private var floatingModeItem: NSMenuItem!
+
+    private var kiteOrigin: String = "https://kite.sunayraval.com"
+    private var kiteToken: String = ""
+    private var isFloatingMode: Bool = false
+
+    func applicationDidFinishLaunching(_ notification: Notification) {
+        NSApp.setActivationPolicy(.accessory)
+        loadConfig()
+        setupStatusBar()
+        setupPanel()
+        setupSleepObservers()
+    }
+
+    private func loadConfig() {
+        let defaults = UserDefaults.standard
+        if let savedOrigin = defaults.string(forKey: "kiteOrigin"), !savedOrigin.isEmpty {
+            kiteOrigin = savedOrigin
+        }
+        if let savedToken = defaults.string(forKey: "kiteToken") {
+            kiteToken = savedToken
+        }
+        isFloatingMode = defaults.bool(forKey: "kiteFloatingMode")
+
+        // Allow CLI arguments or config.json inside bundle Resources to override
+        if let resPath = Bundle.main.resourcePath {
+            let cfgPath = (resPath as NSString).appendingPathComponent("config.json")
+            if let data = try? Data(contentsOf: URL(fileURLWithPath: cfgPath)),
+               let json = try? JSONSerialization.jsonObject(with: data) as? [String: String] {
+                if let url = json["origin"], !url.isEmpty {
+                    kiteOrigin = url
+                    defaults.set(url, forKey: "kiteOrigin")
+                }
+                if let tok = json["token"], !tok.isEmpty {
+                    kiteToken = tok
+                    defaults.set(tok, forKey: "kiteToken")
+                }
+            }
+        }
+    }
+
+    private func widgetURL() -> URL {
+        let base = kiteOrigin.trimmingCharacters(in: CharacterSet(charactersIn: "/"))
+        var urlStr = "\(base)/widget?transparent=1"
+        if !kiteToken.isEmpty {
+            let encoded = kiteToken.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? kiteToken
+            urlStr += "&token=\(encoded)"
+        }
+        return URL(string: urlStr) ?? URL(string: "https://kite.sunayraval.com/widget?transparent=1")!
+    }
+
+    private func setupStatusBar() {
+        statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
+        if let btn = statusItem.button {
+            btn.title = "✦ Kite"
+            btn.font = NSFont.monospacedDigitSystemFont(ofSize: 12, weight: .medium)
+            btn.target = self
+            btn.action = #selector(handleStatusBarClick(_:))
+            btn.sendAction(on: [.leftMouseUp, .rightMouseUp])
+        }
+
+        statusMenu = NSMenu()
+
+        let toggleItem = NSMenuItem(title: "Show / Hide Widget", action: #selector(togglePanelVisibility), keyEquivalent: "k")
+        toggleItem.target = self
+        statusMenu.addItem(toggleItem)
+
+        statusMenu.addItem(NSMenuItem.separator())
+
+        desktopModeItem = NSMenuItem(title: "Pin to Desktop (Wallpaper Level)", action: #selector(setDesktopMode), keyEquivalent: "")
+        desktopModeItem.target = self
+        desktopModeItem.state = isFloatingMode ? .off : .on
+        statusMenu.addItem(desktopModeItem)
+
+        floatingModeItem = NSMenuItem(title: "Float Above All Apps (HUD)", action: #selector(setFloatingMode), keyEquivalent: "")
+        floatingModeItem.target = self
+        floatingModeItem.state = isFloatingMode ? .on : .off
+        statusMenu.addItem(floatingModeItem)
+
+        statusMenu.addItem(NSMenuItem.separator())
+
+        let reloadItem = NSMenuItem(title: "Reload Widget", action: #selector(reloadWidget), keyEquivalent: "r")
+        reloadItem.target = self
+        statusMenu.addItem(reloadItem)
+
+        let openWebItem = NSMenuItem(title: "Open Full Kite Workspace", action: #selector(openFullKite), keyEquivalent: "o")
+        openWebItem.target = self
+        statusMenu.addItem(openWebItem)
+
+        statusMenu.addItem(NSMenuItem.separator())
+
+        let quitItem = NSMenuItem(title: "Quit Kite Widget", action: #selector(quitApp), keyEquivalent: "q")
+        quitItem.target = self
+        statusMenu.addItem(quitItem)
+    }
+
+    private func setupPanel() {
+        let screenFrame = NSScreen.main?.visibleFrame ?? NSRect(x: 0, y: 0, width: 1440, height: 900)
+        let initWidth: CGFloat = 356
+        let initHeight: CGFloat = 460
+        let initX = screenFrame.maxX - initWidth - 20
+        let initY = screenFrame.maxY - initHeight - 16
+
+        let frame = NSRect(x: initX, y: initY, width: initWidth, height: initHeight)
+        panel = HUDPanel(
+            contentRect: frame,
+            styleMask: [.borderless, .nonactivatingPanel],
+            backing: .buffered,
+            defer: false
+        )
+        panel.isOpaque = false
+        panel.backgroundColor = .clear
+        panel.hasShadow = false
+        panel.isMovableByWindowBackground = true
+        panel.hidesOnDeactivate = false
+        panel.collectionBehavior = [.canJoinAllSpaces, .stationary, .ignoresCycle]
+        applyWindowLevel()
+
+        let contentController = WKUserContentController()
+        contentController.add(self, name: "kiteStatus")
+        contentController.add(self, name: "kiteResize")
+
+        let config = WKWebViewConfiguration()
+        config.userContentController = contentController
+        config.websiteDataStore = .default()
+        config.suppressesIncrementalRendering = false
+
+        webView = WKWebView(frame: panel.contentView!.bounds, configuration: config)
+        webView.autoresizingMask = [.width, .height]
+        webView.setValue(false, forKey: "drawsBackground")
+
+        panel.contentView?.addSubview(webView)
+        webView.load(URLRequest(url: widgetURL()))
+        panel.orderFrontRegardless()
+    }
+
+    private func applyWindowLevel() {
+        guard panel != nil else { return }
+        if isFloatingMode {
+            panel.level = .floating
+        } else {
+            let desktopLevel = Int(CGWindowLevelForKey(.desktopIconWindow)) + 1
+            panel.level = NSWindow.Level(rawValue: desktopLevel)
+        }
+        desktopModeItem?.state = isFloatingMode ? .off : .on
+        floatingModeItem?.state = isFloatingMode ? .on : .off
+        UserDefaults.standard.set(isFloatingMode, forKey: "kiteFloatingMode")
+    }
+
+    private func setupSleepObservers() {
+        let ws = NSWorkspace.shared.notificationCenter
+        ws.addObserver(
+            forName: NSWorkspace.screensDidWakeNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            Task { @MainActor in
+                self?.webView?.evaluateJavaScript("document.dispatchEvent(new Event('visibilitychange'))", completionHandler: nil)
+            }
+        }
+    }
+
+    @objc private func handleStatusBarClick(_ sender: NSStatusBarButton) {
+        guard let event = NSApp.currentEvent else {
+            togglePanelVisibility()
+            return
+        }
+        if event.type == .rightMouseUp || event.modifierFlags.contains(.control) || event.modifierFlags.contains(.option) {
+            statusItem.menu = statusMenu
+            statusItem.button?.performClick(nil)
+            statusItem.menu = nil
+        } else {
+            statusItem.menu = statusMenu
+            statusItem.button?.performClick(nil)
+            statusItem.menu = nil
+        }
+    }
+
+    @objc private func togglePanelVisibility() {
+        if panel.isVisible {
+            panel.orderOut(nil)
+        } else {
+            panel.orderFrontRegardless()
+        }
+    }
+
+    @objc private func setDesktopMode() {
+        isFloatingMode = false
+        applyWindowLevel()
+        panel.orderFrontRegardless()
+    }
+
+    @objc private func setFloatingMode() {
+        isFloatingMode = true
+        applyWindowLevel()
+        panel.orderFrontRegardless()
+    }
+
+    @objc private func reloadWidget() {
+        webView.load(URLRequest(url: widgetURL()))
+    }
+
+    @objc private func openFullKite() {
+        if let url = URL(string: kiteOrigin) {
+            NSWorkspace.shared.open(url)
+        }
+    }
+
+    @objc private func quitApp() {
+        NSApp.terminate(nil)
+    }
+
+    nonisolated func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage) {
+        let name = message.name
+        let body = message.body
+        Task { @MainActor in
+            if name == "kiteStatus", let text = body as? String {
+                self.statusItem.button?.title = text
+            } else if name == "kiteResize", let dict = body as? [String: Any] {
+                guard let hNum = dict["height"] as? NSNumber else { return }
+                let newHeight = max(44, min(780, CGFloat(truncating: hNum)))
+                let wNum = dict["width"] as? NSNumber
+                let newWidth = max(180, min(380, CGFloat(truncating: wNum ?? 356)))
+                let oldFrame = self.panel.frame
+                if abs(oldFrame.height - newHeight) < 2 && abs(oldFrame.width - newWidth) < 2 {
+                    return
+                }
+                // Keep top-right corner anchored when collapsing or expanding!
+                let newX = oldFrame.maxX - newWidth
+                let newY = oldFrame.maxY - newHeight
+                self.panel.setFrame(NSRect(x: newX, y: newY, width: newWidth, height: newHeight), display: true, animate: false)
+            }
+        }
+    }
+}
+
+let app = NSApplication.shared
+let delegate = MainActor.assumeIsolated { KiteAppDelegate() }
+app.delegate = delegate
+app.run()

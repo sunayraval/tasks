@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
-import { createClient } from "@supabase/supabase-js";
+import { createClient as createSupabaseAdmin, SupabaseClient } from "@supabase/supabase-js";
+import { createClient as createSupabaseServerClient } from "@/utils/supabase/server";
 import {
   DEFAULT_WORKSPACE_CONFIG,
   TaskItem,
@@ -21,22 +22,65 @@ const CORS_HEADERS = {
   "Access-Control-Allow-Headers": "Content-Type, Authorization",
 };
 
-function getSupabaseAdmin() {
+function getSupabaseAdmin(): SupabaseClient | null {
   const supabaseUrl = (process.env.NEXT_PUBLIC_SUPABASE_URL || "").trim();
   const serviceKey = (process.env.SUPABASE_SERVICE_ROLE_KEY || "").trim();
   if (!supabaseUrl || !serviceKey) return null;
-  return createClient(supabaseUrl, serviceKey, {
+  return createSupabaseAdmin(supabaseUrl, serviceKey, {
     auth: { persistSession: false, autoRefreshToken: false },
   });
 }
 
-async function findProfileByToken(token: string) {
+async function resolveWidgetContext(token: string): Promise<
+  | {
+      client: SupabaseClient;
+      profile: {
+        id: string;
+        full_name: string | null;
+        custom_theme_json: unknown;
+      };
+    }
+  | { error: string; status: number; needsSignIn?: boolean }
+> {
+  // 1. Try authenticated Supabase session cookie first (works without SUPABASE_SERVICE_ROLE_KEY!)
+  try {
+    const sessionClient = createSupabaseServerClient();
+    const {
+      data: { user },
+    } = await sessionClient.auth.getUser();
+    if (user) {
+      const { data: prof } = await sessionClient
+        .from("profiles")
+        .select("id, full_name, custom_theme_json")
+        .eq("id", user.id)
+        .single();
+      if (prof) {
+        return {
+          client: sessionClient as unknown as SupabaseClient,
+          profile: prof,
+        };
+      }
+    }
+  } catch {
+    // Fall through to widget token auth
+  }
+
+  // 2. Fallback to headless widget token auth (requires SUPABASE_SERVICE_ROLE_KEY)
+  if (!token || token.length < 8) {
+    return {
+      error: "Sign in to Kite in this widget window (or pass a widget token).",
+      status: 401,
+      needsSignIn: true,
+    };
+  }
+
   const admin = getSupabaseAdmin();
   if (!admin) {
     return {
       error:
-        "Missing SUPABASE_SERVICE_ROLE_KEY in Vercel/server environment variables. Add it so the macOS widget can read your Kite workspace.",
-      status: 500,
+        "Sign in once inside this widget window (or add SUPABASE_SERVICE_ROLE_KEY in Vercel to use headless tokens).",
+      status: 401,
+      needsSignIn: true,
     };
   }
 
@@ -50,14 +94,20 @@ async function findProfileByToken(token: string) {
 
   const match = (profiles || []).find((p) => {
     const raw = (p.custom_theme_json || {}) as Partial<WorkspaceConfig>;
-    return typeof raw.widgetToken === "string" && raw.widgetToken.trim() === token;
+    return (
+      typeof raw.widgetToken === "string" && raw.widgetToken.trim() === token
+    );
   });
 
   if (!match) {
-    return { error: "Invalid or expired widget token.", status: 401 };
+    return {
+      error: "Invalid widget token or not signed in.",
+      status: 401,
+      needsSignIn: true,
+    };
   }
 
-  return { admin, profile: match };
+  return { client: admin, profile: match };
 }
 
 export async function OPTIONS() {
@@ -73,29 +123,22 @@ export async function GET(request: Request) {
       ""
     ).trim();
 
-    if (!token || token.length < 8) {
+    const resolved = await resolveWidgetContext(token);
+    if ("error" in resolved) {
       return NextResponse.json(
-        { error: "Missing widget token. Copy it from Kite → Settings → Canvas & Calendars." },
-        { status: 401, headers: CORS_HEADERS }
+        { error: resolved.error, needsSignIn: Boolean(resolved.needsSignIn) },
+        { status: resolved.status, headers: CORS_HEADERS }
       );
     }
 
-    const found = await findProfileByToken(token);
-    if ("error" in found) {
-      return NextResponse.json(
-        { error: found.error },
-        { status: found.status, headers: CORS_HEADERS }
-      );
-    }
-
-    const { admin, profile } = found;
+    const { client, profile } = resolved;
     const rawTheme = (profile.custom_theme_json || {}) as Partial<WorkspaceConfig>;
     const config: WorkspaceConfig = {
       ...DEFAULT_WORKSPACE_CONFIG,
       ...rawTheme,
     };
 
-    const { data: rawTasks } = await admin
+    const { data: rawTasks } = await client
       .from("tasks")
       .select("*")
       .eq("user_id", profile.id)
@@ -109,7 +152,6 @@ export async function GET(request: Request) {
     const todayYmd = getLocalDateYMD(now);
     const nowMins = now.getHours() * 60 + now.getMinutes();
 
-    // Active TODAY / upcoming tasks (skip stale overdue Canvas items)
     const todayPool = allTasks.filter((t) => {
       const ymd = t.due_date ? t.due_date.slice(0, 10) : null;
       if (t.is_canvas_assignment && ymd && ymd < todayYmd) return false;
@@ -147,7 +189,10 @@ export async function GET(request: Request) {
     const taskById = new Map(allTasks.map((t) => [t.id, t]));
     const myDayBlocks = rawBlocks
       .slice()
-      .sort((a, b) => parseTimeToMinutes(a.startTime) - parseTimeToMinutes(b.startTime))
+      .sort(
+        (a, b) =>
+          parseTimeToMinutes(a.startTime) - parseTimeToMinutes(b.startTime)
+      )
       .map((b) => {
         const startMin = parseTimeToMinutes(b.startTime);
         const endMin = parseTimeToMinutes(b.endTime);
@@ -168,7 +213,9 @@ export async function GET(request: Request) {
     const activeJourney =
       journeyState?.journeys?.find(
         (j) => j.id === journeyState.activeJourneyId
-      ) || journeyState?.journeys?.[0] || null;
+      ) ||
+      journeyState?.journeys?.[0] ||
+      null;
 
     let journeySummary = null;
     if (activeJourney) {
@@ -260,25 +307,19 @@ export async function POST(request: Request) {
       taskId?: string;
     };
     const token = String(body.token || "").trim();
-    if (!token || token.length < 8) {
+
+    const resolved = await resolveWidgetContext(token);
+    if ("error" in resolved) {
       return NextResponse.json(
-        { error: "Missing widget token." },
-        { status: 401, headers: CORS_HEADERS }
+        { error: resolved.error, needsSignIn: Boolean(resolved.needsSignIn) },
+        { status: resolved.status, headers: CORS_HEADERS }
       );
     }
 
-    const found = await findProfileByToken(token);
-    if ("error" in found) {
-      return NextResponse.json(
-        { error: found.error },
-        { status: found.status, headers: CORS_HEADERS }
-      );
-    }
-
-    const { admin, profile } = found;
+    const { client, profile } = resolved;
 
     if (body.action === "toggle_task" && body.taskId) {
-      const { data: taskRow } = await admin
+      const { data: taskRow } = await client
         .from("tasks")
         .select("*")
         .eq("id", body.taskId)
@@ -294,7 +335,7 @@ export async function POST(request: Request) {
 
       const currentlyDone = isTaskDoneStatus(taskRow as TaskItem);
       const nextStatus = currentlyDone ? "To Do" : "Done";
-      const { error: updErr } = await admin
+      const { error: updErr } = await client
         .from("tasks")
         .update({
           status: nextStatus,

@@ -2765,24 +2765,30 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 </div>
               </div>
 
-              {/* 4. macOS Desktop Widgets (Übersicht) */}
+              {/* 4. macOS Live Widget + Native Menu Bar & Desktop HUD */}
               <div className="rounded-xl border border-white/15 bg-white/[0.03] p-4 space-y-3">
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <div>
                     <h4 className="text-xs font-bold text-white">
-                      macOS Desktop Widgets (Übersicht)
+                      macOS Widget (`/widget` + Native Menu Bar &amp; Desktop HUD)
                     </h4>
                     <p className="text-[11px] text-white/55">
-                      Live Focus Flight HUD, My Day timeline, interactive task checkboxes, Journey &amp; Canvas grades right on your Mac desktop.
+                      Ultra-low-battery live `/widget` page + native Apple Silicon Mac app (`KiteWidget.app`) with Menu Bar status, Pin-to-Desktop, and Floating HUD modes.
                     </p>
                   </div>
                   <a
-                    href="https://tracesof.net/uebersicht/"
+                    href={
+                      workspaceConfig.widgetToken
+                        ? `/widget?token=${encodeURIComponent(
+                            workspaceConfig.widgetToken
+                          )}`
+                        : "/widget"
+                    }
                     target="_blank"
                     rel="noreferrer"
-                    className="inline-flex items-center gap-1 rounded-full border border-white/15 bg-white/[0.05] px-2.5 py-0.5 text-[10px] font-medium text-white/75 hover:text-white"
+                    className="inline-flex items-center gap-1 rounded-full border border-primary/35 bg-primary/15 px-2.5 py-0.5 text-[10px] font-semibold text-highlight hover:bg-primary/25"
                   >
-                    <span>Get Übersicht</span>
+                    <span>Preview /widget</span>
                     <ExternalLink className="w-2.5 h-2.5" />
                   </a>
                 </div>
@@ -2792,24 +2798,39 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                   const origin =
                     typeof window !== "undefined"
                       ? window.location.origin
-                      : "https://your-kite-app.vercel.app";
-                  const installCmd = token
-                    ? `bash macos-widgets/install.sh "${origin}" "${token}"`
-                    : "";
+                      : "https://kite.sunayraval.com";
+                  const widgetUrl = token
+                    ? `${origin}/widget?token=${encodeURIComponent(token)}&transparent=1`
+                    : `${origin}/widget?transparent=1`;
+                  const nativeAppCmd = `bash macos-app/build-and-run.sh "${origin}" "${token}"`;
                   return (
-                    <div className="space-y-2">
+                    <div className="space-y-2.5">
                       <div className="flex flex-wrap items-center gap-2">
                         <input
                           type="text"
                           readOnly
-                          value={token || "No widget token generated yet"}
+                          value={widgetUrl}
                           className="flex-1 min-w-[200px] rounded-xl border border-white/15 bg-black/60 px-3 py-2 text-xs text-white/80 font-mono focus:outline-none"
                         />
                         <button
                           type="button"
                           onClick={() => {
+                            navigator.clipboard?.writeText(widgetUrl);
+                            onShowToast?.("Copied /widget URL!");
+                          }}
+                          className="inline-flex items-center gap-1.5 rounded-xl border border-white/15 bg-white/10 px-3 py-2 text-xs font-semibold text-white hover:bg-white/20 transition-colors shrink-0"
+                        >
+                          <Copy className="w-3.5 h-3.5" />
+                          <span>Copy URL</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
                             const bytes = new Uint8Array(18);
-                            if (typeof crypto !== "undefined" && crypto.getRandomValues) {
+                            if (
+                              typeof crypto !== "undefined" &&
+                              crypto.getRandomValues
+                            ) {
                               crypto.getRandomValues(bytes);
                             }
                             const nextToken =
@@ -2818,35 +2839,35 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                                 b.toString(16).padStart(2, "0")
                               ).join("");
                             onUpdateWorkspaceConfig({ widgetToken: nextToken });
-                            onShowToast?.("Generated macOS widget token");
+                            onShowToast?.("Generated widget token");
                           }}
                           className="rounded-xl bg-primary px-3.5 py-2 text-xs font-bold text-black hover:brightness-110 transition-all shrink-0"
                         >
-                          {token ? "Regenerate" : "Generate Token"}
+                          {token ? "New Token" : "Generate Token"}
                         </button>
                       </div>
 
-                      {token && (
-                        <div className="rounded-xl border border-white/10 bg-black/50 p-2.5 space-y-1.5">
-                          <div className="flex items-center justify-between text-[10.5px] text-white/45">
-                            <span>Run once in Terminal from your Kite folder:</span>
-                            <button
-                              type="button"
-                              onClick={() => {
-                                navigator.clipboard?.writeText(installCmd);
-                                onShowToast?.("Copied macOS widget install command!");
-                              }}
-                              className="inline-flex items-center gap-1 text-primary hover:underline font-medium"
-                            >
-                              <Copy className="w-3 h-3" />
-                              <span>Copy command</span>
-                            </button>
-                          </div>
-                          <code className="block text-[11px] font-mono text-highlight break-all">
-                            {installCmd}
-                          </code>
+                      <div className="rounded-xl border border-white/10 bg-black/50 p-2.5 space-y-1.5">
+                        <div className="flex items-center justify-between text-[10.5px] text-white/45">
+                          <span>
+                            Launch Native macOS Menu Bar + Desktop HUD (`0%` idle CPU):
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              navigator.clipboard?.writeText(nativeAppCmd);
+                              onShowToast?.("Copied native Mac app launch command!");
+                            }}
+                            className="inline-flex items-center gap-1 text-primary hover:underline font-medium"
+                          >
+                            <Copy className="w-3 h-3" />
+                            <span>Copy command</span>
+                          </button>
                         </div>
-                      )}
+                        <code className="block text-[11px] font-mono text-highlight break-all">
+                          {nativeAppCmd}
+                        </code>
+                      </div>
                     </div>
                   );
                 })()}
