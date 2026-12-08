@@ -360,8 +360,7 @@ export type WorkspaceTab =
   | "mail"
   | "player"
   | "stats"
-  | "study"
-  | "map";
+  | "study";
 
 export type AIModelChoice = "lite" | "flash" | "pro";
 

@@ -101,12 +101,6 @@ const StudyModeView = dynamic(
   { ssr: false, loading: TabLoader }
 );
 
-const KiteGraphView = dynamic(
-  () =>
-    import("@/components/map/KiteGraphView").then((m) => m.KiteGraphView),
-  { ssr: false, loading: TabLoader }
-);
-
 const MyViewOverlay = dynamic(
   () =>
     import("@/components/myview/MyViewOverlay").then((m) => m.MyViewOverlay),
@@ -2873,20 +2867,6 @@ export default function KiteWorkspacePage() {
                     onScheduleStudyBlock={handleScheduleStudyBlock}
                     onUpdateWorkspaceConfig={handleUpdateWorkspaceConfig}
                     onOpenApiKeySetup={handleOpenApiKeySetup}
-                    onShowToast={showToast}
-                  />
-                ) : effectiveTab === "map" ? (
-                  /* my map: Living Mastery & Concept Graph + Critical-Path Dependency Map */
-                  <KiteGraphView
-                    tasks={visibleBoardTasks}
-                    workspaceConfig={workspaceConfig}
-                    onUpdateTask={handleUpdateTask}
-                    onJumpToStudy={handleJumpToStudy}
-                    onScheduleBlock={handleScheduleStudyBlock}
-                    onOpenTaskNote={handleOpenTaskNote}
-                    onOpenMyViewForTask={handleOpenMyViewForTask}
-                    onResumeSnapshot={handleResumeTaskSnapshot}
-                    onSelectTab={setActiveTab}
                     onShowToast={showToast}
                   />
                 ) : (

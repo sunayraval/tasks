@@ -22,7 +22,6 @@ import {
   Mail,
   Menu,
   Music,
-  Network,
   Palette,
   PanelLeftClose,
   PanelLeftOpen,
@@ -68,7 +67,6 @@ const TAB_LABELS: Record<WorkspaceTab, string> = {
   player: "my player",
   stats: "my stats",
   study: "my flo",
-  map: "my map",
 };
 
 export const LeftSidebarNav: React.FC<LeftSidebarNavProps> = React.memo(
@@ -515,32 +513,6 @@ export const LeftSidebarNav: React.FC<LeftSidebarNavProps> = React.memo(
                         {studyPct}%
                       </span>
                     )}
-                  </button>
-
-                  <button
-                    type="button"
-                    onClick={() => handleNavSelect("map")}
-                    title={isCompact ? "my map" : undefined}
-                    className={`w-full flex items-center ${
-                      isCompact
-                        ? "justify-center px-0 py-2.5"
-                        : "justify-between px-2.5 py-2"
-                    } rounded-xl text-[13px] font-medium transition-colors ${
-                      activeTab === "map"
-                        ? "bg-white/[0.13] text-white font-semibold border border-white/[0.14]"
-                        : "text-white/70 hover:text-white hover:bg-white/[0.06] border border-transparent"
-                    }`}
-                  >
-                    <span className="flex items-center gap-2.5 min-w-0">
-                      <Network
-                        className={`w-4 h-4 shrink-0 ${
-                          activeTab === "map"
-                            ? "text-primary"
-                            : "text-white/50"
-                        }`}
-                      />
-                      {!isCompact && <span className="truncate">my map</span>}
-                    </span>
                   </button>
 
                   {onOpenMyView && (
