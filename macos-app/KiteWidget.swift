@@ -153,6 +153,131 @@ final class KiteAppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, 
         return img
     }
 
+    private func makeFlightMenuBarImage(
+        origin: String,
+        dest: String,
+        progress: CGFloat,
+        clock: String,
+        landed: Bool
+    ) -> NSImage {
+        let clamped = max(0.0, min(1.0, progress))
+        let codeFont = NSFont.systemFont(ofSize: 11.5, weight: .semibold)
+        let clockFont = NSFont.monospacedDigitSystemFont(ofSize: 11.5, weight: .medium)
+
+        // Match current macOS menu bar appearance (light or dark)
+        let isDarkBar = statusItem.button?.effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
+        let primaryInk: NSColor = isDarkBar ? .white : .black
+        let mutedInk: NSColor = primaryInk.withAlphaComponent(0.36)
+        let accentBlue: NSColor = landed
+            ? NSColor(red: 0.20, green: 0.83, blue: 0.60, alpha: 1.0)
+            : NSColor(red: 0.22, green: 0.74, blue: 0.98, alpha: 1.0)
+
+        let codeAttrs: [NSAttributedString.Key: Any] = [
+            .font: codeFont,
+            .foregroundColor: primaryInk,
+        ]
+        let clockAttrs: [NSAttributedString.Key: Any] = [
+            .font: clockFont,
+            .foregroundColor: primaryInk.withAlphaComponent(0.88),
+        ]
+
+        let origStr = NSAttributedString(string: origin, attributes: codeAttrs)
+        let destStr = NSAttributedString(string: dest, attributes: codeAttrs)
+        let clockStr = NSAttributedString(string: clock, attributes: clockAttrs)
+
+        let origW = ceil(origStr.size().width)
+        let destW = ceil(destStr.size().width)
+        let clockW = ceil(clockStr.size().width)
+        let trackW: CGFloat = 58.0
+        let height: CGFloat = 22.0
+        let padX: CGFloat = 4.0
+        let gap: CGFloat = 6.0
+
+        let totalW = padX + origW + gap + trackW + gap + destW + gap + clockW + padX
+        let img = NSImage(size: NSSize(width: totalW, height: height), flipped: false) { _ in
+            let midY = height / 2.0
+
+            // 1. Origin airport code (e.g. JFK)
+            var x = padX
+            origStr.draw(at: NSPoint(x: x, y: midY - origStr.size().height / 2.0 + 0.5))
+            x += origW + gap
+
+            // 2. Apple-style solid + dashed progress track with glowing plane indicator
+            let trackStart = x
+            let trackEnd = x + trackW
+            let planeX = trackStart + 6.0 + clamped * (trackW - 12.0)
+
+            // Solid completed track to the left of the plane
+            if planeX - 8.0 > trackStart {
+                let solid = NSBezierPath()
+                solid.move(to: NSPoint(x: trackStart, y: midY))
+                solid.line(to: NSPoint(x: planeX - 8.0, y: midY))
+                solid.lineWidth = 1.8
+                solid.lineCapStyle = .round
+                primaryInk.withAlphaComponent(0.92).setStroke()
+                solid.stroke()
+            }
+
+            // Dashed remaining track to the right of the plane
+            if trackEnd > planeX + 8.0 {
+                let dashed = NSBezierPath()
+                dashed.move(to: NSPoint(x: planeX + 8.0, y: midY))
+                dashed.line(to: NSPoint(x: trackEnd, y: midY))
+                dashed.lineWidth = 1.5
+                dashed.lineCapStyle = .round
+                let pattern: [CGFloat] = [2.2, 2.8]
+                dashed.setLineDash(pattern, count: 2, phase: 0)
+                mutedInk.setStroke()
+                dashed.stroke()
+            }
+
+            // Subtle Apple blue radial glow ring behind the plane (matches user's reference!)
+            let haloRect = NSRect(x: planeX - 7.5, y: midY - 7.5, width: 15, height: 15)
+            accentBlue.withAlphaComponent(0.22).setFill()
+            NSBezierPath(ovalIn: haloRect).fill()
+
+            let innerRingRect = NSRect(x: planeX - 5.2, y: midY - 5.2, width: 10.4, height: 10.4)
+            accentBlue.withAlphaComponent(0.32).setFill()
+            NSBezierPath(ovalIn: innerRingRect).fill()
+
+            // Crisp SF Symbol airplane centered on the progress position
+            if let planeSym = NSImage(systemSymbolName: "airplane", accessibilityDescription: nil) {
+                let symConfig = NSImage.SymbolConfiguration(pointSize: 9.5, weight: .semibold)
+                    .applying(NSImage.SymbolConfiguration(paletteColors: [accentBlue]))
+                let styledPlane = planeSym.withSymbolConfiguration(symConfig) ?? planeSym
+                let pSize = styledPlane.size
+                styledPlane.draw(
+                    in: NSRect(
+                        x: planeX - pSize.width / 2.0,
+                        y: midY - pSize.height / 2.0,
+                        width: pSize.width,
+                        height: pSize.height
+                    ),
+                    from: .zero,
+                    operation: .sourceOver,
+                    fraction: 1.0
+                )
+            } else {
+                let dot = NSRect(x: planeX - 3, y: midY - 3, width: 6, height: 6)
+                accentBlue.setFill()
+                NSBezierPath(ovalIn: dot).fill()
+            }
+
+            x = trackEnd + gap
+
+            // 3. Destination airport code (e.g. BOS)
+            destStr.draw(at: NSPoint(x: x, y: midY - destStr.size().height / 2.0 + 0.5))
+            x += destW + gap
+
+            // 4. Monospaced countdown clock
+            clockStr.draw(at: NSPoint(x: x, y: midY - clockStr.size().height / 2.0 + 0.5))
+
+            return true
+        }
+        img.isTemplate = false
+        return img
+    }
+
     private func setupStatusBar() {
         statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
         if let btn = statusItem.button {
@@ -386,27 +511,46 @@ final class KiteAppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, 
             } else if name == "kiteOpenExternal", let urlStr = body as? String, let url = URL(string: urlStr) {
                 NSWorkspace.shared.open(url)
             } else if name == "kiteStatus" {
-                var titleText = ""
+                var isFlight = false
+                var origin = ""
+                var dest = ""
+                var progress: CGFloat = 0
+                var clock = ""
+                var landed = false
                 var tooltipText = "Kite Widget"
+
                 if let dict = body as? [String: Any] {
-                    titleText = (dict["title"] as? String) ?? ""
+                    isFlight = (dict["isFlight"] as? Bool) ?? false
+                    origin = (dict["origin"] as? String) ?? ""
+                    dest = (dict["dest"] as? String) ?? ""
+                    if let pNum = dict["progress"] as? NSNumber {
+                        progress = CGFloat(truncating: pNum)
+                    }
+                    clock = (dict["clock"] as? String) ?? ""
+                    landed = (dict["landed"] as? Bool) ?? false
                     tooltipText = (dict["tooltip"] as? String) ?? "Kite Widget"
-                } else if let text = body as? String {
-                    tooltipText = "Kite · \(text.trimmingCharacters(in: .whitespaces))"
                 }
+
                 if let btn = self.statusItem.button {
                     btn.toolTip = tooltipText
-                    if titleText.isEmpty {
+                    if isFlight && !origin.isEmpty && !dest.isEmpty {
+                        // Active Focus Flight: Apple Live-Activity style track with moving airplane
+                        self.statusItem.length = NSStatusItem.variableLength
+                        btn.imagePosition = .imageOnly
+                        btn.title = ""
+                        btn.image = self.makeFlightMenuBarImage(
+                            origin: origin,
+                            dest: dest,
+                            progress: progress,
+                            clock: clock,
+                            landed: landed
+                        )
+                    } else {
                         // Grounded: sole Kite icon only
                         self.statusItem.length = NSStatusItem.squareLength
                         btn.imagePosition = .imageOnly
                         btn.title = ""
-                    } else {
-                        // Active Focus Flight: Kite icon + live flight countdown
-                        self.statusItem.length = NSStatusItem.variableLength
-                        btn.imagePosition = .imageLeading
-                        btn.font = NSFont.monospacedDigitSystemFont(ofSize: 12, weight: .medium)
-                        btn.title = titleText
+                        btn.image = self.makeKiteMenuBarIcon()
                     }
                 }
             } else if name == "kiteResize", let dict = body as? [String: Any] {

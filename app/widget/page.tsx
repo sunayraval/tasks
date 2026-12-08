@@ -248,35 +248,37 @@ function KiteWidgetInner() {
     return { remainingSec, pct };
   }, [flight, isFlightActive, nowMs]);
 
-  // Sync compact status to native macOS Menu Bar:
-  // - Grounded: empty string -> sole Kite icon
-  // - Airborne / Landed: live flight route + countdown right next to the Kite icon
+  // Sync structured status to native macOS Menu Bar:
+  // - Grounded: sole Kite icon
+  // - Airborne / Landed: Apple Live-Activity style [Kite] JFK ━━✈┄┄┄ BOS 18:42
   const menuBarPayload = useMemo(() => {
     if (isFlightActive && flight) {
-      if (flight.phase === "landed") {
-        return {
-          title: ` ${flight.originCode}→${flight.destCode} LANDED`,
-          tooltip: `Kite Flight · Arrived ${flight.destCity}`,
-        };
-      }
-      const clock = formatMMSS(flightMetrics.remainingSec);
+      const landed = flight.phase === "landed";
+      const clock = landed ? "LANDED" : formatMMSS(flightMetrics.remainingSec);
       return {
-        title: ` ${flight.originCode}→${flight.destCode} ${clock}`,
-        tooltip: `Kite Flight · ${flight.originCode} → ${flight.destCode} (${clock})`,
+        isFlight: true,
+        origin: flight.originCode,
+        dest: flight.destCode,
+        progress: landed ? 1 : flightMetrics.pct / 100,
+        clock,
+        landed,
+        tooltip: landed
+          ? `Kite Flight · Arrived ${flight.destCity}`
+          : `Kite Flight · ${flight.originCode} → ${flight.destCode} (${clock})`,
       };
     }
     if (data?.tasks) {
       return {
-        title: "",
+        isFlight: false,
         tooltip: `Kite · ${data.tasks.done}/${data.tasks.total} tasks today`,
       };
     }
-    return { title: "", tooltip: "Kite Widget" };
-  }, [isFlightActive, flight, flightMetrics.remainingSec, data?.tasks]);
+    return { isFlight: false, tooltip: "Kite Widget" };
+  }, [isFlightActive, flight, flightMetrics.remainingSec, flightMetrics.pct, data?.tasks]);
 
   const lastPostedStatusRef = useRef<string>("");
   useEffect(() => {
-    const serialized = `${menuBarPayload.title}|${menuBarPayload.tooltip}`;
+    const serialized = JSON.stringify(menuBarPayload);
     if (lastPostedStatusRef.current === serialized) return;
     lastPostedStatusRef.current = serialized;
     try {
