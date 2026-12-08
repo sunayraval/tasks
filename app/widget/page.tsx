@@ -93,6 +93,7 @@ declare global {
     webkit?: {
       messageHandlers?: {
         kiteStatus?: { postMessage: (msg: string) => void };
+        kiteOpenExternal?: { postMessage: (url: string) => void };
         kiteResize?: {
           postMessage: (dims: { width: number; height: number }) => void;
         };
@@ -124,9 +125,11 @@ function KiteWidgetInner() {
   const searchParams = useSearchParams();
   const token = (searchParams.get("token") || "").trim();
   const isTransparent = searchParams.get("transparent") === "1";
+  const isBrowserHandoff = searchParams.get("handoff") === "1";
 
   const [data, setData] = useState<WidgetSummaryPayload | null>(null);
   const [loading, setLoading] = useState<boolean>(true);
+  const [handoffSent, setHandoffSent] = useState<boolean>(false);
   const [collapsed, setCollapsed] = useState<boolean>(false);
   const [nowMs, setNowMs] = useState<number>(() => Date.now());
   const [optimisticDone, setOptimisticDone] = useState<Record<string, boolean>>(
@@ -337,7 +340,54 @@ function KiteWidgetInner() {
     }
   };
 
+  // Handle incoming session handoff hash inside KiteWidget.app (#access_token=...&refresh_token=...)
+  // OR outgoing handoff (?handoff=1) from the user's real browser back to kitewidget://
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    const supabase = createClient();
+
+    // 1. Incoming session tokens from browser handoff into native WKWebView
+    const rawHash = window.location.hash.replace(/^#/, "");
+    if (rawHash.includes("access_token=") && rawHash.includes("refresh_token=")) {
+      const hp = new URLSearchParams(rawHash);
+      const access_token = hp.get("access_token");
+      const refresh_token = hp.get("refresh_token");
+      if (access_token && refresh_token) {
+        window.history.replaceState(
+          null,
+          "",
+          window.location.pathname + window.location.search
+        );
+        void supabase.auth
+          .setSession({ access_token, refresh_token })
+          .then(() => fetchSummary());
+        return;
+      }
+    }
+
+    // 2. Browser handoff mode (?handoff=1): if already signed in, send session straight to KiteWidget.app
+    if (isBrowserHandoff) {
+      void supabase.auth.getSession().then(({ data: sessionData }) => {
+        const s = sessionData.session;
+        if (s?.access_token && s?.refresh_token) {
+          const deepLink = `kitewidget://auth#access_token=${encodeURIComponent(
+            s.access_token
+          )}&refresh_token=${encodeURIComponent(s.refresh_token)}`;
+          setHandoffSent(true);
+          window.location.href = deepLink;
+        }
+      });
+    }
+  }, [isBrowserHandoff, fetchSummary]);
+
   const handleGoogleSignIn = async () => {
+    // Inside native WKWebView, Google blocks embedded 2FA/Passkeys — hand off to the user's real browser!
+    if (window.webkit?.messageHandlers?.kiteOpenExternal) {
+      const handoffUrl = `${window.location.origin}/widget?handoff=1`;
+      window.webkit.messageHandlers.kiteOpenExternal.postMessage(handoffUrl);
+      return;
+    }
+
     setAuthBusy(true);
     setAuthError(null);
     try {
@@ -481,7 +531,16 @@ function KiteWidgetInner() {
           </div>
 
           {/* Loading or Sign-In State */}
-          {loading ? (
+          {handoffSent ? (
+            <div className="py-6 text-center space-y-2">
+              <p className="text-xs font-medium text-zinc-200">
+                Connected to Kite Widget!
+              </p>
+              <p className="text-[11px] text-zinc-400">
+                You can close this browser tab now.
+              </p>
+            </div>
+          ) : loading ? (
             <div className="py-6 text-center text-xs text-white/45">
               Syncing Kite...
             </div>

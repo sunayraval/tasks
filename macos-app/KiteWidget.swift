@@ -196,6 +196,7 @@ final class KiteAppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHan
         let contentController = WKUserContentController()
         contentController.add(self, name: "kiteStatus")
         contentController.add(self, name: "kiteResize")
+        contentController.add(self, name: "kiteOpenExternal")
 
         let config = WKWebViewConfiguration()
         config.userContentController = contentController
@@ -289,11 +290,26 @@ final class KiteAppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHan
         NSApp.terminate(nil)
     }
 
+    func application(_ application: NSApplication, open urls: [URL]) {
+        for url in urls {
+            guard url.scheme == "kitewidget", url.host == "auth" else { continue }
+            if let fragment = url.fragment, !fragment.isEmpty {
+                let base = kiteOrigin.trimmingCharacters(in: CharacterSet(charactersIn: "/"))
+                if let target = URL(string: "\(base)/widget?transparent=1#\(fragment)") {
+                    webView.load(URLRequest(url: target))
+                    panel.orderFrontRegardless()
+                }
+            }
+        }
+    }
+
     nonisolated func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage) {
         let name = message.name
         let body = message.body
         Task { @MainActor in
-            if name == "kiteStatus", let text = body as? String {
+            if name == "kiteOpenExternal", let urlStr = body as? String, let url = URL(string: urlStr) {
+                NSWorkspace.shared.open(url)
+            } else if name == "kiteStatus", let text = body as? String {
                 // Keep menu bar strictly a sole Kite icon; show live status on hover tooltip
                 self.statusItem.button?.toolTip = "Kite · \(text.trimmingCharacters(in: .whitespaces))"
             } else if name == "kiteResize", let dict = body as? [String: Any] {
