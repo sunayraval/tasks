@@ -6,12 +6,53 @@ final class HUDPanel: NSPanel {
     override var canBecomeMain: Bool { false }
 }
 
+final class DraggableWebView: WKWebView {
+    private var isDraggingWindow = false
+    private var dragStartMouse: NSPoint = .zero
+    private var dragStartOrigin: NSPoint = .zero
+
+    override func mouseDown(with event: NSEvent) {
+        let pt = convert(event.locationInWindow, from: nil)
+        // Top 46pt header bar (excluding the right-side 96pt action buttons) OR Option-click anywhere
+        let inHeaderDragZone = pt.y >= bounds.height - 46 && pt.x <= bounds.width - 96
+        let optionHeld = event.modifierFlags.contains(.option)
+
+        if inHeaderDragZone || optionHeld {
+            isDraggingWindow = true
+            dragStartMouse = NSEvent.mouseLocation
+            dragStartOrigin = window?.frame.origin ?? .zero
+            return
+        }
+        isDraggingWindow = false
+        super.mouseDown(with: event)
+    }
+
+    override func mouseDragged(with event: NSEvent) {
+        if isDraggingWindow, let win = window {
+            let cur = NSEvent.mouseLocation
+            let dx = cur.x - dragStartMouse.x
+            let dy = cur.y - dragStartMouse.y
+            win.setFrameOrigin(NSPoint(x: round(dragStartOrigin.x + dx), y: round(dragStartOrigin.y + dy)))
+            return
+        }
+        super.mouseDragged(with: event)
+    }
+
+    override func mouseUp(with event: NSEvent) {
+        if isDraggingWindow {
+            isDraggingWindow = false
+            return
+        }
+        super.mouseUp(with: event)
+    }
+}
+
 @MainActor
 final class KiteAppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScriptMessageHandler {
     private var statusItem: NSStatusItem!
     private var panel: HUDPanel!
     private var glassView: NSVisualEffectView!
-    private var webView: WKWebView!
+    private var webView: DraggableWebView!
     private var statusMenu: NSMenu!
     private var desktopModeItem: NSMenuItem!
     private var floatingModeItem: NSMenuItem!
@@ -227,7 +268,7 @@ final class KiteAppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, 
         config.websiteDataStore = .default()
         config.suppressesIncrementalRendering = false
 
-        webView = WKWebView(frame: glassView.bounds, configuration: config)
+        webView = DraggableWebView(frame: glassView.bounds, configuration: config)
         webView.autoresizingMask = [.width, .height]
         webView.setValue(false, forKey: "drawsBackground")
 
