@@ -279,8 +279,8 @@ function KiteWidgetInner() {
       const rect = el.getBoundingClientRect();
       try {
         window.webkit?.messageHandlers?.kiteResize?.postMessage({
-          width: collapsed ? Math.ceil(rect.width) + 8 : 348,
-          height: Math.ceil(rect.height) + 8,
+          width: collapsed ? Math.ceil(rect.width) : 348,
+          height: Math.ceil(rect.height),
         });
       } catch {
         // Ignore outside native wrapper
@@ -371,20 +371,18 @@ function KiteWidgetInner() {
     <div
       className={
         isTransparent
-          ? "p-1 flex justify-end select-none"
-          : "min-h-screen bg-[#06080d] p-4 flex items-start justify-center select-none"
+          ? "flex justify-center select-none"
+          : "min-h-screen bg-[#0c0c0e] p-4 flex items-start justify-center select-none"
       }
     >
       {collapsed ? (
         <div
           ref={rootRef}
-          className="inline-flex items-center gap-2.5 rounded-full border border-white/15 bg-[#0b0d12]/90 backdrop-blur-xl px-3.5 py-2 text-xs text-zinc-100 shadow-2xl"
+          className="inline-flex items-center gap-2.5 rounded-full border border-white/[0.22] bg-[#1a1a1c]/68 backdrop-blur-2xl px-4 py-2 text-xs text-zinc-300 shadow-[inset_0_1px_0_0_rgba(255,255,255,0.26),inset_0_-1px_0_0_rgba(255,255,255,0.10)]"
         >
           <svg
             viewBox="0 0 24 24"
-            className={`h-3.5 w-3.5 shrink-0 ${
-              isFlightActive ? "text-sky-400" : "text-emerald-400"
-            }`}
+            className="h-3.5 w-3.5 shrink-0 text-zinc-300"
             fill="none"
             stroke="currentColor"
             strokeWidth="1.9"
@@ -392,31 +390,28 @@ function KiteWidgetInner() {
             strokeLinejoin="round"
             aria-hidden="true"
           >
-            <path d="M12 2L20 9.5L12 19L4 9.5L12 2Z" fill="currentColor" fillOpacity="0.18" />
-            <path d="M12 2V19M4 9.5H20" opacity="0.55" />
+            <path d="M12 2L20 9.5L12 19L4 9.5L12 2Z" fill="currentColor" fillOpacity="0.16" />
+            <path d="M12 2V19M4 9.5H20" opacity="0.5" />
             <path d="M12 19C12 21 14 21.5 15.5 22.5" />
           </svg>
-          <span className="font-bold tracking-widest uppercase text-[11px]">
-            kite
-          </span>
           {isFlightActive && flight ? (
-            <span className="font-mono text-[11.5px] tabular-nums">
+            <span className="font-mono text-[11.5px] tabular-nums text-zinc-200">
               {flight.originCode}→{flight.destCode}{" "}
-              <strong className="text-white">
+              <strong className="text-zinc-100">
                 {flight.phase === "landed"
                   ? "LANDED"
                   : formatMMSS(flightMetrics.remainingSec)}
               </strong>
             </span>
           ) : (
-            <span className="text-white/65 font-mono text-[11px]">
+            <span className="text-zinc-300 font-mono text-[11.5px]">
               {tasksDone}/{tasksTotal} today
             </span>
           )}
           <button
             type="button"
             onClick={() => setCollapsed(false)}
-            className="rounded-full bg-white/10 hover:bg-white/20 p-1 text-white transition-colors"
+            className="rounded-full bg-white/[0.10] hover:bg-white/[0.18] p-1 text-zinc-200 transition-colors"
             title="Expand widget (+)"
             aria-label="Expand widget"
           >
@@ -426,16 +421,14 @@ function KiteWidgetInner() {
       ) : (
         <div
           ref={rootRef}
-          className="w-[340px] rounded-2xl border border-white/[0.12] bg-[#0b0d12]/90 backdrop-blur-2xl p-3.5 text-zinc-100 shadow-[0_24px_60px_-16px_rgba(0,0,0,0.78),inset_0_1px_0_0_rgba(255,255,255,0.08)] space-y-3"
+          className="w-[348px] rounded-[28px] border border-white/[0.22] bg-[#1a1a1c]/68 backdrop-blur-2xl p-4 text-zinc-300 shadow-[inset_0_1px_0_0_rgba(255,255,255,0.28),inset_0_-1px_0_0_rgba(255,255,255,0.10)] space-y-3"
         >
           {/* Header Bar */}
           <div className="flex items-center justify-between gap-2">
             <div className="flex items-center gap-2">
               <svg
                 viewBox="0 0 24 24"
-                className={`h-4 w-4 shrink-0 ${
-                  isFlightActive ? "text-sky-400" : "text-emerald-400"
-                }`}
+                className="h-4 w-4 shrink-0 text-zinc-300"
                 fill="none"
                 stroke="currentColor"
                 strokeWidth="1.9"
@@ -443,15 +436,15 @@ function KiteWidgetInner() {
                 strokeLinejoin="round"
                 aria-hidden="true"
               >
-                <path d="M12 2L20 9.5L12 19L4 9.5L12 2Z" fill="currentColor" fillOpacity="0.18" />
-                <path d="M12 2V19M4 9.5H20" opacity="0.55" />
+                <path d="M12 2L20 9.5L12 19L4 9.5L12 2Z" fill="currentColor" fillOpacity="0.16" />
+                <path d="M12 2V19M4 9.5H20" opacity="0.5" />
                 <path d="M12 19C12 21 14 21.5 15.5 22.5" />
               </svg>
-              <span className="text-xs font-bold tracking-[0.14em] uppercase text-white">
+              <span className="text-xs font-semibold tracking-[0.12em] uppercase text-zinc-200">
                 kite
               </span>
               {data?.todayYmd && (
-                <span className="font-mono text-[10.5px] text-white/40">
+                <span className="font-mono text-[10.5px] text-zinc-400">
                   {data.todayYmd}
                 </span>
               )}
@@ -461,7 +454,7 @@ function KiteWidgetInner() {
               <button
                 type="button"
                 onClick={() => void fetchSummary()}
-                className="rounded-lg p-1 text-white/45 hover:text-white hover:bg-white/10 transition-colors"
+                className="rounded-lg p-1 text-zinc-400 hover:text-zinc-100 hover:bg-white/[0.08] transition-colors"
                 title="Refresh now"
               >
                 <RefreshCw className="w-3 h-3" />
@@ -470,7 +463,7 @@ function KiteWidgetInner() {
                 href="/"
                 target="_blank"
                 rel="noreferrer"
-                className="rounded-lg p-1 text-white/45 hover:text-white hover:bg-white/10 transition-colors"
+                className="rounded-lg p-1 text-zinc-400 hover:text-zinc-100 hover:bg-white/[0.08] transition-colors"
                 title="Open full Kite workspace"
               >
                 <ExternalLink className="w-3 h-3" />
@@ -478,7 +471,7 @@ function KiteWidgetInner() {
               <button
                 type="button"
                 onClick={() => setCollapsed(true)}
-                className="rounded-lg border border-white/10 bg-white/[0.04] hover:bg-white/12 p-1 text-white/75 hover:text-white transition-colors"
+                className="rounded-lg border border-white/[0.14] bg-white/[0.05] hover:bg-white/[0.12] p-1 text-zinc-300 hover:text-zinc-100 transition-colors"
                 title="Reduce widget (-)"
                 aria-label="Reduce widget"
               >
@@ -525,38 +518,32 @@ function KiteWidgetInner() {
                   <button
                     type="submit"
                     disabled={authBusy || !email.trim() || !password}
-                    className="rounded-xl bg-sky-400 px-3 py-1.5 text-xs font-bold text-black hover:brightness-110 disabled:opacity-40"
+                    className="rounded-xl bg-zinc-200 px-3 py-1.5 text-xs font-semibold text-zinc-900 hover:bg-white disabled:opacity-40"
                   >
                     Sign in
                   </button>
                 </div>
               </form>
               {authError && (
-                <p className="text-[11px] text-rose-300">{authError}</p>
+                <p className="text-[11px] text-zinc-300">{authError}</p>
               )}
             </div>
           ) : data?.error ? (
-            <div className="text-xs text-rose-300/90 pt-2 border-t border-white/[0.07]">
+            <div className="text-xs text-zinc-400 pt-2 border-t border-white/[0.08]">
               {data.error}
             </div>
           ) : (
             <>
               {/* 1. LIVE FOCUS FLIGHT HUD */}
               {isFlightActive && flight && (
-                <div className="rounded-xl border border-white/10 bg-white/[0.03] px-3 py-2.5 space-y-1.5">
+                <div className="rounded-2xl border border-white/[0.12] bg-white/[0.04] px-3 py-2.5 space-y-1.5">
                   <div className="flex items-center justify-between">
-                    <span className="inline-flex items-center gap-1.5 font-mono text-xs font-bold tracking-wider">
-                      <Plane className="w-3.5 h-3.5 text-sky-400" />
+                    <span className="inline-flex items-center gap-1.5 font-mono text-xs font-semibold tracking-wider text-zinc-200">
+                      <Plane className="w-3.5 h-3.5 text-zinc-400" />
                       {flight.originCode}{" "}
-                      <span className="text-white/35">→</span> {flight.destCode}
+                      <span className="text-zinc-500">→</span> {flight.destCode}
                     </span>
-                    <span
-                      className={`font-mono text-sm font-bold tabular-nums ${
-                        flight.phase === "landed"
-                          ? "text-emerald-300"
-                          : "text-white"
-                      }`}
-                    >
+                    <span className="font-mono text-sm font-semibold tabular-nums text-zinc-100">
                       {flight.phase === "landed"
                         ? "LANDED"
                         : flight.isPaused
@@ -572,7 +559,7 @@ function KiteWidgetInner() {
                     <path
                       d="M 16 32 Q 150 4 284 32"
                       fill="none"
-                      stroke="rgba(255,255,255,0.14)"
+                      stroke="rgba(255,255,255,0.18)"
                       strokeWidth="1.5"
                       strokeDasharray="3 3"
                     />
@@ -580,16 +567,16 @@ function KiteWidgetInner() {
                       cx="16"
                       cy="32"
                       r="2.8"
-                      fill="rgba(255,255,255,0.5)"
+                      fill="rgba(255,255,255,0.45)"
                     />
-                    <circle cx="284" cy="32" r="2.8" fill="#38bdf8" />
+                    <circle cx="284" cy="32" r="2.8" fill="rgba(255,255,255,0.8)" />
                     <g transform={`translate(${px}, ${py})`}>
-                      <circle r="5" fill="#38bdf8" opacity="0.22" />
-                      <circle r="2.6" fill="#ffffff" />
+                      <circle r="5" fill="#ffffff" opacity="0.2" />
+                      <circle r="2.6" fill="#e4e4e7" />
                     </g>
                   </svg>
 
-                  <div className="flex items-center justify-between text-[10.5px] text-white/50">
+                  <div className="flex items-center justify-between text-[10.5px] text-zinc-400">
                     <span className="truncate max-w-[225px]">
                       {flight.objective ||
                         `${flight.originCity} to ${flight.destCity}`}
@@ -601,8 +588,8 @@ function KiteWidgetInner() {
 
               {/* 2. MY DAY TIMELINE */}
               {blocks.length > 0 && (
-                <div className="pt-2.5 border-t border-white/[0.07] space-y-1.5">
-                  <div className="flex items-center justify-between font-mono text-[10px] uppercase tracking-widest text-white/40">
+                <div className="pt-2.5 border-t border-white/[0.08] space-y-1.5">
+                  <div className="flex items-center justify-between font-mono text-[10px] uppercase tracking-widest text-zinc-500">
                     <span>My Day</span>
                     <span>{blocks.length} blocks</span>
                   </div>
@@ -610,15 +597,15 @@ function KiteWidgetInner() {
                     {blocks.slice(0, 4).map((b) => (
                       <div
                         key={b.id}
-                        className={`flex items-center justify-between gap-2 rounded-lg px-2.5 py-1.5 text-xs border ${
+                        className={`flex items-center justify-between gap-2 rounded-xl px-2.5 py-1.5 text-xs border ${
                           b.isCurrent
-                            ? "bg-sky-500/12 border-sky-400/35 text-white"
-                            : "bg-white/[0.02] border-white/[0.05] text-zinc-200"
+                            ? "bg-white/[0.09] border-white/[0.22] text-zinc-100"
+                            : "bg-white/[0.025] border-white/[0.06] text-zinc-300"
                         }`}
                       >
                         <span
                           className={`truncate ${
-                            b.completed ? "line-through text-white/40" : ""
+                            b.completed ? "line-through text-zinc-500" : ""
                           }`}
                         >
                           {b.isCurrent ? "● " : ""}
@@ -626,7 +613,7 @@ function KiteWidgetInner() {
                         </span>
                         <span
                           className={`font-mono text-[10.5px] shrink-0 ${
-                            b.isCurrent ? "text-sky-300" : "text-white/45"
+                            b.isCurrent ? "text-zinc-200" : "text-zinc-500"
                           }`}
                         >
                           {format12h(b.startTime)}
@@ -638,15 +625,15 @@ function KiteWidgetInner() {
               )}
 
               {/* 3. INTERACTIVE TODAY TASKS */}
-              <div className="pt-2.5 border-t border-white/[0.07] space-y-1.5">
-                <div className="flex items-center justify-between font-mono text-[10px] uppercase tracking-widest text-white/40">
+              <div className="pt-2.5 border-t border-white/[0.08] space-y-1.5">
+                <div className="flex items-center justify-between font-mono text-[10px] uppercase tracking-widest text-zinc-500">
                   <span>Today&apos;s Tasks</span>
                   <span>
                     {tasksDone}/{tasksTotal}
                   </span>
                 </div>
                 {tasks.length === 0 ? (
-                  <p className="text-xs text-white/40">All clear for today.</p>
+                  <p className="text-xs text-zinc-500">All clear for today.</p>
                 ) : (
                   <div className="space-y-0.5">
                     {tasks.slice(0, 5).map((taskItem) => {
@@ -661,13 +648,13 @@ function KiteWidgetInner() {
                           onClick={() =>
                             void handleToggleTask(taskItem.id, isDone)
                           }
-                          className="w-full flex items-center gap-2 rounded-lg px-1.5 py-1 text-left text-xs hover:bg-white/[0.05] transition-colors"
+                          className="w-full flex items-center gap-2 rounded-lg px-1.5 py-1 text-left text-xs hover:bg-white/[0.06] transition-colors"
                         >
                           <span
                             className={`flex h-3.5 w-3.5 shrink-0 items-center justify-center rounded border ${
                               isDone
-                                ? "border-emerald-400 bg-emerald-500/25 text-emerald-300"
-                                : "border-white/25 bg-black/30 text-transparent"
+                                ? "border-zinc-400 bg-white/[0.16] text-zinc-100"
+                                : "border-white/25 bg-black/25 text-transparent"
                             }`}
                           >
                             <Check className="w-2.5 h-2.5" strokeWidth={3} />
@@ -675,14 +662,14 @@ function KiteWidgetInner() {
                           <span
                             className={`flex-1 truncate ${
                               isDone
-                                ? "text-white/35 line-through"
-                                : "text-zinc-100"
+                                ? "text-zinc-500 line-through"
+                                : "text-zinc-200"
                             }`}
                           >
                             {taskItem.title}
                           </span>
                           {taskItem.courseCode && (
-                            <span className="font-mono text-[9.5px] text-white/35 shrink-0">
+                            <span className="font-mono text-[9.5px] text-zinc-500 shrink-0">
                               {taskItem.courseCode.slice(0, 10)}
                             </span>
                           )}
@@ -695,26 +682,26 @@ function KiteWidgetInner() {
 
               {/* 4. MY JOURNEY + MY FLO */}
               {(journey || study) && (
-                <div className="pt-2.5 border-t border-white/[0.07] space-y-2">
+                <div className="pt-2.5 border-t border-white/[0.08] space-y-2">
                   {journey && (
                     <div className="space-y-1">
-                      <div className="flex items-center justify-between font-mono text-[10px] uppercase tracking-widest text-white/40">
+                      <div className="flex items-center justify-between font-mono text-[10px] uppercase tracking-widest text-zinc-500">
                         <span>My Journey</span>
                         <span>{journey.percentage}%</span>
                       </div>
-                      <div className="text-xs font-medium text-zinc-100 truncate">
+                      <div className="text-xs font-medium text-zinc-200 truncate">
                         {journey.activeMilestone?.title || journey.title}
                       </div>
                       {journey.activeMilestone &&
                         journey.activeMilestone.subTotal > 0 && (
-                          <div className="font-mono text-[10px] text-white/45">
+                          <div className="font-mono text-[10px] text-zinc-500">
                             Sub-journey: {journey.activeMilestone.subDone}/
                             {journey.activeMilestone.subTotal} reached
                           </div>
                         )}
-                      <div className="h-[2.5px] w-full rounded-full bg-white/10 overflow-hidden">
+                      <div className="h-[2.5px] w-full rounded-full bg-white/[0.10] overflow-hidden">
                         <div
-                          className="h-full bg-gradient-to-r from-emerald-400 to-sky-400"
+                          className="h-full bg-zinc-300"
                           style={{ width: `${journey.percentage}%` }}
                         />
                       </div>
@@ -722,11 +709,11 @@ function KiteWidgetInner() {
                   )}
 
                   {study && (
-                    <div className="flex items-center justify-between gap-2 text-[11px] text-white/60">
+                    <div className="flex items-center justify-between gap-2 text-[11px] text-zinc-400">
                       <span className="truncate">
                         flo · {study.activeSubtopic || study.title}
                       </span>
-                      <span className="font-mono font-semibold text-sky-300 shrink-0">
+                      <span className="font-mono font-semibold text-zinc-200 shrink-0">
                         {study.percentage}%
                       </span>
                     </div>
@@ -736,8 +723,8 @@ function KiteWidgetInner() {
 
               {/* 5. LIVE CANVAS GRADES */}
               {grades.length > 0 && (
-                <div className="pt-2.5 border-t border-white/[0.07] space-y-1.5">
-                  <div className="flex items-center justify-between font-mono text-[10px] uppercase tracking-widest text-white/40">
+                <div className="pt-2.5 border-t border-white/[0.08] space-y-1.5">
+                  <div className="flex items-center justify-between font-mono text-[10px] uppercase tracking-widest text-zinc-500">
                     <span>Canvas Grades</span>
                     <span>{grades.length} courses</span>
                   </div>
@@ -745,10 +732,10 @@ function KiteWidgetInner() {
                     {grades.slice(0, 6).map((g) => (
                       <span
                         key={g.courseCode}
-                        className="rounded-lg border border-white/[0.08] bg-white/[0.035] px-2 py-0.5 font-mono text-[10.5px] text-zinc-200"
+                        className="rounded-lg border border-white/[0.10] bg-white/[0.04] px-2 py-0.5 font-mono text-[10.5px] text-zinc-300"
                       >
                         {g.courseCode.slice(0, 10)}{" "}
-                        <strong className="text-sky-300">
+                        <strong className="text-zinc-100">
                           {Number(g.score).toFixed(1)}%
                         </strong>
                       </span>

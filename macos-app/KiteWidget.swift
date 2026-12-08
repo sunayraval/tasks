@@ -112,12 +112,12 @@ final class KiteAppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHan
     }
 
     private func setupStatusBar() {
-        statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
+        statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
         if let btn = statusItem.button {
             btn.image = makeKiteMenuBarIcon()
-            btn.imagePosition = .imageLeading
-            btn.title = " Kite"
-            btn.font = NSFont.monospacedDigitSystemFont(ofSize: 12, weight: .medium)
+            btn.imagePosition = .imageOnly
+            btn.title = ""
+            btn.toolTip = "Kite Widget"
             btn.target = self
             btn.action = #selector(handleStatusBarClick(_:))
             btn.sendAction(on: [.leftMouseUp, .rightMouseUp])
@@ -160,10 +160,11 @@ final class KiteAppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHan
 
     private func setupPanel() {
         let screenFrame = NSScreen.main?.visibleFrame ?? NSRect(x: 0, y: 0, width: 1440, height: 900)
-        let initWidth: CGFloat = 356
-        let initHeight: CGFloat = 460
-        let initX = screenFrame.maxX - initWidth - 20
-        let initY = screenFrame.maxY - initHeight - 16
+        let initWidth: CGFloat = 348
+        let initHeight: CGFloat = 440
+        // Centered on the desktop
+        let initX = round(screenFrame.midX - initWidth / 2)
+        let initY = round(screenFrame.midY - initHeight / 2)
 
         let frame = NSRect(x: initX, y: initY, width: initWidth, height: initHeight)
         panel = HUDPanel(
@@ -174,11 +175,21 @@ final class KiteAppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHan
         )
         panel.isOpaque = false
         panel.backgroundColor = .clear
-        panel.hasShadow = false
+        panel.hasShadow = true
         panel.isMovableByWindowBackground = true
         panel.hidesOnDeactivate = false
         panel.collectionBehavior = [.canJoinAllSpaces, .stationary, .ignoresCycle]
         applyWindowLevel()
+
+        // Native macOS Liquid Glass backdrop with curved 28px corners
+        let glassView = NSVisualEffectView(frame: NSRect(origin: .zero, size: frame.size))
+        glassView.autoresizingMask = [.width, .height]
+        glassView.material = .hudWindow
+        glassView.blendingMode = .behindWindow
+        glassView.state = .active
+        glassView.wantsLayer = true
+        glassView.layer?.cornerRadius = 28
+        glassView.layer?.masksToBounds = true
 
         let contentController = WKUserContentController()
         contentController.add(self, name: "kiteStatus")
@@ -189,11 +200,12 @@ final class KiteAppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHan
         config.websiteDataStore = .default()
         config.suppressesIncrementalRendering = false
 
-        webView = WKWebView(frame: panel.contentView!.bounds, configuration: config)
+        webView = WKWebView(frame: glassView.bounds, configuration: config)
         webView.autoresizingMask = [.width, .height]
         webView.setValue(false, forKey: "drawsBackground")
 
-        panel.contentView?.addSubview(webView)
+        glassView.addSubview(webView)
+        panel.contentView = glassView
         webView.load(URLRequest(url: widgetURL()))
         panel.orderFrontRegardless()
     }
@@ -203,8 +215,9 @@ final class KiteAppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHan
         if isFloatingMode {
             panel.level = .floating
         } else {
-            let desktopLevel = Int(CGWindowLevelForKey(.desktopIconWindow)) + 1
-            panel.level = NSWindow.Level(rawValue: desktopLevel)
+            // Sit directly behind desktop files/icons (above wallpaper, below files)
+            let behindFilesLevel = Int(CGWindowLevelForKey(.desktopIconWindow)) - 1
+            panel.level = NSWindow.Level(rawValue: behindFilesLevel)
         }
         desktopModeItem?.state = isFloatingMode ? .off : .on
         floatingModeItem?.state = isFloatingMode ? .on : .off
@@ -279,20 +292,24 @@ final class KiteAppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHan
         let body = message.body
         Task { @MainActor in
             if name == "kiteStatus", let text = body as? String {
-                self.statusItem.button?.title = text
+                // Keep menu bar strictly a sole Kite icon; show live status on hover tooltip
+                self.statusItem.button?.toolTip = "Kite · \(text.trimmingCharacters(in: .whitespaces))"
             } else if name == "kiteResize", let dict = body as? [String: Any] {
                 guard let hNum = dict["height"] as? NSNumber else { return }
                 let newHeight = max(44, min(780, CGFloat(truncating: hNum)))
                 let wNum = dict["width"] as? NSNumber
-                let newWidth = max(180, min(380, CGFloat(truncating: wNum ?? 356)))
+                let newWidth = max(170, min(360, CGFloat(truncating: wNum ?? 348)))
                 let oldFrame = self.panel.frame
                 if abs(oldFrame.height - newHeight) < 2 && abs(oldFrame.width - newWidth) < 2 {
                     return
                 }
-                // Keep top-right corner anchored when collapsing or expanding!
-                let newX = oldFrame.maxX - newWidth
-                let newY = oldFrame.maxY - newHeight
+                // Keep horizontally centered and top-anchored when collapsing/expanding
+                let newX = round(oldFrame.midX - newWidth / 2)
+                let newY = round(oldFrame.maxY - newHeight)
                 self.panel.setFrame(NSRect(x: newX, y: newY, width: newWidth, height: newHeight), display: true, animate: false)
+                if let glass = self.panel.contentView {
+                    glass.layer?.cornerRadius = newHeight <= 56 ? newHeight / 2 : 28
+                }
             }
         }
     }
