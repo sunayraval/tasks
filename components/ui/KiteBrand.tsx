@@ -62,6 +62,7 @@ export const KiteLogoMark: React.FC<KiteLogoMarkProps> = ({
 interface KiteFlyingLoaderProps {
   elapsedSeconds?: number;
   label?: string;
+  detail?: string;
   compact?: boolean;
 }
 
@@ -79,6 +80,7 @@ const FLIGHT_PHRASES = [
 export const KiteFlyingLoader: React.FC<KiteFlyingLoaderProps> = ({
   elapsedSeconds = 0,
   label,
+  detail,
   compact = false,
 }) => {
   const [phraseIdx, setPhraseIdx] = useState(0);
@@ -234,12 +236,12 @@ export const KiteFlyingLoader: React.FC<KiteFlyingLoaderProps> = ({
             <span className="kite-dot-3">.</span>
           </span>
         </div>
-        <div className="text-[10px] font-mono text-white/40 flex items-center gap-1.5 mt-0.5">
-          <span>kite agent</span>
+        <div className="text-[10px] font-mono text-white/40 flex items-center gap-1.5 mt-0.5 truncate">
+          <span className="truncate">{detail || "kite agent"}</span>
           {elapsedSeconds > 0 && (
             <>
-              <span>•</span>
-              <span className="text-highlight/80">{elapsedSeconds}s</span>
+              <span className="shrink-0">•</span>
+              <span className="text-highlight/80 shrink-0 tabular-nums">{elapsedSeconds}s</span>
             </>
           )}
         </div>

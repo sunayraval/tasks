@@ -366,16 +366,24 @@ const FormattedAgentMarkdown: React.FC<{ content: string }> = React.memo(
 });
 FormattedAgentMarkdown.displayName = "FormattedAgentMarkdown";
 
-const LiveThinkingLoader: React.FC = React.memo(() => {
-  const [seconds, setSeconds] = useState(0);
-  useEffect(() => {
-    const timer = setInterval(() => {
-      setSeconds((s) => s + 1);
-    }, 1000);
-    return () => clearInterval(timer);
-  }, []);
-  return <KiteFlyingLoader elapsedSeconds={seconds} />;
-});
+const LiveThinkingLoader: React.FC<{ label?: string; detail?: string }> =
+  React.memo(({ label, detail }) => {
+    const [seconds, setSeconds] = useState(0);
+    useEffect(() => {
+      const timer = setInterval(() => {
+        setSeconds((s) => s + 1);
+      }, 1000);
+      return () => clearInterval(timer);
+    }, []);
+    const cleanLabel = label ? label.replace(/[.…]+$/, "").trim() : undefined;
+    return (
+      <KiteFlyingLoader
+        elapsedSeconds={seconds}
+        label={cleanLabel}
+        detail={detail}
+      />
+    );
+  });
 LiveThinkingLoader.displayName = "LiveThinkingLoader";
 
 function getActionCategoryIcon(category: AgentExecutedAction["category"]) {
@@ -1971,14 +1979,6 @@ export const GeminiHeroChat: React.FC<GeminiHeroChatProps> = ({
               </div>
 
               <div className="flex-1 min-w-0 space-y-3">
-                {/* Collapsible ChatGPT / Gemini-Style Step-by-Step Agent Trace */}
-                {m.agentSteps && m.agentSteps.length > 0 && (
-                  <AgentStepsTimeline
-                    steps={m.agentSteps}
-                    latencyMs={m.latencyMs}
-                  />
-                )}
-
                 {/* Executed Workspace Operations Summary Card */}
                 {m.executedActions && m.executedActions.length > 0 && (
                   <div className="rounded-2xl border border-white/15 bg-[#16181e]/90 p-3.5 space-y-2.5 shadow-lg">
@@ -2164,21 +2164,23 @@ export const GeminiHeroChat: React.FC<GeminiHeroChatProps> = ({
           );
         })}
 
-        {/* Live Step-by-Step Agent Progress Timeline */}
-        {isThinking && (
-          <div className="flex items-start gap-3.5 py-1">
-            <div className="mt-1 flex h-8 w-8 shrink-0 items-center justify-center rounded-full border border-primary/40 bg-primary/15 text-primary shadow-neon">
-              <KiteLogoMark className="w-4 h-4" />
+        {/* Live Kite Flying Loader with Real-Time Current Task Status */}
+        {isThinking && (() => {
+          const activeStep =
+            [...liveSteps].reverse().find((s) => s.status === "running") ||
+            liveSteps[liveSteps.length - 1];
+          return (
+            <div className="flex items-start gap-3.5 py-1">
+              <div className="mt-1 flex h-8 w-8 shrink-0 items-center justify-center rounded-full border border-primary/40 bg-primary/15 text-primary shadow-neon">
+                <KiteLogoMark className="w-4 h-4" />
+              </div>
+              <LiveThinkingLoader
+                label={activeStep?.label}
+                detail={activeStep?.detail}
+              />
             </div>
-            <div className="flex-1 min-w-0 space-y-2">
-              {liveSteps.length > 0 ? (
-                <AgentStepsTimeline steps={liveSteps} isLive />
-              ) : (
-                <LiveThinkingLoader />
-              )}
-            </div>
-          </div>
-        )}
+          );
+        })()}
 
         <div ref={messagesEndRef} />
       </div>
