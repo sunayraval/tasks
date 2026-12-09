@@ -645,14 +645,16 @@ final class KiteAppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, 
         }
     }
 
-    // Assumed 1×1 cell grid anchored at top-left (172pt cell + 16pt gutter = 188pt pitch)
-    private let gridGutter: CGFloat = 16
+    // Assumed 1×1 cell grid anchored at top-left (172pt cell + 20pt guaranteed padding = 192pt pitch)
+    private let gridCellSize: CGFloat = 172
+    private let gridGutter: CGFloat = 20
     private let gridMargin: CGFloat = 20
-    private let gridPitch: CGFloat = 188
+    private var gridPitch: CGFloat { gridCellSize + gridGutter } // 192pt
 
     private func gridSpan(for size: NSSize) -> (cols: Int, rows: Int) {
-        let cols = max(1, Int(ceil((size.width - 4) / gridPitch)))
-        let rows = max(1, Int(ceil((size.height - 4) / gridPitch)))
+        // Exact formula: k cells fit up to (k * gridPitch - gridGutter), guaranteeing >= 20pt padding between all widgets!
+        let cols = max(1, Int(ceil((size.width + gridGutter) / gridPitch)))
+        let rows = max(1, Int(ceil((size.height + gridGutter) / gridPitch)))
         return (cols, rows)
     }
 
@@ -957,11 +959,16 @@ final class KiteAppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, 
                 }
                 let newX = self.snapToGridEnabled ? round(oldFrame.minX) : round(oldFrame.midX - newWidth / 2)
                 let newY = round(oldFrame.maxY - newHeight)
+                let oldSpan = self.gridSpan(for: oldFrame.size)
+                let newSpan = self.gridSpan(for: NSSize(width: newWidth, height: newHeight))
                 inst.panel.setFrame(NSRect(x: newX, y: newY, width: newWidth, height: newHeight), display: true, animate: false)
                 let radius: CGFloat = newHeight <= 56 ? floor(newHeight / 2) : 28
                 inst.glassView.maskImage = self.makeRoundedMaskImage(cornerRadius: radius)
                 inst.glassView.layer?.cornerRadius = radius
                 inst.panel.invalidateShadow()
+                if self.snapToGridEnabled && (oldSpan.cols != newSpan.cols || oldSpan.rows != newSpan.rows) {
+                    self.packAllWidgetsTopLeft()
+                }
             }
         }
     }
