@@ -645,71 +645,13 @@ final class KiteAppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, 
         }
     }
 
-    // Assumed 1×1 cell grid anchored at top-left (172pt cell + 20pt guaranteed padding = 192pt pitch)
-    private let gridCellSize: CGFloat = 172
-    private let gridGutter: CGFloat = 20
+    // Tight Apple-style widget layout constants (exact 16pt gap, 20pt screen margin)
+    private let gridGutter: CGFloat = 16
     private let gridMargin: CGFloat = 20
-    private var gridPitch: CGFloat { gridCellSize + gridGutter } // 192pt
 
-    private func gridSpan(for size: NSSize) -> (cols: Int, rows: Int) {
-        // Exact formula: k cells fit up to (k * gridPitch - gridGutter), guaranteeing >= 20pt padding between all widgets!
-        let cols = max(1, Int(ceil((size.width + gridGutter) / gridPitch)))
-        let rows = max(1, Int(ceil((size.height + gridGutter) / gridPitch)))
-        return (cols, rows)
-    }
-
-    private func gridDimensions(for screenFrame: NSRect) -> (maxCols: Int, maxRows: Int) {
-        let maxCols = max(2, Int(floor((screenFrame.width - gridMargin * 2 + gridGutter) / gridPitch)))
-        let maxRows = max(2, Int(floor((screenFrame.height - gridMargin * 2 + gridGutter) / gridPitch)))
-        return (maxCols, maxRows)
-    }
-
-    private func originForGridCell(col: Int, row: Int, size: NSSize, screenFrame: NSRect) -> NSPoint {
-        let x = round(screenFrame.minX + gridMargin + CGFloat(col) * gridPitch)
-        let y = round((screenFrame.maxY - gridMargin) - CGFloat(row) * gridPitch - size.height)
-        return NSPoint(x: x, y: y)
-    }
-
-    private func gridCellForOrigin(_ origin: NSPoint, size: NSSize, screenFrame: NSRect) -> (col: Int, row: Int) {
-        let dims = gridDimensions(for: screenFrame)
-        let span = gridSpan(for: size)
-        let rawCol = Int(round((origin.x - (screenFrame.minX + gridMargin)) / gridPitch))
-        let topY = origin.y + size.height
-        let rawRow = Int(round(((screenFrame.maxY - gridMargin) - topY) / gridPitch))
-        let col = min(max(0, rawCol), max(0, dims.maxCols - span.cols))
-        let row = min(max(0, rawRow), max(0, dims.maxRows - span.rows))
-        return (col, row)
-    }
-
-    private func buildOccupiedMatrix(screenFrame: NSRect, excludingType: String?) -> [[Bool]] {
-        let dims = gridDimensions(for: screenFrame)
-        var grid = Array(repeating: Array(repeating: false, count: dims.maxCols), count: dims.maxRows)
-        for (k, inst) in widgets {
-            if k == excludingType { continue }
-            let f = inst.panel.frame
-            let cell = gridCellForOrigin(f.origin, size: f.size, screenFrame: screenFrame)
-            let span = gridSpan(for: f.size)
-            for r in cell.row..<min(dims.maxRows, cell.row + span.rows) {
-                for c in cell.col..<min(dims.maxCols, cell.col + span.cols) {
-                    grid[r][c] = true
-                }
-            }
-        }
-        return grid
-    }
-
-    private func canPlace(col: Int, row: Int, span: (cols: Int, rows: Int), in grid: [[Bool]]) -> Bool {
-        let maxRows = grid.count
-        let maxCols = grid.first?.count ?? 0
-        if col < 0 || row < 0 || col + span.cols > maxCols || row + span.rows > maxRows {
-            return false
-        }
-        for r in row..<(row + span.rows) {
-            for c in col..<(col + span.cols) {
-                if grid[r][c] { return false }
-            }
-        }
-        return true
+    private func overlapsWithGap(_ rect: NSRect, others: [NSRect]) -> Bool {
+        let padded = rect.insetBy(dx: -(gridGutter - 1), dy: -(gridGutter - 1))
+        return others.contains { $0.intersects(padded) }
     }
 
     private func snapOriginToGrid(
@@ -718,72 +660,147 @@ final class KiteAppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, 
         excludingType: String? = nil
     ) -> NSPoint {
         let screenFrame = NSScreen.main?.visibleFrame ?? NSRect(x: 0, y: 0, width: 1440, height: 900)
-        let dims = gridDimensions(for: screenFrame)
-        let span = gridSpan(for: size)
-        let occupied = buildOccupiedMatrix(screenFrame: screenFrame, excludingType: excludingType)
-        let target = gridCellForOrigin(origin, size: size, screenFrame: screenFrame)
-
-        if canPlace(col: target.col, row: target.row, span: span, in: occupied) {
-            return originForGridCell(col: target.col, row: target.row, size: size, screenFrame: screenFrame)
+        let others: [NSRect] = widgets.compactMap { (k, v) in
+            if k == excludingType { return nil }
+            return v.panel.frame
         }
 
-        // Find nearest free 1×1 grid slot if target cell is occupied
-        var bestCell: (col: Int, row: Int)? = nil
-        var bestDist = CGFloat.greatestFiniteMagnitude
-        for r in 0..<dims.maxRows {
-            for c in 0..<dims.maxCols {
-                if canPlace(col: c, row: r, span: span, in: occupied) {
-                    let d = hypot(CGFloat(c - target.col), CGFloat(r - target.row))
-                    if d < bestDist {
-                        bestDist = d
-                        bestCell = (c, r)
-                    }
+        let minXBound = screenFrame.minX + gridMargin
+        let maxXBound = max(minXBound, screenFrame.maxX - gridMargin - size.width)
+        let minYBound = screenFrame.minY + gridMargin
+        let maxYBound = max(minYBound, screenFrame.maxY - gridMargin - size.height)
+
+        func clamp(_ pt: NSPoint) -> NSPoint {
+            NSPoint(
+                x: round(min(max(pt.x, minXBound), maxXBound)),
+                y: round(min(max(pt.y, minYBound), maxYBound))
+            )
+        }
+
+        // Base 16pt grid snap anchored to top-left
+        let step: CGFloat = 16
+        var snappedX = minXBound + round((origin.x - minXBound) / step) * step
+        let curTopY = origin.y + size.height
+        let snappedTopY = (screenFrame.maxY - gridMargin) - round(((screenFrame.maxY - gridMargin) - curTopY) / step) * step
+        var snappedY = snappedTopY - size.height
+
+        // Strong magnetic alignment (within 28pt) to neighboring widgets' exact edges & 16pt gaps
+        let magnet: CGFloat = 28
+        var bestDx = magnet + 1
+        var bestDy = magnet + 1
+        for other in others {
+            let xs: [CGFloat] = [
+                other.minX,
+                other.maxX - size.width,
+                other.maxX + gridGutter,
+                other.minX - gridGutter - size.width,
+            ]
+            for cx in xs {
+                let d = abs(origin.x - cx)
+                if d < bestDx {
+                    bestDx = d
+                    snappedX = cx
+                }
+            }
+            let ys: [CGFloat] = [
+                other.maxY - size.height,
+                other.minY,
+                other.minY - gridGutter - size.height,
+                other.maxY + gridGutter,
+            ]
+            for cy in ys {
+                let d = abs(origin.y - cy)
+                if d < bestDy {
+                    bestDy = d
+                    snappedY = cy
                 }
             }
         }
-        let chosen = bestCell ?? target
-        return originForGridCell(col: chosen.col, row: chosen.row, size: size, screenFrame: screenFrame)
+
+        let candidate = clamp(NSPoint(x: snappedX, y: snappedY))
+        if !overlapsWithGap(NSRect(origin: candidate, size: size), others: others) {
+            return candidate
+        }
+
+        // If overlapping, snap to the nearest non-overlapping neighbor anchor with exact 16pt gap
+        var anchors: [NSPoint] = [NSPoint(x: minXBound, y: maxYBound)]
+        for other in others {
+            anchors.append(NSPoint(x: other.maxX + gridGutter, y: other.maxY - size.height))
+            anchors.append(NSPoint(x: other.minX, y: other.minY - gridGutter - size.height))
+            anchors.append(NSPoint(x: other.minX - gridGutter - size.width, y: other.maxY - size.height))
+            anchors.append(NSPoint(x: other.minX, y: other.maxY + gridGutter))
+            anchors.append(NSPoint(x: minXBound, y: other.minY - gridGutter - size.height))
+        }
+        var bestPt: NSPoint? = nil
+        var bestDist = CGFloat.greatestFiniteMagnitude
+        for a in anchors {
+            let pt = clamp(a)
+            if !overlapsWithGap(NSRect(origin: pt, size: size), others: others) {
+                let dist = hypot(pt.x - origin.x, pt.y - origin.y)
+                if dist < bestDist {
+                    bestDist = dist
+                    bestPt = pt
+                }
+            }
+        }
+        return bestPt ?? candidate
     }
 
     private func packAllWidgetsTopLeft() {
         let screenFrame = NSScreen.main?.visibleFrame ?? NSRect(x: 0, y: 0, width: 1440, height: 900)
-        let dims = gridDimensions(for: screenFrame)
-        var occupied = Array(repeating: Array(repeating: false, count: dims.maxCols), count: dims.maxRows)
+        let minXBound = screenFrame.minX + gridMargin
+        let maxXBound = screenFrame.maxX - gridMargin
+        let minYBound = screenFrame.minY + gridMargin
+        let maxTopY = screenFrame.maxY - gridMargin
 
-        // Pack tightly into top-left corner with zero empty gaps (larger/wider widgets first, then 1×1 squares)
+        // Sort: tallest/largest cards first (e.g. Kite Hub), then medium/wide cards, then 1×1 squares
         let ordered = enabledTypes.compactMap { type -> (String, WidgetInstance)? in
             guard let inst = widgets[type] else { return nil }
             return (type, inst)
         }.sorted { a, b in
-            let spanA = gridSpan(for: a.1.panel.frame.size)
-            let spanB = gridSpan(for: b.1.panel.frame.size)
-            let areaA = spanA.cols * spanA.rows
-            let areaB = spanB.cols * spanB.rows
-            if areaA != areaB { return areaA > areaB }
+            let areaA = a.1.panel.frame.width * a.1.panel.frame.height
+            let areaB = b.1.panel.frame.width * b.1.panel.frame.height
+            if abs(areaA - areaB) > 2000 { return areaA > areaB }
             return a.0 < b.0
         }
 
+        var placed: [NSRect] = []
+        // Candidate (leftX, topY) corners — starts at top-left corner of desktop
+        var anchors: [(x: CGFloat, topY: CGFloat)] = [(minXBound, maxTopY)]
+
         for (type, inst) in ordered {
             let size = inst.panel.frame.size
-            let span = gridSpan(for: size)
-            var placed: (col: Int, row: Int)? = nil
-            outer: for r in 0..<dims.maxRows {
-                for c in 0..<dims.maxCols {
-                    if canPlace(col: c, row: r, span: span, in: occupied) {
-                        placed = (c, r)
-                        for rr in r..<(r + span.rows) {
-                            for cc in c..<(c + span.cols) {
-                                occupied[rr][cc] = true
-                            }
-                        }
-                        break outer
-                    }
+            var bestOrigin: NSPoint? = nil
+            var bestScoreTopY: CGFloat = -CGFloat.greatestFiniteMagnitude
+            var bestScoreX: CGFloat = CGFloat.greatestFiniteMagnitude
+
+            for a in anchors {
+                let x = round(a.x)
+                let y = round(a.topY - size.height)
+                if x < minXBound - 1 || x + size.width > maxXBound + 1 { continue }
+                if y < minYBound - 1 || y + size.height > maxTopY + 1 { continue }
+                let rect = NSRect(x: x, y: y, width: size.width, height: size.height)
+                if overlapsWithGap(rect, others: placed) { continue }
+
+                // Prefer highest topY (closest to top), then leftmost x (tight top-left pack!)
+                if a.topY > bestScoreTopY + 1 || (abs(a.topY - bestScoreTopY) <= 1 && x < bestScoreX) {
+                    bestScoreTopY = a.topY
+                    bestScoreX = x
+                    bestOrigin = NSPoint(x: x, y: y)
                 }
             }
-            let cell = placed ?? (0, 0)
-            let pt = originForGridCell(col: cell.col, row: cell.row, size: size, screenFrame: screenFrame)
-            inst.panel.setFrameOrigin(pt)
-            savePosition(for: type, origin: pt)
+
+            let chosen = bestOrigin ?? NSPoint(x: minXBound, y: max(minYBound, maxTopY - size.height))
+            let placedRect = NSRect(origin: chosen, size: size)
+            placed.append(placedRect)
+
+            // Add tight 16pt neighbor anchors: directly right, directly below, and flush-left below
+            anchors.append((placedRect.maxX + gridGutter, placedRect.maxY))
+            anchors.append((placedRect.minX, placedRect.minY - gridGutter))
+            anchors.append((minXBound, placedRect.minY - gridGutter))
+
+            inst.panel.setFrameOrigin(chosen)
+            savePosition(for: type, origin: chosen)
         }
     }
 
@@ -959,14 +976,12 @@ final class KiteAppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, 
                 }
                 let newX = self.snapToGridEnabled ? round(oldFrame.minX) : round(oldFrame.midX - newWidth / 2)
                 let newY = round(oldFrame.maxY - newHeight)
-                let oldSpan = self.gridSpan(for: oldFrame.size)
-                let newSpan = self.gridSpan(for: NSSize(width: newWidth, height: newHeight))
                 inst.panel.setFrame(NSRect(x: newX, y: newY, width: newWidth, height: newHeight), display: true, animate: false)
                 let radius: CGFloat = newHeight <= 56 ? floor(newHeight / 2) : 28
                 inst.glassView.maskImage = self.makeRoundedMaskImage(cornerRadius: radius)
                 inst.glassView.layer?.cornerRadius = radius
                 inst.panel.invalidateShadow()
-                if self.snapToGridEnabled && (oldSpan.cols != newSpan.cols || oldSpan.rows != newSpan.rows) {
+                if self.snapToGridEnabled {
                     self.packAllWidgetsTopLeft()
                 }
             }

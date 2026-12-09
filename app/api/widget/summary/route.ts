@@ -145,7 +145,10 @@ export async function GET(request: Request) {
       .order("order_index", { ascending: true });
 
     const allTasks = ((rawTasks || []) as TaskItem[]).filter(
-      (t) => t.type !== "header"
+      (t) =>
+        t.type !== "header" &&
+        !t.custom_properties?.is_header &&
+        !/^[—\-=\s]+.*[—\-=\s]+$/.test((t.title || "").trim())
     );
 
     const now = new Date();
