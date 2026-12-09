@@ -2,6 +2,7 @@
 
 import React from "react";
 import katex from "katex";
+import { StudyCommonsDiagramCard } from "@/components/study/StudyCommonsDiagramCard";
 
 interface StudyMarkdownProps {
   content: string;
@@ -365,6 +366,34 @@ export const StudyMarkdown: React.FC<StudyMarkdownProps> = ({
           dangerouslySetInnerHTML={{ __html: html }}
         />
       );
+      idx++;
+      continue;
+    }
+
+    // Inline Wikimedia Commons Diagram placed right in context: {{IMAGE: query | caption}} or [IMAGE: query | caption]
+    const inlineImgMatch =
+      /^(?:\{\{\s*IMAGE\s*:\s*([^}]+)\}\}|\[\s*IMAGE\s*:\s*([^\]]+)\])$/i.exec(
+        trimmed
+      );
+    if (inlineImgMatch) {
+      const rawSpec = (inlineImgMatch[1] || inlineImgMatch[2] || "").trim();
+      const [rawQuery, ...captionParts] = rawSpec.split("|");
+      const query = (rawQuery || "").trim();
+      const caption = captionParts.join("|").trim() || undefined;
+      if (query.length >= 2) {
+        blocks.push(
+          <div
+            key={`inline-img-${idx}-${query}`}
+            className="my-5 rounded-2xl border border-white/[0.08] bg-white/[0.02] p-3.5"
+          >
+            <StudyCommonsDiagramCard
+              initialQuery={query}
+              caption={caption}
+              embedded
+            />
+          </div>
+        );
+      }
       idx++;
       continue;
     }

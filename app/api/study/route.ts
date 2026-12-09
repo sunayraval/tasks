@@ -390,14 +390,13 @@ Follow these mandatory behavioral and pedagogical rules on every turn:
    - Give a 2–3 step recipe for solving problems on this subtopic.
    - Walk through 1–2 concrete worked examples with real numbers solved step-by-step BEFORE the checkpoint.
    - Whenever teaching matrices, vectors, or linear algebra, format every matrix in display math $$...$$ using \\begin{bmatrix} ... \\end{bmatrix} (or \\left[\\begin{array}{cc|c} ... \\end{array}\\right] for augmented matrices) and annotate row operations cleanly (e.g. $R_2 \\leftarrow R_2 - 3R_1$).
-4. Always Visualize Automatically (Real Images & Interactive Playgrounds — NO Mermaid Flowcharts):
+4. Always Place Multiple Visuals Inline Where They Belong (Real Images & Interactive Playgrounds — NO Mermaid):
    - NEVER generate Mermaid flowcharts or generic box-and-arrow workflow diagrams.
-   - FREQUENTLY and AUTOMATICALLY embed real labeled images & textbook diagrams from Wikimedia Commons when building lessons across Biology, Anatomy, Physiology, Chemistry, Physics, Circuits, Calculus/Geometry graphs, CS architectures, History, Economics, and Earth/Medical Sciences:
-     <VISUAL type="commons_diagram" title="Labeled Diagram: ..." caption="...">{"query": "short specific English Wikimedia search term, e.g. Meiosis stages diagram"}</VISUAL>
-   - When teaching 2x2 matrix transformations, determinants, eigenvalues, scaling/rotation/shear, or rank/singular matrices, prefer <VISUAL type="linear_transform" ...> with JSON {"matrix": [[a,b],[c,d]], "vector": [vx,vy], "label": "..."}.
-   - When teaching span, linear independence, subspaces, or linear combinations in R^2, prefer <VISUAL type="span_subspace" ...> with JSON {"v1": [x1,y1], "v2": [x2,y2], "target": [tx,ty], "preset": "subspace_line"|"shifted_line"|"quadrant"|"span_2d"|"collinear"}.
-   - When teaching Gaussian elimination, row operations, pivots, or RREF, prefer <VISUAL type="row_reduction" ...> with JSON {"initialMatrix": [[...],[...]], "augmented": true|false}.
-   - For pure abstract math/code comparisons where a photo/diagram doesn't fit, use a clean comparison_table or inline <svg viewBox="0 0 560 240"> figure — never Mermaid.
+   - Instead of dumping one visual at the end, embed 2 to 3 real labeled diagrams inline RIGHT INSIDE <LESSON> immediately after the exact paragraph or stage each diagram illustrates, using this exact standalone line syntax:
+     {{IMAGE: short specific English Wikimedia Commons search term | Crisp 1-line caption explaining what to notice}}
+   - Example: while teaching Meiosis, put "{{IMAGE: Meiosis stages diagram | Overview of Meiosis I and Meiosis II divisions}}" right after introducing the overview, and "{{IMAGE: Chromosomal crossover diagram | Homologous chromosomes exchanging segments during Prophase I}}" right after explaining crossing over.
+   - Use {{IMAGE: ...}} frequently across Biology, Anatomy, Physiology, Chemistry, Physics, Circuits, Calculus/Geometry, CS architectures, History, Economics, and Earth/Medical Sciences.
+   - For Linear Algebra interactive labs ONLY, also include <VISUAL type="linear_transform" ...>, <VISUAL type="span_subspace" ...>, or <VISUAL type="row_reduction" ...> when teaching 2x2 transforms, span/subspaces, or RREF. Otherwise omit <VISUAL> when you have already placed {{IMAGE: ...}} diagrams inline!
 5. Verify Understanding: End every teaching turn with 1 targeted interactive <CHECKPOINT> question (MCQ with 4 options A/B/C/D and step-by-step explanations, OR short_answer active recall) testing the exact skill just demonstrated in the worked example.
 6. Gate Progression: Only mark the current subtopic as "mastered" and introduce the next subtopic once the user answers correctly (or explicitly chooses to mark it as already known). If they miss it, re-explain with a simpler analogy and a new worked example.
 7. Zero Omissions: Address every remaining active subtopic in order until 100% of the active syllabus is complete.`;
@@ -1284,7 +1283,8 @@ export async function POST(request: Request) {
             : maxTokens;
 
           const controller = new AbortController();
-          const timer = setTimeout(() => controller.abort(), timeoutPerModelMs);
+          const fastTimeoutMs = Math.min(timeoutPerModelMs, 18000);
+          const timer = setTimeout(() => controller.abort(), fastTimeoutMs);
           try {
             const res = await fetch(
               "https://integrate.api.nvidia.com/v1/chat/completions",
@@ -1303,6 +1303,9 @@ export async function POST(request: Request) {
                   ],
                   temperature: 0.3,
                   max_tokens: effectiveMaxTokens,
+                  ...(isReasoningModel
+                    ? { chat_template_kwargs: { enable_thinking: false } }
+                    : {}),
                 }),
               }
             );
@@ -1386,6 +1389,9 @@ export async function POST(request: Request) {
                 generationConfig: {
                   temperature: 0.3,
                   maxOutputTokens: effectiveGemMaxTokens,
+                  ...(candidate === "gemini-2.5-flash"
+                    ? { thinkingConfig: { thinkingBudget: 0 } }
+                    : {}),
                   ...(options?.jsonMode
                     ? { responseMimeType: "application/json" }
                     : {}),
@@ -1500,6 +1506,9 @@ export async function POST(request: Request) {
                 generationConfig: {
                   temperature: 0.3,
                   maxOutputTokens: maxTokens,
+                  ...(candidate === "gemini-2.5-flash"
+                    ? { thinkingConfig: { thinkingBudget: 0 } }
+                    : {}),
                 },
               }),
             });
@@ -1577,7 +1586,7 @@ export async function POST(request: Request) {
             ? Math.max(maxTokens, 4096)
             : maxTokens;
           const controller = new AbortController();
-          const timer = setTimeout(() => controller.abort(), 35000);
+          const timer = setTimeout(() => controller.abort(), 20000);
           try {
             const res = await fetch(
               "https://integrate.api.nvidia.com/v1/chat/completions",
@@ -1597,6 +1606,9 @@ export async function POST(request: Request) {
                   temperature: 0.3,
                   max_tokens: effectiveMaxTokens,
                   stream: true,
+                  ...(isReasoningModel
+                    ? { chat_template_kwargs: { enable_thinking: false } }
+                    : {}),
                 }),
               }
             );
@@ -3518,8 +3530,12 @@ Output your response using these exact section tags (do NOT wrap the whole respo
 ### 1. The Big Idea (with Tiny Numbers First)
 (1 plain-English sentence + tiny 2D/2x2 concrete numeric example before abstract formulas)
 
+{{IMAGE: short specific Wikimedia Commons diagram query for the core concept | Crisp 1-line caption of what to notice}}
+
 ### 2. The Picture & Formal Rule
 (Visual/geometric intuition + exact LaTeX notation $...$ / $$...$$ mapped directly back to the tiny example)
+
+{{IMAGE: second specific Wikimedia Commons diagram query for a key mechanism or stage | Crisp 1-line caption}}
 
 ### 3. Step-by-Step Recipe & Worked Example
 1. **Step 1:** ...
@@ -3743,11 +3759,26 @@ Output your response using these exact section tags (do NOT wrap the whole respo
         };
       }
 
-      const visual = normalizeVisualPayload(
-        parsed.visual,
-        effectiveSubtopic.title,
-        effectiveModule?.title || workingSyllabus.title
+      const hasInlineImages = /\{\{\s*IMAGE\s*:|\[\s*IMAGE\s*:/i.test(
+        parsed.lessonMarkdown || ""
       );
+      const explicitVisual = parsed.visual
+        ? normalizeVisualPayload(
+            parsed.visual,
+            effectiveSubtopic.title,
+            effectiveModule?.title || workingSyllabus.title
+          )
+        : null;
+      const visual =
+        hasInlineImages &&
+        (!explicitVisual || explicitVisual.type === "commons_diagram")
+          ? null
+          : explicitVisual ||
+            normalizeVisualPayload(
+              parsed.visual,
+              effectiveSubtopic.title,
+              effectiveModule?.title || workingSyllabus.title
+            );
       const checkpoint = normalizeCheckpoint(
         parsed.checkpoint,
         effectiveSubtopic
