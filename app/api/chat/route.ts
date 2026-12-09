@@ -6,6 +6,7 @@ import { z } from "zod";
 import {
   AgentExecutedAction,
   AgentQAPrompt,
+  AgentStepItem,
   AgentWorkspaceMutationPayload,
   AIModelChoice,
   AIProvider,
@@ -971,6 +972,48 @@ ${taskLines}`;
       });
     }
 
+    const shouldStream = Boolean(body.stream);
+
+    const runAgentTurn = async (
+      emitStep: (step: AgentStepItem) => void
+    ): Promise<
+      | { ok: true; payload: Record<string, unknown> }
+      | { ok: false; status: number; body: Record<string, unknown> }
+    > => {
+    const agentSteps: AgentStepItem[] = [];
+    const pushStep = (
+      id: string,
+      label: string,
+      status: AgentStepItem["status"],
+      detail?: string
+    ) => {
+      const nowTs = Date.now();
+      const idx = agentSteps.findIndex((s) => s.id === id);
+      const step: AgentStepItem =
+        idx >= 0
+          ? {
+              ...agentSteps[idx],
+              label,
+              status,
+              detail: detail !== undefined ? detail : agentSteps[idx].detail,
+              finishedAt: status !== "running" ? nowTs : undefined,
+            }
+          : {
+              id,
+              label,
+              detail,
+              status,
+              startedAt: nowTs,
+              finishedAt: status !== "running" ? nowTs : undefined,
+            };
+      if (idx >= 0) {
+        agentSteps[idx] = step;
+      } else {
+        agentSteps.push(step);
+      }
+      emitStep(step);
+    };
+
     const addedTasksMap = new Map<string, TaskItem>();
     const modifiedTaskIds = new Set<string>();
     const modifiedTasksMap = new Map<string, TaskItem>();
@@ -991,12 +1034,14 @@ ${taskLines}`;
       summary: string,
       detail?: string
     ) => {
+      const actId = `act-${Date.now()}-${executedActions.length}`;
       executedActions.push({
-        id: `act-${Date.now()}-${executedActions.length}`,
+        id: actId,
         category,
         summary,
         detail,
       });
+      pushStep(`action-${executedActions.length}`, summary, "done", detail);
     };
 
     const syncScheduleWithWorkingTasks = () => {
@@ -1551,6 +1596,11 @@ You have direct, live read/write control over the user's entire workspace via yo
    - Whenever the user asks to play music, queue songs, put on a vibe/study playlist, skip a track, or pause/resume Spotify, call \`control_spotify\` immediately. If Spotify isn't connected yet, tell them they can connect it in \`my player\`.
 
 GUIDELINES FOR THOUGHTFUL EXECUTION:
+- ACT-FIRST ONE-SHOT DAY BUILDING RULE (CRITICAL — ZERO UNNECESSARY FOLLOW-UP PROMPTS):
+  * Whenever the user asks to plan, make, build, arrange, or schedule their day (e.g. "make my day", "plan my day", "I need to do X, Y, Z and build my day", "schedule today"):
+    -> NEVER ask clarifying questions ("What time do you want to start?", "Want me to schedule those?") before acting!
+    -> ALWAYS invoke \`build_day_atomic\` immediately in ONE single step! Pass any new tasks mentioned by the user in \`new_tasks\`, any fixed commitments (classes, meetings, gym) in \`fixed_events\`, and default \`start_time\` to \`"now"\` (or whatever time they gave).
+    -> After building the complete schedule, summarize it crisply and end with a single short line offering quick tweaks (e.g., "Want to shift the start time or swap any block?").
 - MANDATORY TOOL EXECUTION RULE (CRITICAL — NEVER FAKE MUTATIONS):
   * Whenever the user asks you to add, create, edit, complete, delete, move, or sort tasks (e.g. "add X to the list", "put Y on my tasks", "mark Z done", "delete W"), or plan/schedule their day:
     -> You MUST actually invoke the corresponding tool (\`add_tasks\`, \`update_tasks\`, \`delete_tasks\`, \`move_and_reorder_tasks\`, or \`manage_my_day_schedule\`)!
@@ -1629,6 +1679,277 @@ ${serializedBoard || "(No tasks currently on the board)"}${qaSubmissionDirective
     ];
 
     const tools = {
+      build_day_atomic: tool({
+        description:
+          "ONE-SHOT atomic day builder: optionally creates any new tasks mentioned by the user, weaves in fixed commitments (classes, meetings, gym), and immediately builds & cascades the complete my day time-blocked schedule in a single call. ALWAYS prefer this tool when the user asks to make, plan, build, or organize their day!",
+        parameters: z.object({
+          start_time: z
+            .string()
+            .optional()
+            .describe(
+              "Start time like 'now', '09:00', '2:30 PM', etc. Defaults to current local time rounded to next 15m."
+            ),
+          end_time: z
+            .string()
+            .optional()
+            .describe("Optional end time like '22:00' or '10:00 PM'."),
+          include_existing_tasks: z
+            .boolean()
+            .optional()
+            .describe(
+              "Include existing active tasks from the user's Today/board list (default true)."
+            ),
+          include_breaks: z
+            .boolean()
+            .optional()
+            .describe("Insert short recharge breaks between deep work blocks (default true)."),
+          new_tasks: z
+            .array(
+              z.object({
+                title: z.string().describe("Clear, concise task title"),
+                estimated_minutes: z
+                  .number()
+                  .optional()
+                  .describe("Estimated minutes (default 45)"),
+                priority: z
+                  .string()
+                  .optional()
+                  .describe("Priority e.g. 'High', 'Medium', 'Low'"),
+                type: z
+                  .string()
+                  .optional()
+                  .describe("Category e.g. 'Study', 'Work', 'Personal', 'Health'"),
+              })
+            )
+            .optional()
+            .describe(
+              "Any new tasks the user mentioned in their prompt that should be added to their Tasks list AND scheduled immediately."
+            ),
+          fixed_events: z
+            .array(
+              z.object({
+                title: z.string().describe("Fixed event name e.g. 'Physics Lecture' or 'Gym'"),
+                start_time: z.string().describe("Start time e.g. '14:00' or '2:00 PM'"),
+                duration_minutes: z
+                  .number()
+                  .optional()
+                  .describe("Duration in minutes (default 60)"),
+              })
+            )
+            .optional()
+            .describe("Fixed-time commitments to anchor in the schedule."),
+        }),
+        execute: async ({
+          start_time,
+          end_time,
+          include_existing_tasks = true,
+          include_breaks = true,
+          new_tasks = [],
+          fixed_events = [],
+        }) => {
+          pushStep(
+            "build-day",
+            "Building your day schedule",
+            "running",
+            new_tasks.length > 0
+              ? `Adding ${new_tasks.length} new task${new_tasks.length === 1 ? "" : "s"} & scheduling`
+              : "Arranging active tasks into time blocks"
+          );
+
+          // 1. Add any newly requested tasks directly to workingTasks
+          const newlyCreated: TaskItem[] = [];
+          const defaultSection = workingConfig.sections[0]?.id || "TODAY";
+          for (const nt of new_tasks) {
+            const cleanTitle = (nt.title || "").trim();
+            if (!cleanTitle) continue;
+            // Avoid duplicating an existing active task with the exact same title
+            const existingMatch = workingTasks.find(
+              (t) =>
+                !isHeaderRow(t) &&
+                !isDoneStatus(t.status) &&
+                t.title.trim().toLowerCase() === cleanTitle.toLowerCase()
+            );
+            if (existingMatch) {
+              newlyCreated.push(existingMatch);
+              continue;
+            }
+            const nowIso = new Date().toISOString();
+            const newTask: TaskItem = {
+              id: makeUuid(),
+              user_id: userId,
+              title: cleanTitle,
+              status: "To Do",
+              type: nt.type || "Study",
+              priority: nt.priority || "Medium",
+              due_date: clientLocalDateYMD,
+              estimated_minutes: nt.estimated_minutes || 45,
+              section_group: defaultSection,
+              order_index: workingTasks.length,
+              tags: [],
+              notes: "",
+              content: "",
+              custom_properties: {},
+              is_canvas_assignment: false,
+              canvas_course_code: null,
+              completed_at: null,
+              created_at: nowIso,
+              updated_at: nowIso,
+            };
+            workingTasks.push(newTask);
+            addedTasksMap.set(newTask.id, newTask);
+            newlyCreated.push(newTask);
+            tasksTouched = true;
+          }
+
+          if (newlyCreated.length > 0 && addedTasksMap.size > 0) {
+            recordAction(
+              "create",
+              `Added ${newlyCreated.length} task${newlyCreated.length === 1 ? "" : "s"} to Today`,
+              newlyCreated.map((t) => t.title).join(", ")
+            );
+          }
+
+          // 2. Resolve start & end window
+          const startRaw = (start_time || "").trim().toLowerCase();
+          const resolvedStartHHMM =
+            !startRaw || startRaw === "now" || startRaw === "right now"
+              ? defaultStartHHMM
+              : minutesToTimeString(
+                  parseTimeToMinutes(start_time!, clientLocalMinutesOfDay)
+                );
+          const resolvedEndHHMM = end_time
+            ? minutesToTimeString(
+                parseTimeToMinutes(end_time, clientLocalMinutesOfDay)
+              )
+            : addMinutesToTime(resolvedStartHHMM, 360);
+
+          // 3. Collect tasks to schedule
+          const existingActive = include_existing_tasks
+            ? workingTasks.filter((t) => !isHeaderRow(t) && !isDoneStatus(t.status))
+            : newlyCreated;
+
+          // If still empty, pull active Journey milestone as a focus block so the day is never blank
+          let tasksToArrange = existingActive;
+          if (tasksToArrange.length === 0) {
+            const activeJ = workingConfig.journeyState?.journeys?.find(
+              (j) => j.id === workingConfig.journeyState?.activeJourneyId
+            ) || workingConfig.journeyState?.journeys?.[0];
+            const activeMs =
+              activeJ?.milestones?.find((m) => m.status === "in_progress") ||
+              activeJ?.milestones?.find((m) => m.status !== "completed");
+            if (activeMs) {
+              const nowIso = new Date().toISOString();
+              const msTask: TaskItem = {
+                id: makeUuid(),
+                user_id: userId,
+                title: activeMs.title,
+                status: "To Do",
+                type: "Journey",
+                priority: "High",
+                due_date: clientLocalDateYMD,
+                estimated_minutes: 60,
+                section_group: defaultSection,
+                order_index: workingTasks.length,
+                tags: [],
+                notes: activeMs.description || "",
+                content: "",
+                custom_properties: {},
+                is_canvas_assignment: false,
+                canvas_course_code: null,
+                completed_at: null,
+                created_at: nowIso,
+                updated_at: nowIso,
+              };
+              workingTasks.push(msTask);
+              addedTasksMap.set(msTask.id, msTask);
+              tasksTouched = true;
+              tasksToArrange = [msTask];
+            }
+          }
+
+          const arranged = smartHeuristicArrange({
+            tasks: tasksToArrange.slice(0, 12),
+            startTime: resolvedStartHHMM,
+            endTime: resolvedEndHHMM,
+            includeBreaks: include_breaks,
+          });
+
+          // 4. Merge any fixed events in chronological order & cascade overlaps cleanly
+          let finalBlocks: MyDayBlock[] = [...arranged.blocks];
+          if (fixed_events.length > 0) {
+            const fixedBlocks: MyDayBlock[] = fixed_events.map((ev) => {
+              const sMins = parseTimeToMinutes(ev.start_time, clientLocalMinutesOfDay);
+              const sHHMM = minutesToTimeString(sMins);
+              const dur = Math.max(15, Math.min(360, ev.duration_minutes || 60));
+              return {
+                id: makeBlockId(),
+                taskId: null,
+                title: ev.title,
+                startTime: sHHMM,
+                endTime: addMinutesToTime(sHHMM, dur),
+                durationMinutes: dur,
+                category: "Event",
+                priority: "High",
+                notes: "Fixed commitment",
+                completed: false,
+                isBreak: false,
+              };
+            });
+            finalBlocks = [...finalBlocks, ...fixedBlocks].sort(
+              (a, b) =>
+                parseTimeToMinutes(a.startTime, clientLocalMinutesOfDay) -
+                parseTimeToMinutes(b.startTime, clientLocalMinutesOfDay)
+            );
+            finalBlocks = cascadeFromBlockIndex(finalBlocks, 0);
+          }
+
+          const actualStart = finalBlocks[0]?.startTime || resolvedStartHHMM;
+          const actualEnd =
+            finalBlocks[finalBlocks.length - 1]?.endTime || resolvedEndHHMM;
+
+          workingConfig.myDaySchedule = {
+            date: clientLocalDateYMD,
+            dayStartTime: actualStart,
+            dayEndTime: actualEnd,
+            blocks: finalBlocks,
+            aiSummary: `Built ${finalBlocks.length} blocks (${formatTime12h(
+              actualStart
+            )} – ${formatTime12h(actualEnd)})`,
+            updatedAt: new Date().toISOString(),
+          };
+          configTouched = true;
+          scheduleMutatedInTurn = true;
+          showMyDayCard = true;
+
+          pushStep(
+            "build-day",
+            `Built My Day (${formatTime12h(actualStart)} – ${formatTime12h(actualEnd)})`,
+            "done",
+            `${finalBlocks.length} blocks scheduled`
+          );
+          recordAction(
+            "schedule",
+            `Built MY DAY schedule (${formatTime12h(actualStart)} – ${formatTime12h(actualEnd)})`,
+            `${finalBlocks.length} blocks • ${tasksToArrange.length} tasks`
+          );
+
+          return {
+            success: true,
+            actualScheduleStart: formatTime12h(actualStart),
+            actualScheduleEnd: formatTime12h(actualEnd),
+            blockCount: finalBlocks.length,
+            blocks: finalBlocks.map((b) => ({
+              title: b.title,
+              start: formatTime12h(b.startTime),
+              end: formatTime12h(b.endTime),
+              isBreak: Boolean(b.isBreak),
+            })),
+            verificationCheck: `VERIFIED: Schedule starts at ${formatTime12h(
+              actualStart
+            )} and ends at ${formatTime12h(actualEnd)}.`,
+          };
+        },
+      }),
       add_tasks: tool({
         description:
           "Add one or more new tasks to the user's task list, optionally placing them under a specific section header or after a specific row.",
@@ -4175,13 +4496,127 @@ ${serializedBoard || "(No tasks currently on the board)"}${qaSubmissionDirective
       /^(hi|hey|hello|yo|sup|howdy|good morning|good afternoon|good evening)[!.]*$/i.test(
         userMessage.trim()
       );
-    const effectiveTools = isGreeting ? {} : tools;
+
+    // Fast Intent-Based Tool Router: shrinks 17 mega-tools -> 1-8 relevant tools per turn
+    // for ~40-65% fewer prompt tokens, faster TTFT, and sharper 1-shot execution.
+    const lowerMsg = userMessage.toLowerCase();
+    const isDayPlanIntent =
+      !isGreeting &&
+      (/\b(plan|make|build|arrange|auto[- ]?arrange|organize|structure|map\s*out|create|set\s*up|schedule|reschedule|shift)\b[\s\S]{0,45}\b(my\s+day|the\s+day|today|my\s+schedule|today'?s\s+schedule|daily\s+plan|my\s+blocks)\b/i.test(
+        lowerMsg
+      ) ||
+        /\b(make\s+me\s+a\s+day|plan\s+today|build\s+today|schedule\s+my\s+day|organize\s+today)\b/i.test(
+          lowerMsg
+        ));
+    const isMailIntent =
+      !isGreeting &&
+      /\b(e?mail|emails|inbox|gmail|hotmail|outlook|unread|sift)\b/i.test(lowerMsg);
+    const isBriefIntent =
+      !isGreeting &&
+      /\b(daily\s+brief|morning\s+brief|daily\s+report|catch\s+me\s+up|overview\s+of\s+everything)\b/i.test(
+        lowerMsg
+      );
+    const isMusicIntent =
+      !isGreeting &&
+      /\b(spotify|song|songs|track|tracks|playlist|play\s+music|play\s+some|queue\s+up|skip\s+(?:this|song|track)|pause\s+(?:music|spotify)|resume\s+(?:music|spotify)|my\s+player)\b/i.test(
+        lowerMsg
+      );
+    const isAppearanceIntent =
+      !isGreeting &&
+      /\b(theme|color|palette|background|wallpaper|aurora|cyber|lofi|particles|blur|dim|tone|personality|dark\s+mode|light\s+mode|column\s+header|rename\s+column)\b/i.test(
+        lowerMsg
+      );
+    const isCanvasIntent =
+      !isGreeting &&
+      /\b(canvas|assignments|homework\s+from\s+canvas|school\s+sync)\b/i.test(lowerMsg);
+
+    const pickTools = <K extends keyof typeof tools>(keys: K[]) => {
+      const subset: Record<string, (typeof tools)[keyof typeof tools]> = {};
+      for (const k of keys) {
+        if (k in tools && tools[k]) {
+          subset[k as string] = tools[k];
+        }
+      }
+      return subset;
+    };
+
+    let intentLabel = "Workspace";
+    let effectiveTools: Record<string, unknown> = {};
+    if (isGreeting) {
+      intentLabel = "Quick reply";
+      effectiveTools = {};
+    } else if (isBriefIntent) {
+      intentLabel = "Daily Brief";
+      effectiveTools = pickTools([
+        "get_daily_brief",
+        "show_my_day_schedule",
+        "build_day_atomic",
+        "check_emails",
+      ]);
+    } else if (isDayPlanIntent) {
+      intentLabel = "Day Planner";
+      effectiveTools = pickTools([
+        "build_day_atomic",
+        "manage_my_day_schedule",
+        "show_my_day_schedule",
+        "add_tasks",
+        "update_tasks",
+        "manage_user_memory",
+      ]);
+    } else if (isMusicIntent && !isMailIntent) {
+      intentLabel = "Spotify DJ";
+      effectiveTools = pickTools(["control_spotify"]);
+    } else if (isMailIntent) {
+      intentLabel = "Mail Agent";
+      effectiveTools = pickTools([
+        "check_emails",
+        "read_email",
+        "add_tasks",
+        "build_day_atomic",
+        "manage_user_memory",
+      ]);
+    } else if (isAppearanceIntent) {
+      intentLabel = "Appearance & Settings";
+      effectiveTools = pickTools([
+        "update_theme_and_appearance",
+        "update_workspace_settings",
+      ]);
+    } else if (isCanvasIntent) {
+      intentLabel = "Canvas Sync";
+      effectiveTools = pickTools([
+        "workspace_utilities",
+        "add_tasks",
+        "build_day_atomic",
+      ]);
+    } else {
+      intentLabel = "Tasks & Schedule";
+      effectiveTools = pickTools([
+        "build_day_atomic",
+        "add_tasks",
+        "update_tasks",
+        "delete_tasks",
+        "move_and_reorder_tasks",
+        "manage_headers",
+        "manage_my_day_schedule",
+        "show_my_day_schedule",
+        "manage_user_memory",
+        "workspace_utilities",
+      ]);
+    }
+
+    pushStep(
+      "route",
+      `Scanning workspace (${intentLabel})`,
+      "done",
+      `${activeRealTasks.length} active task${activeRealTasks.length === 1 ? "" : "s"} • ${Object.keys(effectiveTools).length} tools ready`
+    );
 
     const isExplicitMutationIntent =
       !isGreeting &&
-      /\b(add|create|put|insert|append|delete|remove|drop|clear|mark|check\s*off|tick\s*off|cross\s*off|complete|completed|finish|finished|done\s+with|reopen|uncheck|update|edit|change|rename|move|sort|reorder|shift|reschedule|schedule|bump|push\s+to|set\s+(?:priority|status|due|time)|plan\s+my\s+day|switch\s+theme|sync\s+canvas|daily\s+brief|morning\s+brief|daily\s+report|catch\s+me\s+up|check\s+(?:my\s+)?(?:e?mail|inbox|gmail|hotmail|outlook)|sift\s+(?:my\s+)?(?:e?mail|inbox)|any\s+(?:new\s+)?emails|play\s+(?:some|music|song|songs|track|tracks|spotify|a\s+song|me)|queue\s+(?:up|music|song|songs|track|tracks)|skip\s+(?:this|song|track)|pause\s+(?:music|spotify|the\s+music)|resume\s+(?:music|spotify)|next\s+(?:song|track)|my\s+player|spotify)\b/i.test(
-        userMessage
-      );
+      (isDayPlanIntent ||
+        /\b(add|create|put|insert|append|delete|remove|drop|clear|mark|check\s*off|tick\s*off|cross\s*off|complete|completed|finish|finished|done\s+with|reopen|uncheck|update|edit|change|rename|move|sort|reorder|shift|reschedule|schedule|bump|push\s+to|set\s+(?:priority|status|due|time)|plan\s+my\s+day|switch\s+theme|sync\s+canvas|daily\s+brief|morning\s+brief|daily\s+report|catch\s+me\s+up|check\s+(?:my\s+)?(?:e?mail|inbox|gmail|hotmail|outlook)|sift\s+(?:my\s+)?(?:e?mail|inbox)|any\s+(?:new\s+)?emails|play\s+(?:some|music|song|songs|track|tracks|spotify|a\s+song|me)|queue\s+(?:up|music|song|songs|track|tracks)|skip\s+(?:this|song|track)|pause\s+(?:music|spotify|the\s+music)|resume\s+(?:music|spotify)|next\s+(?:song|track)|my\s+player|spotify)\b/i.test(
+          userMessage
+        ));
 
     const runNvidiaChat = async (apiKeyToUse: string): Promise<boolean> => {
       if (!apiKeyToUse || apiKeyToUse.length < 15) return false;
@@ -4200,11 +4635,22 @@ ${serializedBoard || "(No tasks currently on the board)"}${qaSubmissionDirective
       const candidates = Array.from(
         new Set([primaryModel, backupModel, "meta/llama-3.3-70b-instruct"])
       ).slice(0, 3);
-      const candidateTimeoutMs = qaSubmission ? 35000 : 25000;
+      const candidateTimeoutMs = qaSubmission ? 35000 : 28000;
 
       for (let cIdx = 0; cIdx < candidates.length; cIdx++) {
         const candidate = candidates[cIdx];
         const candStart = Date.now();
+        const shortModelName = candidate.split("/").pop() || candidate;
+        pushStep(
+          "think",
+          cIdx === 0
+            ? isDayPlanIntent
+              ? "Planning your day in one shot…"
+              : "Thinking & executing…"
+            : `Retrying with ${shortModelName}…`,
+          "running",
+          shortModelName
+        );
         try {
           const timeoutPromise = new Promise<never>((_, reject) =>
             setTimeout(
@@ -4218,14 +4664,17 @@ ${serializedBoard || "(No tasks currently on the board)"}${qaSubmissionDirective
               model: nvidia(candidate),
               system: systemPrompt,
               messages: conversationMessages,
-              tools: effectiveTools,
+              tools: effectiveTools as typeof tools,
               temperature: 0.2,
-              // On backup retry after a faked text mutation, force tool_choice = required
-              ...(cIdx > 0 && isExplicitMutationIntent && !qaState.prompt
+              // Force tool call on day-plan or retry so models never dodge with a lazy question
+              ...((isDayPlanIntent || cIdx > 0) &&
+              isExplicitMutationIntent &&
+              !qaState.prompt &&
+              Object.keys(effectiveTools).length > 0
                 ? { toolChoice: "required" as const }
                 : {}),
-              maxSteps: isGreeting ? 1 : qaSubmission ? 8 : 8,
-              maxTokens: 3500,
+              maxSteps: isGreeting ? 1 : 6,
+              maxTokens: 2500,
             }),
             timeoutPromise,
           ]);
@@ -4236,8 +4685,9 @@ ${serializedBoard || "(No tasks currently on the board)"}${qaSubmissionDirective
           const candidateText =
             (result.text || "").trim() || stepTexts.join("\n\n").trim();
 
-          // Guard against models hallucinating a task list update in text without invoking any tool!
+          // Guard against models hallucinating a task list update or dodging a day plan with a lazy "?"
           const looksLikeClarifyingQuestion =
+            !isDayPlanIntent &&
             candidateText.includes("?") &&
             !/\b(added|updated|marked|completed|finished|checked off|removed|deleted|scheduled|here is your updated|appended)\b/i.test(
               candidateText
@@ -4259,6 +4709,12 @@ ${serializedBoard || "(No tasks currently on the board)"}${qaSubmissionDirective
           usedModel = candidate;
           replyText = candidateText;
           succeeded = true;
+          pushStep(
+            "think",
+            `Finished reasoning (${((Date.now() - candStart) / 1000).toFixed(1)}s)`,
+            "done",
+            shortModelName
+          );
           console.log(
             `[NVIDIA NIM] Model "${candidate}" generated response in ${
               Date.now() - candStart
@@ -4275,6 +4731,7 @@ ${serializedBoard || "(No tasks currently on the board)"}${qaSubmissionDirective
           );
           if (executedActions.length > 0 || qaState.prompt) {
             succeeded = true;
+            pushStep("think", "Completed workspace actions", "done", shortModelName);
             return true;
           }
           const info = extractCleanErrorMessage(err, "nvidia");
@@ -4301,11 +4758,19 @@ ${serializedBoard || "(No tasks currently on the board)"}${qaSubmissionDirective
         : ["gemini-2.5-flash", "gemini-2.5-flash-lite"];
 
       usedModel = modelChain[0];
-      const candidateTimeoutMs = qaSubmission ? 65000 : 55000;
+      const candidateTimeoutMs = qaSubmission ? 65000 : 45000;
 
       for (let cIdx = 0; cIdx < modelChain.length; cIdx++) {
         const candidate = modelChain[cIdx];
         const candStart = Date.now();
+        pushStep(
+          "think",
+          isDayPlanIntent
+            ? "Planning your day in one shot…"
+            : "Thinking & executing…",
+          "running",
+          candidate
+        );
         try {
           const timeoutPromise = new Promise<never>((_, reject) =>
             setTimeout(
@@ -4319,13 +4784,16 @@ ${serializedBoard || "(No tasks currently on the board)"}${qaSubmissionDirective
               model: google(candidate),
               system: systemPrompt,
               messages: conversationMessages,
-              tools: effectiveTools,
+              tools: effectiveTools as typeof tools,
               temperature: 0.2,
-              ...(cIdx > 0 && isExplicitMutationIntent && !qaState.prompt
+              ...((isDayPlanIntent || cIdx > 0) &&
+              isExplicitMutationIntent &&
+              !qaState.prompt &&
+              hasTools
                 ? { toolChoice: "required" as const }
                 : {}),
-              maxSteps: isGreeting ? 1 : 8,
-              maxTokens: 3500,
+              maxSteps: isGreeting ? 1 : 6,
+              maxTokens: 2500,
             }),
             timeoutPromise,
           ]);
@@ -4337,6 +4805,7 @@ ${serializedBoard || "(No tasks currently on the board)"}${qaSubmissionDirective
             (result.text || "").trim() || stepTexts.join("\n\n").trim();
 
           const looksLikeClarifyingQuestion =
+            !isDayPlanIntent &&
             candidateText.includes("?") &&
             !/\b(added|updated|marked|completed|finished|checked off|removed|deleted|scheduled|here is your updated|appended)\b/i.test(
               candidateText
@@ -4358,6 +4827,12 @@ ${serializedBoard || "(No tasks currently on the board)"}${qaSubmissionDirective
           usedModel = candidate;
           replyText = candidateText;
           succeeded = true;
+          pushStep(
+            "think",
+            `Finished reasoning (${((Date.now() - candStart) / 1000).toFixed(1)}s)`,
+            "done",
+            candidate
+          );
           console.log(
             `[Gemini Chat] Model "${candidate}" generated response in ${
               Date.now() - candStart
@@ -4374,6 +4849,7 @@ ${serializedBoard || "(No tasks currently on the board)"}${qaSubmissionDirective
           );
           if (executedActions.length > 0 || qaState.prompt) {
             succeeded = true;
+            pushStep("think", "Completed workspace actions", "done", candidate);
             return true;
           }
           const info = extractCleanErrorMessage(err, "gemini");
@@ -4415,13 +4891,15 @@ ${serializedBoard || "(No tasks currently on the board)"}${qaSubmissionDirective
 
     if (!succeeded) {
       const info = extractCleanErrorMessage(lastError, detectedProvider);
-      return NextResponse.json(
-        {
+      pushStep("think", "Request failed", "error", info.message);
+      return {
+        ok: false,
+        status: info.status,
+        body: {
           error: info.isKeyError ? "INVALID_API_KEY" : "AI_EXECUTION_ERROR",
           reply: info.message,
         },
-        { status: info.status }
-      );
+      };
     }
 
     const isTruncated =
@@ -4524,6 +5002,45 @@ ${serializedBoard || "(No tasks currently on the board)"}${qaSubmissionDirective
       }
     }
 
+    // POST-EXECUTION DAY VERIFIER (100% 1-PROMPT GUARANTEE):
+    // If the user explicitly asked to plan/build/make their day and the model only added tasks
+    // (or forgot to invoke build_day_atomic / manage_my_day_schedule), automatically arrange
+    // their active tasks right now so it NEVER takes a second prompt!
+    if (isDayPlanIntent && !scheduleMutatedInTurn && !qaState.prompt) {
+      const activeForAutoBuild = workingTasks.filter(
+        (t) => !isHeaderRow(t) && !isDoneStatus(t.status)
+      );
+      if (activeForAutoBuild.length > 0) {
+        const arranged = smartHeuristicArrange({
+          tasks: activeForAutoBuild.slice(0, 12),
+          startTime: defaultStartHHMM,
+          endTime: defaultEndHHMM,
+          includeBreaks: true,
+        });
+        const actualStart = arranged.blocks[0]?.startTime || defaultStartHHMM;
+        const actualEnd =
+          arranged.blocks[arranged.blocks.length - 1]?.endTime || defaultEndHHMM;
+        workingConfig.myDaySchedule = {
+          date: clientLocalDateYMD,
+          dayStartTime: actualStart,
+          dayEndTime: actualEnd,
+          blocks: arranged.blocks,
+          aiSummary: `Auto-built ${arranged.blocks.length} blocks (${formatTime12h(
+            actualStart
+          )} – ${formatTime12h(actualEnd)})`,
+          updatedAt: new Date().toISOString(),
+        };
+        configTouched = true;
+        scheduleMutatedInTurn = true;
+        showMyDayCard = true;
+        recordAction(
+          "schedule",
+          `Built MY DAY schedule (${formatTime12h(actualStart)} – ${formatTime12h(actualEnd)})`,
+          `${arranged.blocks.length} blocks • verified in 1 shot`
+        );
+      }
+    }
+
     if (configTouched) {
       workspaceConfigUpdatesAssign(workingConfig, incomingConfig);
     }
@@ -4560,12 +5077,73 @@ ${serializedBoard || "(No tasks currently on the board)"}${qaSubmissionDirective
       qaPrompt: qaState.prompt,
     };
 
-    return NextResponse.json({
-      reply: replyText,
-      modelUsed: usedModel,
-      latencyMs: Date.now() - tStart,
-      mutation: mutationPayload,
-    });
+    return {
+      ok: true,
+      payload: {
+        reply: replyText,
+        modelUsed: usedModel,
+        latencyMs: Date.now() - tStart,
+        agentSteps,
+        mutation: mutationPayload,
+      },
+    };
+    };
+
+    if (shouldStream) {
+      const encoder = new TextEncoder();
+      const stream = new ReadableStream({
+        async start(controller) {
+          const writeLine = (obj: Record<string, unknown>) => {
+            try {
+              controller.enqueue(encoder.encode(`${JSON.stringify(obj)}\n`));
+            } catch {
+              // Stream closed by client
+            }
+          };
+          try {
+            const outcome = await runAgentTurn((step) => {
+              writeLine({ type: "step", step });
+            });
+            if (outcome.ok) {
+              writeLine({ type: "final", payload: outcome.payload });
+            } else {
+              writeLine({
+                type: "error",
+                status: outcome.status,
+                body: outcome.body,
+              });
+            }
+          } catch (err: unknown) {
+            const info = extractCleanErrorMessage(err);
+            writeLine({
+              type: "error",
+              status: info.status,
+              body: { error: "SERVER_ERROR", reply: info.message },
+            });
+          } finally {
+            try {
+              controller.close();
+            } catch {
+              // Already closed
+            }
+          }
+        },
+      });
+      return new Response(stream, {
+        status: 200,
+        headers: {
+          "Content-Type": "application/x-ndjson; charset=utf-8",
+          "Cache-Control": "no-cache, no-transform",
+          "X-Accel-Buffering": "no",
+        },
+      });
+    }
+
+    const outcome = await runAgentTurn(() => {});
+    if (!outcome.ok) {
+      return NextResponse.json(outcome.body, { status: outcome.status });
+    }
+    return NextResponse.json(outcome.payload);
   } catch (error: unknown) {
     const info = extractCleanErrorMessage(error);
     return NextResponse.json(

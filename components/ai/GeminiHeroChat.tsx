@@ -4,6 +4,7 @@ import React, { useState, useRef, useEffect, useMemo } from "react";
 import {
   AgentExecutedAction,
   AgentQAPrompt,
+  AgentStepItem,
   AgentWorkspaceMutationPayload,
   AIModelChoice,
   AIProvider,
@@ -402,6 +403,96 @@ function getActionCategoryIcon(category: AgentExecutedAction["category"]) {
   }
 }
 
+function AgentStepsTimeline({
+  steps,
+  isLive,
+  latencyMs,
+}: {
+  steps: AgentStepItem[];
+  isLive?: boolean;
+  latencyMs?: number;
+}) {
+  const [expanded, setExpanded] = useState(Boolean(isLive));
+  const isOpen = isLive || expanded;
+
+  if (!steps || steps.length === 0) return null;
+
+  const activeStep = steps.find((s) => s.status === "running");
+  const doneCount = steps.filter((s) => s.status === "done").length;
+
+  return (
+    <div className="rounded-2xl border border-white/[0.08] bg-white/[0.03] px-3 py-2 text-xs">
+      <button
+        type="button"
+        onClick={() => !isLive && setExpanded((prev) => !prev)}
+        className={`w-full flex items-center justify-between gap-2 text-left ${
+          isLive ? "cursor-default" : "cursor-pointer hover:text-white"
+        }`}
+      >
+        <span className="inline-flex items-center gap-2 min-w-0">
+          {isLive ? (
+            <Loader2 className="w-3.5 h-3.5 text-primary animate-spin shrink-0" />
+          ) : (
+            <Sparkles className="w-3.5 h-3.5 text-primary/80 shrink-0" />
+          )}
+          <span className="font-medium text-white/85 truncate">
+            {isLive
+              ? activeStep?.label || "Working on your request…"
+              : `Completed in ${doneCount || steps.length} step${
+                  (doneCount || steps.length) === 1 ? "" : "s"
+                }${
+                  typeof latencyMs === "number"
+                    ? ` · ${(latencyMs / 1000).toFixed(1)}s`
+                    : ""
+                }`}
+          </span>
+        </span>
+        {!isLive && (
+          <ChevronDown
+            className={`w-3.5 h-3.5 text-white/45 shrink-0 transition-transform duration-150 ${
+              expanded ? "rotate-180" : ""
+            }`}
+          />
+        )}
+      </button>
+
+      {isOpen && (
+        <div className="mt-2 ml-1.5 pl-3 border-l border-white/[0.10] space-y-1.5">
+          {steps.map((step) => (
+            <div key={step.id} className="flex items-start gap-2 leading-snug">
+              <span className="mt-[3px] shrink-0">
+                {step.status === "running" ? (
+                  <span className="block h-2 w-2 rounded-full bg-primary animate-pulse shadow-[0_0_8px_rgba(56,189,248,0.85)]" />
+                ) : step.status === "error" ? (
+                  <span className="block h-2 w-2 rounded-full bg-rose-400" />
+                ) : (
+                  <Check className="w-3 h-3 text-emerald-400 -ml-0.5" strokeWidth={2.8} />
+                )}
+              </span>
+              <div className="min-w-0 flex-1">
+                <span
+                  className={
+                    step.status === "running"
+                      ? "text-white/95 font-medium"
+                      : "text-white/65"
+                  }
+                >
+                  {step.label}
+                </span>
+                {step.detail && (
+                  <span className="ml-1.5 text-[10.5px] text-white/40">
+                    {step.detail}
+                  </span>
+                )}
+              </div>
+            </div>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}
+
 export const GeminiHeroChat: React.FC<GeminiHeroChatProps> = ({
   tasks,
   profile,
@@ -437,6 +528,7 @@ export const GeminiHeroChat: React.FC<GeminiHeroChatProps> = ({
     }
   }, [workspaceConfig.geminiModel]);
   const [isThinking, setIsThinking] = useState(false);
+  const [liveSteps, setLiveSteps] = useState<AgentStepItem[]>([]);
   const [plusMenuOpen, setPlusMenuOpen] = useState(false);
   const [modelMenuOpen, setModelMenuOpen] = useState(false);
   const [isListening, setIsListening] = useState(false);
@@ -782,12 +874,22 @@ export const GeminiHeroChat: React.FC<GeminiHeroChatProps> = ({
       const spotifyDeviceId =
         spotify.playback.activeDeviceId || spotify.sdkDeviceId || null;
 
+      setLiveSteps([
+        {
+          id: "init",
+          label: "Connecting to Kite agent…",
+          status: "running",
+          startedAt: Date.now(),
+        },
+      ]);
+
       const res = await fetch("/api/chat", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         signal: controller.signal,
         body: JSON.stringify({
           mode: "chat",
+          stream: true,
           message: promptText,
           history: historyForApi,
           tasks,
@@ -817,17 +919,73 @@ export const GeminiHeroChat: React.FC<GeminiHeroChatProps> = ({
         }),
       });
 
-      const data = await res.json();
+      const contentType = res.headers.get("content-type") || "";
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      let data: any = null;
+      let streamError: { reply?: string; error?: string } | null = null;
+      const collectedSteps: AgentStepItem[] = [];
 
-      if (!res.ok) {
+      const upsertStep = (step: AgentStepItem) => {
+        const idx = collectedSteps.findIndex((s) => s.id === step.id);
+        if (idx >= 0) collectedSteps[idx] = step;
+        else collectedSteps.push(step);
+        setLiveSteps([...collectedSteps]);
+      };
+
+      if (contentType.includes("application/x-ndjson") && res.body) {
+        const reader = res.body.getReader();
+        const decoder = new TextDecoder();
+        let buffer = "";
+
+        while (true) {
+          const { value, done } = await reader.read();
+          if (done) break;
+          buffer += decoder.decode(value, { stream: true });
+          const lines = buffer.split("\n");
+          buffer = lines.pop() || "";
+
+          for (const rawLine of lines) {
+            const line = rawLine.trim();
+            if (!line) continue;
+            try {
+              const evt = JSON.parse(line);
+              if (evt.type === "step" && evt.step) {
+                upsertStep(evt.step as AgentStepItem);
+              } else if (evt.type === "final" && evt.payload) {
+                data = evt.payload;
+              } else if (evt.type === "error") {
+                streamError = evt.body || {
+                  error: "AI_EXECUTION_ERROR",
+                  reply: "Something went wrong while communicating with the AI agent.",
+                };
+              }
+            } catch {
+              // Ignore malformed partial chunk
+            }
+          }
+        }
+        if (buffer.trim()) {
+          try {
+            const evt = JSON.parse(buffer.trim());
+            if (evt.type === "final" && evt.payload) data = evt.payload;
+            else if (evt.type === "error") streamError = evt.body;
+          } catch {}
+        }
+      } else {
+        data = await res.json();
+      }
+
+      if (!res.ok || streamError || !data) {
+        const errPayload = streamError || data || {};
         const errAssistant: HeroChatMessage = {
           id: `err-${Date.now()}`,
           role: "assistant",
           content:
-            data.reply ||
-            data.error ||
+            errPayload.reply ||
+            errPayload.error ||
             "Something went wrong while communicating with the AI agent.",
           timestamp: nowLabel,
+          agentSteps: collectedSteps.length > 0 ? collectedSteps : undefined,
           isError: true,
         };
         setMessages((prev) => [...prev, errAssistant]);
@@ -848,6 +1006,11 @@ export const GeminiHeroChat: React.FC<GeminiHeroChatProps> = ({
         undoSnap = onApplyAgentMutation(mutation);
       }
 
+      const finalSteps: AgentStepItem[] =
+        Array.isArray(data.agentSteps) && data.agentSteps.length > 0
+          ? data.agentSteps
+          : collectedSteps;
+
       const assistantMsg: HeroChatMessage = {
         id: `a-${Date.now()}`,
         role: "assistant",
@@ -857,6 +1020,8 @@ export const GeminiHeroChat: React.FC<GeminiHeroChatProps> = ({
           minute: "2-digit",
         }),
         modelUsed: data.modelUsed,
+        latencyMs: typeof data.latencyMs === "number" ? data.latencyMs : undefined,
+        agentSteps: finalSteps.length > 0 ? finalSteps : undefined,
         executedActions: mutation?.executedActions || [],
         undoSnapshot: undoSnap,
         showMyDayCard: Boolean(mutation?.showMyDayCard),
@@ -884,6 +1049,7 @@ export const GeminiHeroChat: React.FC<GeminiHeroChatProps> = ({
     } finally {
       clearTimeout(abortTimeout);
       setIsThinking(false);
+      setLiveSteps([]);
     }
   };
 
@@ -1805,6 +1971,14 @@ export const GeminiHeroChat: React.FC<GeminiHeroChatProps> = ({
               </div>
 
               <div className="flex-1 min-w-0 space-y-3">
+                {/* Collapsible ChatGPT / Gemini-Style Step-by-Step Agent Trace */}
+                {m.agentSteps && m.agentSteps.length > 0 && (
+                  <AgentStepsTimeline
+                    steps={m.agentSteps}
+                    latencyMs={m.latencyMs}
+                  />
+                )}
+
                 {/* Executed Workspace Operations Summary Card */}
                 {m.executedActions && m.executedActions.length > 0 && (
                   <div className="rounded-2xl border border-white/15 bg-[#16181e]/90 p-3.5 space-y-2.5 shadow-lg">
@@ -1990,13 +2164,19 @@ export const GeminiHeroChat: React.FC<GeminiHeroChatProps> = ({
           );
         })}
 
-        {/* Minimalistic Kite Flying Loading Animation */}
+        {/* Live Step-by-Step Agent Progress Timeline */}
         {isThinking && (
           <div className="flex items-start gap-3.5 py-1">
             <div className="mt-1 flex h-8 w-8 shrink-0 items-center justify-center rounded-full border border-primary/40 bg-primary/15 text-primary shadow-neon">
               <KiteLogoMark className="w-4 h-4" />
             </div>
-            <LiveThinkingLoader />
+            <div className="flex-1 min-w-0 space-y-2">
+              {liveSteps.length > 0 ? (
+                <AgentStepsTimeline steps={liveSteps} isLive />
+              ) : (
+                <LiveThinkingLoader />
+              )}
+            </div>
           </div>
         )}
 

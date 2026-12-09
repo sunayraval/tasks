@@ -550,12 +550,23 @@ export interface AgentUndoSnapshot {
   modifiedBefore: TaskItem[];
 }
 
+export interface AgentStepItem {
+  id: string;
+  label: string;
+  detail?: string;
+  status: "running" | "done" | "error";
+  startedAt?: number;
+  finishedAt?: number;
+}
+
 export interface HeroChatMessage {
   id: string;
   role: "user" | "assistant";
   content: string;
   timestamp: string;
   modelUsed?: string;
+  latencyMs?: number;
+  agentSteps?: AgentStepItem[];
   executedActions?: AgentExecutedAction[];
   undoSnapshot?: AgentUndoSnapshot | null;
   undone?: boolean;
