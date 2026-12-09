@@ -77,6 +77,11 @@ export const StudyCommonsDiagramCard: React.FC<StudyCommonsDiagramCardProps> = (
 
   const current = diagrams[activeIdx] || null;
 
+  // In embedded auto-visual mode, stay minimalist: if no real image exists for a topic, hide cleanly instead of showing an error box
+  if (embedded && !loading && error && diagrams.length === 0 && !searchOpen) {
+    return null;
+  }
+
   const handleSearchSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     if (!draftQuery.trim()) return;

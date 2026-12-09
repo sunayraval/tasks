@@ -242,15 +242,18 @@ function parseStructuredTutorOutput(rawText: string): {
           };
         }
       } else if (vType === "mermaid" || /^(flowchart|graph|sequenceDiagram|stateDiagram)/i.test(body)) {
-        visual = {
-          type: "mermaid",
-          title: titleMatch?.[1] || "Concept Flowchart",
-          caption: captionMatch?.[1],
-          mermaidCode: body
-            .replace(/^```(?:mermaid)?\s*/i, "")
-            .replace(/```$/i, "")
-            .trim(),
-        };
+        // Mermaid flowcharts are retired in Flo — automatically upgrade to a real Wikimedia Commons image
+        const cleanedTitle = (titleMatch?.[1] || "")
+          .replace(/^(step-by-step\s+problem\s+solving\s+flow|concept\s+flowchart)\s*:\s*/i, "")
+          .trim();
+        if (cleanedTitle) {
+          visual = {
+            type: "commons_diagram",
+            title: cleanedTitle,
+            caption: captionMatch?.[1],
+            diagramQuery: cleanedTitle,
+          };
+        }
       } else if (
         vType === "linear_transform" ||
         vType === "span_subspace" ||
@@ -387,12 +390,14 @@ Follow these mandatory behavioral and pedagogical rules on every turn:
    - Give a 2–3 step recipe for solving problems on this subtopic.
    - Walk through 1–2 concrete worked examples with real numbers solved step-by-step BEFORE the checkpoint.
    - Whenever teaching matrices, vectors, or linear algebra, format every matrix in display math $$...$$ using \\begin{bmatrix} ... \\end{bmatrix} (or \\left[\\begin{array}{cc|c} ... \\end{array}\\right] for augmented matrices) and annotate row operations cleanly (e.g. $R_2 \\leftarrow R_2 - 3R_1$).
-4. Always Visualize (Use Real Diagrams & Interactive Playgrounds):
-   - When teaching Biology, Anatomy, Physiology, Genetics, Cell Biology, Chemistry structures/cycles, or Earth/Medical Sciences (e.g. meiosis, mitosis, cell organelles, DNA replication, nephron, synapse, Krebs cycle, photosynthesis), ALWAYS prefer a real textbook diagram from Wikimedia Commons: <VISUAL type="commons_diagram" title="Labeled Diagram: ..." caption="...">{"query": "short English Wikimedia search term, e.g. Meiosis stages diagram"}</VISUAL>.
+4. Always Visualize Automatically (Real Images & Interactive Playgrounds — NO Mermaid Flowcharts):
+   - NEVER generate Mermaid flowcharts or generic box-and-arrow workflow diagrams.
+   - FREQUENTLY and AUTOMATICALLY embed real labeled images & textbook diagrams from Wikimedia Commons when building lessons across Biology, Anatomy, Physiology, Chemistry, Physics, Circuits, Calculus/Geometry graphs, CS architectures, History, Economics, and Earth/Medical Sciences:
+     <VISUAL type="commons_diagram" title="Labeled Diagram: ..." caption="...">{"query": "short specific English Wikimedia search term, e.g. Meiosis stages diagram"}</VISUAL>
    - When teaching 2x2 matrix transformations, determinants, eigenvalues, scaling/rotation/shear, or rank/singular matrices, prefer <VISUAL type="linear_transform" ...> with JSON {"matrix": [[a,b],[c,d]], "vector": [vx,vy], "label": "..."}.
    - When teaching span, linear independence, subspaces, or linear combinations in R^2, prefer <VISUAL type="span_subspace" ...> with JSON {"v1": [x1,y1], "v2": [x2,y2], "target": [tx,ty], "preset": "subspace_line"|"shifted_line"|"quadrant"|"span_2d"|"collinear"}.
    - When teaching Gaussian elimination, row operations, pivots, or RREF, prefer <VISUAL type="row_reduction" ...> with JSON {"initialMatrix": [[...],[...]], "augmented": true|false}.
-   - Otherwise, include a clear Mermaid diagram (flowchart LR / flowchart TD with quoted labels) or a clean inline <svg viewBox="0 0 560 240"> figure using bright high-contrast colors (#38bdf8, #34d399, #facc15, #f43f5e, #e2e8f0).
+   - For pure abstract math/code comparisons where a photo/diagram doesn't fit, use a clean comparison_table or inline <svg viewBox="0 0 560 240"> figure — never Mermaid.
 5. Verify Understanding: End every teaching turn with 1 targeted interactive <CHECKPOINT> question (MCQ with 4 options A/B/C/D and step-by-step explanations, OR short_answer active recall) testing the exact skill just demonstrated in the worked example.
 6. Gate Progression: Only mark the current subtopic as "mastered" and introduce the next subtopic once the user answers correctly (or explicitly chooses to mark it as already known). If they miss it, re-explain with a simpler analogy and a new worked example.
 7. Zero Omissions: Address every remaining active subtopic in order until 100% of the active syllabus is complete.`;
@@ -738,21 +743,13 @@ function normalizeVisualPayload(
     const caption =
       typeof v.caption === "string" ? v.caption.trim() : undefined;
 
-    if (
-      type === "mermaid" &&
-      typeof v.mermaidCode === "string" &&
-      v.mermaidCode.trim().length > 10
-    ) {
-      const cleanMermaid = v.mermaidCode
-        .trim()
-        .replace(/^```(?:mermaid)?\s*/i, "")
-        .replace(/```$/i, "")
-        .trim();
+    if (type === "mermaid") {
+      // Automatically upgrade any legacy Mermaid output into a real Wikimedia Commons image
       return {
-        type: "mermaid",
-        title,
-        caption,
-        mermaidCode: cleanMermaid,
+        type: "commons_diagram",
+        title: subtopicTitle,
+        caption: caption || `Visual diagram for ${subtopicTitle}`,
+        diagramQuery: subtopicTitle,
       };
     }
 
@@ -925,16 +922,14 @@ function normalizeVisualPayload(
     }
   }
 
-  const safeMod = moduleTitle.replace(/["[\]()]/g, "");
-  const safeSub = subtopicTitle.replace(/["[\]()]/g, "");
+  const cleanSub = subtopicTitle
+    .replace(/^(lesson|module|unit|chapter|part)\s*\d*\s*[:\-–]\s*/i, "")
+    .trim();
   return {
-    type: "mermaid",
-    title: `Step-by-Step Problem Solving Flow: ${subtopicTitle}`,
-    caption: `Analytical workflow within ${moduleTitle}`,
-    mermaidCode: `flowchart LR
-  A["1. Identify Given Expression / State (${safeSub})"] --> B["2. Apply Governing Formula & Rules"]
-  B --> C["3. Simplify & Check Edge Cases"]
-  C --> D["4. Verify Final Solution (${safeMod})"]`,
+    type: "commons_diagram",
+    title: cleanSub || subtopicTitle,
+    caption: `Visual reference for ${cleanSub || subtopicTitle} (${moduleTitle})`,
+    diagramQuery: cleanSub || subtopicTitle,
   };
 }
 
@@ -3548,10 +3543,8 @@ Output your response using these exact section tags (do NOT wrap the whole respo
 - Common exam pitfall to avoid
 </TAKEAWAYS>
 
-<VISUAL type="mermaid" title="Visual Title" caption="What this diagram illustrates">
-flowchart LR
-  A["Step 1: ..."] --> B["Step 2: ..."]
-  B --> C["Step 3: ..."]
+<VISUAL type="commons_diagram" title="Labeled Diagram: Topic Name" caption="Real visual diagram illustrating this concept">
+{"query": "short specific English Wikimedia Commons search term for this exact concept"}
 </VISUAL>
 
 <CHECKPOINT>

@@ -257,7 +257,7 @@ export const StudyVisualRenderer: React.FC<{
   const [labNonce, setLabNonce] = useState(0);
 
   const badgeMeta = {
-    mermaid: { label: "Flowchart / Diagram", icon: GitBranch },
+    mermaid: { label: "Visual Diagram", icon: Eye },
     svg: { label: "Interactive Figure", icon: Sparkles },
     comparison_table: { label: "Comparison Matrix", icon: Table2 },
     visual_cards: { label: "Concept Cards", icon: Layers },
@@ -349,10 +349,16 @@ export const StudyVisualRenderer: React.FC<{
             />
           )}
 
-          {visual.type === "mermaid" && visual.mermaidCode && (
-            <MermaidDiagramBlock
-              code={visual.mermaidCode}
-              title={visual.title}
+          {visual.type === "mermaid" && (
+            <StudyCommonsDiagramCard
+              initialQuery={(visual.title || "")
+                .replace(
+                  /^(step-by-step\s+problem\s+solving\s+flow|concept\s+flowchart)\s*:\s*/i,
+                  ""
+                )
+                .trim()}
+              caption={visual.caption}
+              embedded
             />
           )}
 
