@@ -7,13 +7,13 @@ final class HUDPanel: NSPanel {
 }
 
 final class DraggableWebView: WKWebView {
+    var allowSurfaceDrag: Bool = false
     private var isDraggingWindow = false
     private var dragStartMouse: NSPoint = .zero
     private var dragStartOrigin: NSPoint = .zero
 
     override func mouseDown(with event: NSEvent) {
         let pt = convert(event.locationInWindow, from: nil)
-        // Top 46pt header bar (excluding the right-side 96pt action buttons) OR Option-click anywhere
         let inHeaderDragZone = pt.y >= bounds.height - 46 && pt.x <= bounds.width - 96
         let optionHeld = event.modifierFlags.contains(.option)
 
@@ -47,25 +47,67 @@ final class DraggableWebView: WKWebView {
     }
 }
 
+struct WidgetSpec {
+    let type: String
+    let width: CGFloat
+    let height: CGFloat
+    let isPill: Bool
+}
+
+let KITE_WIDGET_SPECS: [String: WidgetSpec] = [
+    "overview":      WidgetSpec(type: "overview",      width: 300, height: 245, isPill: false),
+    "flight":        WidgetSpec(type: "flight",        width: 172, height: 172, isPill: false),
+    "next_up":       WidgetSpec(type: "next_up",       width: 172, height: 172, isPill: false),
+    "grades":        WidgetSpec(type: "grades",        width: 172, height: 172, isPill: false),
+    "journey":       WidgetSpec(type: "journey",       width: 172, height: 172, isPill: false),
+    "velocity":      WidgetSpec(type: "velocity",      width: 172, height: 172, isPill: false),
+    "today":         WidgetSpec(type: "today",         width: 316, height: 168, isPill: false),
+    "my_day":        WidgetSpec(type: "my_day",        width: 336, height: 152, isPill: false),
+    "flo_recall":    WidgetSpec(type: "flo_recall",    width: 304, height: 166, isPill: false),
+    "mail":          WidgetSpec(type: "mail",          width: 304, height: 158, isPill: false),
+    "now_playing":   WidgetSpec(type: "now_playing",   width: 280, height: 52,  isPill: true),
+    "quick_capture": WidgetSpec(type: "quick_capture", width: 332, height: 52,  isPill: true),
+]
+
+final class WidgetInstance {
+    let type: String
+    let panel: HUDPanel
+    let glassView: NSVisualEffectView
+    let webView: DraggableWebView
+
+    init(type: String, panel: HUDPanel, glassView: NSVisualEffectView, webView: DraggableWebView) {
+        self.type = type
+        self.panel = panel
+        self.glassView = glassView
+        self.webView = webView
+    }
+}
+
 @MainActor
 final class KiteAppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScriptMessageHandler {
     private var statusItem: NSStatusItem!
-    private var panel: HUDPanel!
-    private var glassView: NSVisualEffectView!
-    private var webView: DraggableWebView!
     private var statusMenu: NSMenu!
     private var desktopModeItem: NSMenuItem!
     private var floatingModeItem: NSMenuItem!
 
+    private var widgets: [String: WidgetInstance] = [:]
+    private var panelToType: [ObjectIdentifier: String] = [:]
+    private var webViewToType: [ObjectIdentifier: String] = [:]
+
+    private var galleryPanel: HUDPanel?
+    private var galleryWebView: WKWebView?
+
     private var kiteOrigin: String = "https://kite.sunayraval.com"
     private var kiteToken: String = ""
     private var isFloatingMode: Bool = false
+    private var widgetsHidden: Bool = false
+    private var enabledTypes: [String] = ["overview"]
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         NSApp.setActivationPolicy(.accessory)
         loadConfig()
         setupStatusBar()
-        setupPanel()
+        spawnEnabledWidgets()
         setupSleepObservers()
     }
 
@@ -79,7 +121,13 @@ final class KiteAppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, 
         }
         isFloatingMode = defaults.bool(forKey: "kiteFloatingMode")
 
-        // Allow CLI arguments or config.json inside bundle Resources to override
+        if let savedTypes = defaults.stringArray(forKey: "kiteEnabledWidgets"), !savedTypes.isEmpty {
+            let valid = savedTypes.filter { KITE_WIDGET_SPECS[$0] != nil }
+            if !valid.isEmpty {
+                enabledTypes = valid
+            }
+        }
+
         if let resPath = Bundle.main.resourcePath {
             let cfgPath = (resPath as NSString).appendingPathComponent("config.json")
             if let data = try? Data(contentsOf: URL(fileURLWithPath: cfgPath)),
@@ -96,14 +144,41 @@ final class KiteAppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, 
         }
     }
 
-    private func widgetURL() -> URL {
+    private func persistEnabledTypes() {
+        UserDefaults.standard.set(enabledTypes, forKey: "kiteEnabledWidgets")
+    }
+
+    private func widgetURL(for type: String, authFragment: String? = nil) -> URL {
         let base = kiteOrigin.trimmingCharacters(in: CharacterSet(charactersIn: "/"))
-        var urlStr = "\(base)/widget?transparent=1"
+        var urlStr = "\(base)/widget?transparent=1&type=\(type)"
         if !kiteToken.isEmpty {
             let encoded = kiteToken.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? kiteToken
             urlStr += "&token=\(encoded)"
         }
-        return URL(string: urlStr) ?? URL(string: "https://kite.sunayraval.com/widget?transparent=1")!
+        if let frag = authFragment, !frag.isEmpty {
+            urlStr += "#\(frag)"
+        }
+        return URL(string: urlStr) ?? URL(string: "https://kite.sunayraval.com/widget?transparent=1&type=\(type)")!
+    }
+
+    private func galleryURL() -> URL {
+        let base = kiteOrigin.trimmingCharacters(in: CharacterSet(charactersIn: "/"))
+        let csv = enabledTypes.joined(separator: ",")
+        return URL(string: "\(base)/widget/gallery?enabled=\(csv)") ?? URL(string: "https://kite.sunayraval.com/widget/gallery")!
+    }
+
+    private func makeRoundedMaskImage(cornerRadius: CGFloat) -> NSImage {
+        let r = max(4, cornerRadius)
+        let edgeLength = 2.0 * r + 2.0
+        let maskImage = NSImage(size: NSSize(width: edgeLength, height: edgeLength), flipped: false) { rect in
+            let bezierPath = NSBezierPath(roundedRect: rect, xRadius: r, yRadius: r)
+            NSColor.black.set()
+            bezierPath.fill()
+            return true
+        }
+        maskImage.capInsets = NSEdgeInsets(top: r, left: r, bottom: r, right: r)
+        maskImage.resizingMode = .stretch
+        return maskImage
     }
 
     private func makeKiteMenuBarIcon() -> NSImage {
@@ -112,19 +187,17 @@ final class KiteAppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, 
             NSColor.labelColor.setStroke()
             NSColor.labelColor.withAlphaComponent(0.22).setFill()
 
-            // Crisp diamond kite body
             let body = NSBezierPath()
-            body.move(to: NSPoint(x: 9.5, y: 15.0))   // top tip
-            body.line(to: NSPoint(x: 14.5, y: 10.0))  // right wing
-            body.line(to: NSPoint(x: 7.5, y: 4.5))    // bottom tip
-            body.line(to: NSPoint(x: 3.5, y: 10.5))   // left wing
+            body.move(to: NSPoint(x: 9.5, y: 15.0))
+            body.line(to: NSPoint(x: 14.5, y: 10.0))
+            body.line(to: NSPoint(x: 7.5, y: 4.5))
+            body.line(to: NSPoint(x: 3.5, y: 10.5))
             body.close()
             body.lineWidth = 1.4
             body.lineJoinStyle = .round
             body.fill()
             body.stroke()
 
-            // Subtle inner cross-spar
             let spar = NSBezierPath()
             spar.move(to: NSPoint(x: 9.5, y: 15.0))
             spar.line(to: NSPoint(x: 7.5, y: 4.5))
@@ -134,7 +207,6 @@ final class KiteAppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, 
             NSColor.labelColor.withAlphaComponent(0.65).setStroke()
             spar.stroke()
 
-            // Flowing kite tail
             let tail = NSBezierPath()
             tail.move(to: NSPoint(x: 7.5, y: 4.5))
             tail.curve(
@@ -146,7 +218,6 @@ final class KiteAppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, 
             tail.lineCapStyle = .round
             NSColor.labelColor.setStroke()
             tail.stroke()
-
             return true
         }
         img.isTemplate = true
@@ -161,117 +232,100 @@ final class KiteAppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, 
         landed: Bool
     ) -> NSImage {
         let clamped = max(0.0, min(1.0, progress))
-        let codeFont = NSFont.systemFont(ofSize: 11.5, weight: .semibold)
-        let clockFont = NSFont.monospacedDigitSystemFont(ofSize: 11.5, weight: .medium)
+        let height: CGFloat = 22
+        let midY: CGFloat = height / 2.0
 
-        // Match current macOS menu bar appearance (light or dark)
-        let isDarkBar = statusItem.button?.effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
-        let primaryInk: NSColor = isDarkBar ? .white : .black
-        let mutedInk: NSColor = primaryInk.withAlphaComponent(0.36)
-        let accentBlue: NSColor = landed
-            ? NSColor(red: 0.20, green: 0.83, blue: 0.60, alpha: 1.0)
-            : NSColor(red: 0.22, green: 0.74, blue: 0.98, alpha: 1.0)
+        let codeFont = NSFont.systemFont(ofSize: 11, weight: .semibold)
+        let clockFont = NSFont.monospacedDigitSystemFont(ofSize: 11, weight: .medium)
+        let textColor = NSColor.labelColor
+        let secondaryColor = NSColor.labelColor.withAlphaComponent(0.72)
 
-        let codeAttrs: [NSAttributedString.Key: Any] = [
-            .font: codeFont,
-            .foregroundColor: primaryInk,
-        ]
-        let clockAttrs: [NSAttributedString.Key: Any] = [
-            .font: clockFont,
-            .foregroundColor: primaryInk.withAlphaComponent(0.88),
-        ]
+        let originStr = NSAttributedString(string: origin, attributes: [.font: codeFont, .foregroundColor: textColor])
+        let destStr = NSAttributedString(string: dest, attributes: [.font: codeFont, .foregroundColor: textColor])
+        let clockStr = NSAttributedString(string: clock, attributes: [.font: clockFont, .foregroundColor: secondaryColor])
 
-        let origStr = NSAttributedString(string: origin, attributes: codeAttrs)
-        let destStr = NSAttributedString(string: dest, attributes: codeAttrs)
-        let clockStr = NSAttributedString(string: clock, attributes: clockAttrs)
-
-        let origW = ceil(origStr.size().width)
+        let originW = ceil(originStr.size().width)
         let destW = ceil(destStr.size().width)
         let clockW = ceil(clockStr.size().width)
-        let trackW: CGFloat = 58.0
-        let height: CGFloat = 22.0
-        let padX: CGFloat = 4.0
-        let gap: CGFloat = 6.0
 
-        let totalW = padX + origW + gap + trackW + gap + destW + gap + clockW + padX
+        let padX: CGFloat = 4
+        let gap: CGFloat = 6
+        let trackW: CGFloat = 56
+        let totalW = padX + originW + gap + trackW + gap + destW + (clock.isEmpty ? 0 : (7 + clockW)) + padX
+
         let img = NSImage(size: NSSize(width: totalW, height: height), flipped: false) { _ in
-            let midY = height / 2.0
-
-            // 1. Origin airport code (e.g. JFK)
             var x = padX
-            origStr.draw(at: NSPoint(x: x, y: midY - origStr.size().height / 2.0 + 0.5))
-            x += origW + gap
+            let originSize = originStr.size()
+            originStr.draw(at: NSPoint(x: x, y: round((height - originSize.height) / 2.0)))
+            x += originW + gap
 
-            // 2. Apple-style solid + dashed progress track with glowing plane indicator
-            let trackStart = x
-            let trackEnd = x + trackW
-            let planeX = trackStart + 6.0 + clamped * (trackW - 12.0)
+            let trackStartX = x
+            let trackEndX = x + trackW
+            let planeX = trackStartX + max(6, min(trackW - 6, trackW * clamped))
 
-            // Solid completed track to the left of the plane
-            if planeX - 8.0 > trackStart {
+            if planeX - 8 > trackStartX {
                 let solid = NSBezierPath()
-                solid.move(to: NSPoint(x: trackStart, y: midY))
-                solid.line(to: NSPoint(x: planeX - 8.0, y: midY))
-                solid.lineWidth = 1.8
+                solid.move(to: NSPoint(x: trackStartX, y: midY))
+                solid.line(to: NSPoint(x: planeX - 8, y: midY))
+                solid.lineWidth = 1.75
                 solid.lineCapStyle = .round
-                primaryInk.withAlphaComponent(0.92).setStroke()
+                NSColor.labelColor.withAlphaComponent(0.92).setStroke()
                 solid.stroke()
             }
 
-            // Dashed remaining track to the right of the plane
-            if trackEnd > planeX + 8.0 {
+            if trackEndX > planeX + 8 {
                 let dashed = NSBezierPath()
-                dashed.move(to: NSPoint(x: planeX + 8.0, y: midY))
-                dashed.line(to: NSPoint(x: trackEnd, y: midY))
+                dashed.move(to: NSPoint(x: planeX + 8, y: midY))
+                dashed.line(to: NSPoint(x: trackEndX, y: midY))
                 dashed.lineWidth = 1.5
                 dashed.lineCapStyle = .round
-                let pattern: [CGFloat] = [2.2, 2.8]
-                dashed.setLineDash(pattern, count: 2, phase: 0)
-                mutedInk.setStroke()
+                dashed.setLineDash([2.2, 3.2], count: 2, phase: 0)
+                NSColor.labelColor.withAlphaComponent(0.35).setStroke()
                 dashed.stroke()
             }
 
-            // Subtle Apple blue radial glow ring behind the plane (matches user's reference!)
-            let haloRect = NSRect(x: planeX - 7.5, y: midY - 7.5, width: 15, height: 15)
-            accentBlue.withAlphaComponent(0.22).setFill()
-            NSBezierPath(ovalIn: haloRect).fill()
+            let accentColor = landed
+                ? NSColor(calibratedRed: 0.20, green: 0.83, blue: 0.55, alpha: 1.0)
+                : NSColor(calibratedRed: 0.16, green: 0.68, blue: 1.0, alpha: 1.0)
 
-            let innerRingRect = NSRect(x: planeX - 5.2, y: midY - 5.2, width: 10.4, height: 10.4)
-            accentBlue.withAlphaComponent(0.32).setFill()
-            NSBezierPath(ovalIn: innerRingRect).fill()
+            let outerGlowRect = NSRect(x: planeX - 8.5, y: midY - 8.5, width: 17, height: 17)
+            accentColor.withAlphaComponent(0.20).setFill()
+            NSBezierPath(ovalIn: outerGlowRect).fill()
 
-            // Crisp SF Symbol airplane centered on the progress position
-            if let planeSym = NSImage(systemSymbolName: "airplane", accessibilityDescription: nil) {
-                let symConfig = NSImage.SymbolConfiguration(pointSize: 9.5, weight: .semibold)
-                    .applying(NSImage.SymbolConfiguration(paletteColors: [accentBlue]))
-                let styledPlane = planeSym.withSymbolConfiguration(symConfig) ?? planeSym
-                let pSize = styledPlane.size
-                styledPlane.draw(
+            let innerGlowRect = NSRect(x: planeX - 6.0, y: midY - 6.0, width: 12, height: 12)
+            accentColor.withAlphaComponent(0.32).setFill()
+            NSBezierPath(ovalIn: innerGlowRect).fill()
+
+            let symbolConfig = NSImage.SymbolConfiguration(pointSize: 10.5, weight: .semibold)
+            if let planeSymbol = NSImage(systemSymbolName: "airplane", accessibilityDescription: "Flight")?
+                .withSymbolConfiguration(symbolConfig) {
+                let pSize = planeSymbol.size
+                let tinted = NSImage(size: pSize, flipped: false) { rect in
+                    planeSymbol.draw(in: rect)
+                    accentColor.set()
+                    rect.fill(using: .sourceAtop)
+                    return true
+                }
+                tinted.draw(
                     in: NSRect(
                         x: planeX - pSize.width / 2.0,
                         y: midY - pSize.height / 2.0,
                         width: pSize.width,
                         height: pSize.height
-                    ),
-                    from: .zero,
-                    operation: .sourceOver,
-                    fraction: 1.0
+                    )
                 )
-            } else {
-                let dot = NSRect(x: planeX - 3, y: midY - 3, width: 6, height: 6)
-                accentBlue.setFill()
-                NSBezierPath(ovalIn: dot).fill()
             }
 
-            x = trackEnd + gap
+            x = trackEndX + gap
+            let destSize = destStr.size()
+            destStr.draw(at: NSPoint(x: x, y: round((height - destSize.height) / 2.0)))
+            x += destW
 
-            // 3. Destination airport code (e.g. BOS)
-            destStr.draw(at: NSPoint(x: x, y: midY - destStr.size().height / 2.0 + 0.5))
-            x += destW + gap
-
-            // 4. Monospaced countdown clock
-            clockStr.draw(at: NSPoint(x: x, y: midY - clockStr.size().height / 2.0 + 0.5))
-
+            if !clock.isEmpty {
+                x += 7
+                let clockSize = clockStr.size()
+                clockStr.draw(at: NSPoint(x: x, y: round((height - clockSize.height) / 2.0)))
+            }
             return true
         }
         img.isTemplate = false
@@ -284,15 +338,19 @@ final class KiteAppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, 
             btn.image = makeKiteMenuBarIcon()
             btn.imagePosition = .imageOnly
             btn.title = ""
-            btn.toolTip = "Kite Widget"
+            btn.toolTip = "Kite Widgets — Click to manage desktop widgets"
             btn.target = self
-            btn.action = #selector(handleStatusBarClick(_:))
+            btn.action = #selector(statusItemClicked(_:))
             btn.sendAction(on: [.leftMouseUp, .rightMouseUp])
         }
 
         statusMenu = NSMenu()
 
-        let toggleItem = NSMenuItem(title: "Show / Hide Widget", action: #selector(togglePanelVisibility), keyEquivalent: "k")
+        let galleryItem = NSMenuItem(title: "Kite Widgets… (Add & Arrange)", action: #selector(openWidgetsGallery), keyEquivalent: "e")
+        galleryItem.target = self
+        statusMenu.addItem(galleryItem)
+
+        let toggleItem = NSMenuItem(title: "Show / Hide All Widgets", action: #selector(toggleAllWidgetsVisibility), keyEquivalent: "k")
         toggleItem.target = self
         statusMenu.addItem(toggleItem)
 
@@ -310,7 +368,7 @@ final class KiteAppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, 
 
         statusMenu.addItem(NSMenuItem.separator())
 
-        let reloadItem = NSMenuItem(title: "Reload Widget", action: #selector(reloadWidget), keyEquivalent: "r")
+        let reloadItem = NSMenuItem(title: "Reload All Widgets", action: #selector(reloadAllWidgets), keyEquivalent: "r")
         reloadItem.target = self
         statusMenu.addItem(reloadItem)
 
@@ -320,41 +378,46 @@ final class KiteAppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, 
 
         statusMenu.addItem(NSMenuItem.separator())
 
-        let quitItem = NSMenuItem(title: "Quit Kite Widget", action: #selector(quitApp), keyEquivalent: "q")
+        let quitItem = NSMenuItem(title: "Quit Kite Widgets", action: #selector(quitApp), keyEquivalent: "q")
         quitItem.target = self
         statusMenu.addItem(quitItem)
     }
 
-    private func makeRoundedMaskImage(cornerRadius: CGFloat) -> NSImage {
-        let edgeLength = 2.0 * cornerRadius + 2.0
-        let maskImage = NSImage(size: NSSize(width: edgeLength, height: edgeLength), flipped: false) { rect in
-            let bezierPath = NSBezierPath(roundedRect: rect, xRadius: cornerRadius, yRadius: cornerRadius)
-            NSColor.black.set()
-            bezierPath.fill()
-            return true
-        }
-        maskImage.capInsets = NSEdgeInsets(top: cornerRadius, left: cornerRadius, bottom: cornerRadius, right: cornerRadius)
-        maskImage.resizingMode = .stretch
-        return maskImage
+    private func defaultOrigin(for spec: WidgetSpec, index: Int) -> NSPoint {
+        let screenFrame = NSScreen.main?.visibleFrame ?? NSRect(x: 0, y: 0, width: 1440, height: 900)
+        let offset = CGFloat(index) * 28
+        let x = round(screenFrame.midX - spec.width / 2 + offset)
+        let y = round(screenFrame.midY - spec.height / 2 - offset)
+        return NSPoint(x: x, y: y)
     }
 
-    private func setupPanel() {
-        let screenFrame = NSScreen.main?.visibleFrame ?? NSRect(x: 0, y: 0, width: 1440, height: 900)
-        let initWidth: CGFloat = 348
-        let initHeight: CGFloat = 440
-        let defaults = UserDefaults.standard
-        let initX: CGFloat
-        let initY: CGFloat
-        if defaults.object(forKey: "kitePanelX") != nil && defaults.object(forKey: "kitePanelY") != nil {
-            initX = CGFloat(defaults.double(forKey: "kitePanelX"))
-            initY = CGFloat(defaults.double(forKey: "kitePanelY"))
-        } else {
-            initX = round(screenFrame.midX - initWidth / 2)
-            initY = round(screenFrame.midY - initHeight / 2)
+    @discardableResult
+    private func spawnWidget(type: String, at explicitOrigin: NSPoint? = nil) -> WidgetInstance? {
+        guard let spec = KITE_WIDGET_SPECS[type] else { return nil }
+        if let existing = widgets[type] {
+            if let pt = explicitOrigin {
+                existing.panel.setFrameOrigin(pt)
+                savePosition(for: type, origin: pt)
+            }
+            existing.panel.orderFrontRegardless()
+            return existing
         }
 
-        let frame = NSRect(x: initX, y: initY, width: initWidth, height: initHeight)
-        panel = HUDPanel(
+        let defaults = UserDefaults.standard
+        let origin: NSPoint
+        if let pt = explicitOrigin {
+            origin = pt
+        } else if defaults.object(forKey: "kiteWidgetX_\(type)") != nil && defaults.object(forKey: "kiteWidgetY_\(type)") != nil {
+            origin = NSPoint(
+                x: CGFloat(defaults.double(forKey: "kiteWidgetX_\(type)")),
+                y: CGFloat(defaults.double(forKey: "kiteWidgetY_\(type)"))
+            )
+        } else {
+            origin = defaultOrigin(for: spec, index: widgets.count)
+        }
+
+        let frame = NSRect(origin: origin, size: NSSize(width: spec.width, height: spec.height))
+        let panel = HUDPanel(
             contentRect: frame,
             styleMask: [.borderless],
             backing: .buffered,
@@ -369,17 +432,17 @@ final class KiteAppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, 
         panel.ignoresMouseEvents = false
         panel.acceptsMouseMovedEvents = true
         panel.collectionBehavior = [.canJoinAllSpaces, .stationary, .ignoresCycle]
-        applyWindowLevel()
+        applyWindowLevel(to: panel)
 
-        // Native macOS Liquid Glass backdrop with true curved 28px maskImage (no rectangular edges!)
-        glassView = NSVisualEffectView(frame: NSRect(origin: .zero, size: frame.size))
+        let radius: CGFloat = spec.isPill ? floor(spec.height / 2) : 28
+        let glassView = NSVisualEffectView(frame: NSRect(origin: .zero, size: frame.size))
         glassView.autoresizingMask = [.width, .height]
         glassView.material = .hudWindow
         glassView.blendingMode = .behindWindow
         glassView.state = .active
-        glassView.maskImage = makeRoundedMaskImage(cornerRadius: 28)
+        glassView.maskImage = makeRoundedMaskImage(cornerRadius: radius)
         glassView.wantsLayer = true
-        glassView.layer?.cornerRadius = 28
+        glassView.layer?.cornerRadius = radius
         glassView.layer?.masksToBounds = true
 
         let contentController = WKUserContentController()
@@ -393,31 +456,62 @@ final class KiteAppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, 
         config.websiteDataStore = .default()
         config.suppressesIncrementalRendering = false
 
-        webView = DraggableWebView(frame: glassView.bounds, configuration: config)
+        let webView = DraggableWebView(frame: glassView.bounds, configuration: config)
         webView.autoresizingMask = [.width, .height]
         webView.setValue(false, forKey: "drawsBackground")
 
         glassView.addSubview(webView)
         panel.contentView = glassView
         panel.invalidateShadow()
-        webView.load(URLRequest(url: widgetURL()))
-        panel.orderFrontRegardless()
+        webView.load(URLRequest(url: widgetURL(for: type)))
+        if !widgetsHidden {
+            panel.orderFrontRegardless()
+        }
+
+        let instance = WidgetInstance(type: type, panel: panel, glassView: glassView, webView: webView)
+        widgets[type] = instance
+        panelToType[ObjectIdentifier(panel)] = type
+        webViewToType[ObjectIdentifier(webView)] = type
+        return instance
+    }
+
+    private func removeWidget(type: String) {
+        guard let inst = widgets.removeValue(forKey: type) else { return }
+        panelToType.removeValue(forKey: ObjectIdentifier(inst.panel))
+        webViewToType.removeValue(forKey: ObjectIdentifier(inst.webView))
+        inst.panel.orderOut(nil)
+        inst.panel.close()
+    }
+
+    private func spawnEnabledWidgets() {
+        for type in enabledTypes {
+            spawnWidget(type: type)
+        }
+    }
+
+    private func savePosition(for type: String, origin: NSPoint) {
+        UserDefaults.standard.set(Double(origin.x), forKey: "kiteWidgetX_\(type)")
+        UserDefaults.standard.set(Double(origin.y), forKey: "kiteWidgetY_\(type)")
     }
 
     func windowDidMove(_ notification: Notification) {
-        let f = panel.frame
-        UserDefaults.standard.set(Double(f.origin.x), forKey: "kitePanelX")
-        UserDefaults.standard.set(Double(f.origin.y), forKey: "kitePanelY")
+        guard let win = notification.object as? HUDPanel,
+              let type = panelToType[ObjectIdentifier(win)] else { return }
+        savePosition(for: type, origin: win.frame.origin)
     }
 
-    private func applyWindowLevel() {
-        guard panel != nil else { return }
+    private func applyWindowLevel(to panel: HUDPanel) {
         if isFloatingMode {
             panel.level = .floating
         } else {
-            // Same layer as native macOS desktop widgets: behind all apps, 100% clickable & interactive
             let desktopWidgetLevel = Int(CGWindowLevelForKey(.desktopIconWindow))
             panel.level = NSWindow.Level(rawValue: desktopWidgetLevel)
+        }
+    }
+
+    private func applyWindowLevelToAll() {
+        for (_, inst) in widgets {
+            applyWindowLevel(to: inst.panel)
         }
         desktopModeItem?.state = isFloatingMode ? .off : .on
         floatingModeItem?.state = isFloatingMode ? .on : .off
@@ -432,49 +526,112 @@ final class KiteAppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, 
             queue: .main
         ) { [weak self] _ in
             Task { @MainActor in
-                self?.webView?.evaluateJavaScript("document.dispatchEvent(new Event('visibilitychange'))", completionHandler: nil)
+                self?.reloadAllWidgets()
             }
         }
     }
 
-    @objc private func handleStatusBarClick(_ sender: NSStatusBarButton) {
-        guard let event = NSApp.currentEvent else {
-            togglePanelVisibility()
+    @objc private func openWidgetsGallery() {
+        if let existing = galleryPanel {
+            existing.makeKeyAndOrderFront(nil)
+            NSApp.activate(ignoringOtherApps: true)
+            syncGalleryEnabledState()
             return
         }
-        if event.type == .rightMouseUp || event.modifierFlags.contains(.control) || event.modifierFlags.contains(.option) {
-            statusItem.menu = statusMenu
-            statusItem.button?.performClick(nil)
-            statusItem.menu = nil
-        } else {
-            statusItem.menu = statusMenu
-            statusItem.button?.performClick(nil)
-            statusItem.menu = nil
-        }
+
+        let screenFrame = NSScreen.main?.visibleFrame ?? NSRect(x: 0, y: 0, width: 1440, height: 900)
+        let w: CGFloat = 620
+        let h: CGFloat = 560
+        let frame = NSRect(
+            x: round(screenFrame.midX - w / 2),
+            y: round(screenFrame.midY - h / 2),
+            width: w,
+            height: h
+        )
+
+        let panel = HUDPanel(
+            contentRect: frame,
+            styleMask: [.borderless],
+            backing: .buffered,
+            defer: false
+        )
+        panel.isOpaque = false
+        panel.backgroundColor = .clear
+        panel.hasShadow = true
+        panel.level = .floating
+        panel.isMovableByWindowBackground = true
+        panel.collectionBehavior = [.canJoinAllSpaces]
+
+        let glass = NSVisualEffectView(frame: NSRect(origin: .zero, size: frame.size))
+        glass.autoresizingMask = [.width, .height]
+        glass.material = .hudWindow
+        glass.blendingMode = .behindWindow
+        glass.state = .active
+        glass.maskImage = makeRoundedMaskImage(cornerRadius: 24)
+        glass.wantsLayer = true
+        glass.layer?.cornerRadius = 24
+        glass.layer?.masksToBounds = true
+
+        let ucc = WKUserContentController()
+        ucc.add(self, name: "kiteGalleryAction")
+
+        let cfg = WKWebViewConfiguration()
+        cfg.userContentController = ucc
+        cfg.websiteDataStore = .default()
+
+        let wv = WKWebView(frame: glass.bounds, configuration: cfg)
+        wv.autoresizingMask = [.width, .height]
+        wv.setValue(false, forKey: "drawsBackground")
+        wv.load(URLRequest(url: galleryURL()))
+
+        glass.addSubview(wv)
+        panel.contentView = glass
+        panel.invalidateShadow()
+        panel.makeKeyAndOrderFront(nil)
+        NSApp.activate(ignoringOtherApps: true)
+
+        galleryPanel = panel
+        galleryWebView = wv
     }
 
-    @objc private func togglePanelVisibility() {
-        if panel.isVisible {
-            panel.orderOut(nil)
-        } else {
-            panel.orderFrontRegardless()
+    private func syncGalleryEnabledState() {
+        guard let wv = galleryWebView,
+              let data = try? JSONSerialization.data(withJSONObject: enabledTypes),
+              let json = String(data: data, encoding: .utf8) else { return }
+        wv.evaluateJavaScript("window.__kiteUpdateEnabledWidgets && window.__kiteUpdateEnabledWidgets(\(json));")
+    }
+
+    @objc private func statusItemClicked(_ sender: Any?) {
+        statusItem.menu = statusMenu
+        statusItem.button?.performClick(nil)
+        statusItem.menu = nil
+    }
+
+    @objc private func toggleAllWidgetsVisibility() {
+        widgetsHidden.toggle()
+        for (_, inst) in widgets {
+            if widgetsHidden {
+                inst.panel.orderOut(nil)
+            } else {
+                inst.panel.orderFrontRegardless()
+            }
         }
     }
 
     @objc private func setDesktopMode() {
         isFloatingMode = false
-        applyWindowLevel()
-        panel.orderFrontRegardless()
+        applyWindowLevelToAll()
     }
 
     @objc private func setFloatingMode() {
         isFloatingMode = true
-        applyWindowLevel()
-        panel.orderFrontRegardless()
+        applyWindowLevelToAll()
     }
 
-    @objc private func reloadWidget() {
-        webView.load(URLRequest(url: widgetURL()))
+    @objc private func reloadAllWidgets() {
+        for (type, inst) in widgets {
+            inst.webView.load(URLRequest(url: widgetURL(for: type)))
+        }
     }
 
     @objc private func openFullKite() {
@@ -491,10 +648,9 @@ final class KiteAppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, 
         for url in urls {
             guard url.scheme == "kitewidget", url.host == "auth" else { continue }
             if let fragment = url.fragment, !fragment.isEmpty {
-                let base = kiteOrigin.trimmingCharacters(in: CharacterSet(charactersIn: "/"))
-                if let target = URL(string: "\(base)/widget?transparent=1#\(fragment)") {
-                    webView.load(URLRequest(url: target))
-                    panel.orderFrontRegardless()
+                for (type, inst) in widgets {
+                    inst.webView.load(URLRequest(url: widgetURL(for: type, authFragment: fragment)))
+                    inst.panel.orderFrontRegardless()
                 }
             }
         }
@@ -503,10 +659,60 @@ final class KiteAppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, 
     nonisolated func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage) {
         let name = message.name
         let body = message.body
+        let senderWebView = message.webView
         Task { @MainActor in
-            if name == "kiteStartDrag" {
-                if let event = NSApp.currentEvent {
-                    self.panel.performDrag(with: event)
+            if name == "kiteGalleryAction", let dict = body as? [String: Any], let action = dict["action"] as? String {
+                if action == "close" {
+                    self.galleryPanel?.orderOut(nil)
+                } else if action == "reset_positions" {
+                    for (idx, type) in self.enabledTypes.enumerated() {
+                        if let spec = KITE_WIDGET_SPECS[type], let inst = self.widgets[type] {
+                            let pt = self.defaultOrigin(for: spec, index: idx)
+                            inst.panel.setFrameOrigin(pt)
+                            self.savePosition(for: type, origin: pt)
+                        }
+                    }
+                } else if action == "toggle", let type = dict["type"] as? String, let on = dict["enabled"] as? Bool {
+                    if on {
+                        if !self.enabledTypes.contains(type) {
+                            self.enabledTypes.append(type)
+                            self.persistEnabledTypes()
+                        }
+                        self.widgetsHidden = false
+                        self.spawnWidget(type: type)
+                    } else {
+                        self.enabledTypes.removeAll { $0 == type }
+                        self.persistEnabledTypes()
+                        self.removeWidget(type: type)
+                    }
+                } else if action == "drag_spawn", let type = dict["type"] as? String, let spec = KITE_WIDGET_SPECS[type] {
+                    if !self.enabledTypes.contains(type) {
+                        self.enabledTypes.append(type)
+                        self.persistEnabledTypes()
+                    }
+                    self.widgetsHidden = false
+                    let mouse = NSEvent.mouseLocation
+                    let spawnOrigin = NSPoint(
+                        x: round(mouse.x - spec.width / 2),
+                        y: round(mouse.y - spec.height / 2)
+                    )
+                    if let inst = self.spawnWidget(type: type, at: spawnOrigin) {
+                        // Temporarily float above gallery while dragging onto desktop, then restore level!
+                        inst.panel.level = .popUpMenu
+                        inst.panel.orderFrontRegardless()
+                        if let event = NSApp.currentEvent {
+                            inst.panel.performDrag(with: event)
+                        }
+                        self.applyWindowLevel(to: inst.panel)
+                        self.savePosition(for: type, origin: inst.panel.frame.origin)
+                    }
+                }
+            } else if name == "kiteStartDrag" {
+                if let wv = senderWebView,
+                   let type = self.webViewToType[ObjectIdentifier(wv)],
+                   let inst = self.widgets[type],
+                   let event = NSApp.currentEvent {
+                    inst.panel.performDrag(with: event)
                 }
             } else if name == "kiteOpenExternal", let urlStr = body as? String, let url = URL(string: urlStr) {
                 NSWorkspace.shared.open(url)
@@ -517,24 +723,23 @@ final class KiteAppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, 
                 var progress: CGFloat = 0
                 var clock = ""
                 var landed = false
-                var tooltipText = "Kite Widget"
+                var tooltipText = "Kite Widgets"
 
                 if let dict = body as? [String: Any] {
                     isFlight = (dict["isFlight"] as? Bool) ?? false
                     origin = (dict["origin"] as? String) ?? ""
                     dest = (dict["dest"] as? String) ?? ""
-                    if let pNum = dict["progress"] as? NSNumber {
-                        progress = CGFloat(truncating: pNum)
+                    if let p = dict["progress"] as? NSNumber {
+                        progress = CGFloat(truncating: p)
                     }
                     clock = (dict["clock"] as? String) ?? ""
                     landed = (dict["landed"] as? Bool) ?? false
-                    tooltipText = (dict["tooltip"] as? String) ?? "Kite Widget"
+                    tooltipText = (dict["tooltip"] as? String) ?? "Kite Widgets"
                 }
 
                 if let btn = self.statusItem.button {
                     btn.toolTip = tooltipText
                     if isFlight && !origin.isEmpty && !dest.isEmpty {
-                        // Active Focus Flight: Apple Live-Activity style track with moving airplane
                         self.statusItem.length = NSStatusItem.variableLength
                         btn.imagePosition = .imageOnly
                         btn.title = ""
@@ -546,7 +751,6 @@ final class KiteAppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, 
                             landed: landed
                         )
                     } else {
-                        // Grounded: sole Kite icon only
                         self.statusItem.length = NSStatusItem.squareLength
                         btn.imagePosition = .imageOnly
                         btn.title = ""
@@ -554,22 +758,25 @@ final class KiteAppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, 
                     }
                 }
             } else if name == "kiteResize", let dict = body as? [String: Any] {
-                guard let hNum = dict["height"] as? NSNumber else { return }
+                guard let wv = senderWebView,
+                      let type = self.webViewToType[ObjectIdentifier(wv)],
+                      let inst = self.widgets[type],
+                      let hNum = dict["height"] as? NSNumber else { return }
                 let newHeight = max(44, min(780, CGFloat(truncating: hNum)))
                 let wNum = dict["width"] as? NSNumber
-                let newWidth = max(170, min(360, CGFloat(truncating: wNum ?? 348)))
-                let oldFrame = self.panel.frame
+                let fallbackW = KITE_WIDGET_SPECS[type]?.width ?? 300
+                let newWidth = max(140, min(420, CGFloat(truncating: wNum ?? NSNumber(value: Double(fallbackW)))))
+                let oldFrame = inst.panel.frame
                 if abs(oldFrame.height - newHeight) < 2 && abs(oldFrame.width - newWidth) < 2 {
                     return
                 }
-                // Keep horizontally centered and top-anchored when collapsing/expanding
                 let newX = round(oldFrame.midX - newWidth / 2)
                 let newY = round(oldFrame.maxY - newHeight)
-                self.panel.setFrame(NSRect(x: newX, y: newY, width: newWidth, height: newHeight), display: true, animate: false)
+                inst.panel.setFrame(NSRect(x: newX, y: newY, width: newWidth, height: newHeight), display: true, animate: false)
                 let radius: CGFloat = newHeight <= 56 ? floor(newHeight / 2) : 28
-                self.glassView.maskImage = self.makeRoundedMaskImage(cornerRadius: radius)
-                self.glassView.layer?.cornerRadius = radius
-                self.panel.invalidateShadow()
+                inst.glassView.maskImage = self.makeRoundedMaskImage(cornerRadius: radius)
+                inst.glassView.layer?.cornerRadius = radius
+                inst.panel.invalidateShadow()
             }
         }
     }

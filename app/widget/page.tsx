@@ -19,73 +19,16 @@ import {
   Plus,
   RefreshCw,
 } from "lucide-react";
+import {
+  DesktopWidgetCard,
+  DesktopWidgetType,
+  WIDGET_DIMENSIONS,
+  WidgetSummaryData,
+} from "@/components/widget/DesktopWidgetCards";
 
-interface WidgetSummaryPayload {
-  ok?: boolean;
+interface WidgetSummaryPayload extends WidgetSummaryData {
   error?: string;
   needsSignIn?: boolean;
-  todayYmd?: string;
-  tasks?: {
-    done: number;
-    total: number;
-    items: Array<{
-      id: string;
-      title: string;
-      done: boolean;
-      priority: string;
-      dueDate: string | null;
-      courseCode: string | null;
-    }>;
-  };
-  myDay?: {
-    blocks: Array<{
-      id: string;
-      title: string;
-      startTime: string;
-      endTime: string;
-      completed: boolean;
-      isCurrent: boolean;
-      isUpcoming: boolean;
-    }>;
-  };
-  journey?: {
-    title: string;
-    percentage: number;
-    completed: number;
-    total: number;
-    activeMilestone: {
-      title: string;
-      timeframe: string;
-      status: string;
-      subDone: number;
-      subTotal: number;
-    } | null;
-  } | null;
-  study?: {
-    title: string;
-    activeSubtopic: string | null;
-    percentage: number;
-    completed: number;
-    total: number;
-  } | null;
-  grades?: Array<{
-    courseCode: string;
-    name: string;
-    score: number;
-    grade: string | null;
-  }>;
-  flight?: {
-    phase: "preflight" | "airborne" | "landed";
-    originCode: string;
-    originCity: string;
-    destCode: string;
-    destCity: string;
-    totalSeconds: number;
-    deadlineMs: number;
-    isPaused: boolean;
-    pausedRemainingMs: number;
-    objective: string;
-  } | null;
 }
 
 declare global {
@@ -139,6 +82,11 @@ function KiteWidgetInner() {
   const token = (searchParams.get("token") || "").trim();
   const isTransparent = searchParams.get("transparent") === "1";
   const isBrowserHandoff = searchParams.get("handoff") === "1";
+  const rawType = (searchParams.get("type") || "overview").trim();
+  const widgetType: DesktopWidgetType =
+    rawType in WIDGET_DIMENSIONS
+      ? (rawType as DesktopWidgetType)
+      : "overview";
 
   const [data, setData] = useState<WidgetSummaryPayload | null>(null);
   const [loading, setLoading] = useState<boolean>(true);
@@ -311,8 +259,12 @@ function KiteWidgetInner() {
       const rect = el.getBoundingClientRect();
       try {
         window.webkit?.messageHandlers?.kiteResize?.postMessage({
-          width: collapsed ? Math.ceil(rect.width) : 300,
-          height: Math.ceil(rect.height),
+          width:
+            collapsed || widgetType !== "overview"
+              ? Math.ceil(rect.width) || WIDGET_DIMENSIONS[widgetType].width
+              : 300,
+          height:
+            Math.ceil(rect.height) || WIDGET_DIMENSIONS[widgetType].height,
         });
       } catch {
         // Ignore outside native wrapper
@@ -324,7 +276,48 @@ function KiteWidgetInner() {
       ro.observe(el);
       return () => ro.disconnect();
     }
-  }, [collapsed, data, activeTab]);
+  }, [collapsed, data, activeTab, widgetType]);
+
+  const handleQuickAddTask = async (title: string): Promise<boolean> => {
+    try {
+      const res = await fetch("/api/widget/summary", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ token, action: "quick_add_task", title }),
+      });
+      if (!res.ok) return false;
+      void fetchSummary();
+      return true;
+    } catch {
+      return false;
+    }
+  };
+
+  const handleStartQuickFlight = async (minutes: number): Promise<void> => {
+    try {
+      const res = await fetch("/api/widget/summary", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ token, action: "start_quick_flight", minutes }),
+      });
+      if (res.ok) {
+        void fetchSummary();
+      }
+    } catch {}
+  };
+
+  const handleToggleFlightPause = async (): Promise<void> => {
+    try {
+      const res = await fetch("/api/widget/summary", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ token, action: "toggle_flight_pause" }),
+      });
+      if (res.ok) {
+        void fetchSummary();
+      }
+    } catch {}
+  };
 
   const handleToggleTask = async (taskId: string, currentDone: boolean) => {
     setOptimisticDone((prev) => ({ ...prev, [taskId]: !currentDone }));
@@ -477,7 +470,21 @@ function KiteWidgetInner() {
           : "min-h-screen bg-[#0a0a0c] p-4 flex items-start justify-center select-none"
       }
     >
-      {collapsed ? (
+      {widgetType !== "overview" && !loading && !data?.needsSignIn && !handoffSent && !data?.error ? (
+        <DesktopWidgetCard
+          type={widgetType}
+          data={data}
+          glassSurfaceClass={glassSurfaceClass}
+          optimisticDone={optimisticDone}
+          flightMetrics={flightMetrics}
+          onToggleTask={(id, done) => void handleToggleTask(id, done)}
+          onQuickAddTask={handleQuickAddTask}
+          onStartQuickFlight={handleStartQuickFlight}
+          onToggleFlightPause={handleToggleFlightPause}
+          onStartNativeDrag={handleStartNativeDrag}
+          rootRef={rootRef}
+        />
+      ) : collapsed ? (
         <div
           ref={rootRef}
           onMouseDown={handleStartNativeDrag}

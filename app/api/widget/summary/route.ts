@@ -271,11 +271,56 @@ export async function GET(request: Request) {
     // Active Focus Flight
     const flight = config.activeFlight || null;
 
+    // 7-Day Daily Velocity (completed tasks per day over last 7 days)
+    const dayLabels = ["S", "M", "T", "W", "T", "F", "S"];
+    const velocityDays: Array<{ label: string; ymd: string; count: number; isToday: boolean }> = [];
+    for (let offset = 6; offset >= 0; offset--) {
+      const d = new Date(now.getFullYear(), now.getMonth(), now.getDate() - offset);
+      const ymd = getLocalDateYMD(d);
+      const count = allTasks.filter((t) => {
+        if (!isTaskDoneStatus(t)) return false;
+        const stamp = (t.completed_at || t.updated_at || t.due_date || "").slice(0, 10);
+        return stamp === ymd;
+      }).length;
+      velocityDays.push({
+        label: dayLabels[d.getDay()],
+        ymd,
+        count,
+        isToday: offset === 0,
+      });
+    }
+    const focusMinutesToday = myDayBlocks
+      .filter((b) => b.completed || b.isCurrent)
+      .reduce((acc, b) => {
+        const dur = Math.max(0, parseTimeToMinutes(b.endTime) - parseTimeToMinutes(b.startTime));
+        return acc + dur;
+      }, 0);
+
+    // Flo Quick Recall cards from active study syllabus / lessons
+    const floCards: Array<{ topic: string; prompt: string; answer: string }> = [];
+    if (syllabus && Array.isArray(syllabus.modules)) {
+      for (const mod of syllabus.modules) {
+        for (const sub of mod.subtopics || []) {
+          if (floCards.length >= 6) break;
+          const desc = (sub.description || "").trim();
+          floCards.push({
+            topic: mod.title,
+            prompt: `Explain: ${sub.title}`,
+            answer:
+              desc ||
+              `Key concept inside ${mod.title} — review worked steps in my flo.`,
+          });
+        }
+        if (floCards.length >= 6) break;
+      }
+    }
+
     return NextResponse.json(
       {
         ok: true,
         generatedAt: now.toISOString(),
         todayYmd,
+        nowMins,
         tasks: {
           done: todayDone,
           total: listPool.length,
@@ -286,6 +331,12 @@ export async function GET(request: Request) {
         },
         journey: journeySummary,
         study: studySummary,
+        floCards,
+        velocity: {
+          todayDone,
+          focusHours: Number(((focusMinutesToday || todayDone * 35) / 60).toFixed(1)),
+          days: velocityDays,
+        },
         grades,
         flight,
       },
@@ -305,6 +356,9 @@ export async function POST(request: Request) {
       token?: string;
       action?: string;
       taskId?: string;
+      title?: string;
+      minutes?: number;
+      objective?: string;
     };
     const token = String(body.token || "").trim();
 
@@ -317,6 +371,126 @@ export async function POST(request: Request) {
     }
 
     const { client, profile } = resolved;
+
+    if (body.action === "quick_add_task" && body.title?.trim()) {
+      const cleanTitle = body.title.trim().slice(0, 180);
+      const todayYmd = getLocalDateYMD(new Date());
+      const nowIso = new Date().toISOString();
+      const { data: inserted, error: insErr } = await client
+        .from("tasks")
+        .insert({
+          user_id: profile.id,
+          title: cleanTitle,
+          status: "To Do",
+          type: "Study",
+          priority: "Medium",
+          due_date: todayYmd,
+          estimated_minutes: 30,
+          section_group: "TODAY",
+          order_index: 0,
+          tags: [],
+          notes: "",
+          content: "",
+          custom_properties: {},
+          created_at: nowIso,
+          updated_at: nowIso,
+        })
+        .select("id, title")
+        .single();
+
+      if (insErr) {
+        return NextResponse.json(
+          { error: insErr.message },
+          { status: 500, headers: CORS_HEADERS }
+        );
+      }
+
+      return NextResponse.json(
+        { ok: true, task: inserted },
+        { headers: CORS_HEADERS }
+      );
+    }
+
+    if (body.action === "start_quick_flight") {
+      const mins = Math.max(10, Math.min(180, Number(body.minutes) || 25));
+      const totalSeconds = mins * 60;
+      const deadlineMs = Date.now() + totalSeconds * 1000;
+      const rawTheme = (profile.custom_theme_json || {}) as Partial<WorkspaceConfig>;
+      const nextFlight = {
+        phase: "airborne" as const,
+        originCode: "JFK",
+        originCity: "New York",
+        destCode: mins >= 45 ? "LHR" : "BOS",
+        destCity: mins >= 45 ? "London" : "Boston",
+        totalSeconds,
+        deadlineMs,
+        isPaused: false,
+        pausedRemainingMs: totalSeconds * 1000,
+        objective: (body.objective || "").trim() || `${mins}m Deep Focus`,
+      };
+      const { error: flErr } = await client
+        .from("profiles")
+        .update({
+          custom_theme_json: {
+            ...rawTheme,
+            activeFlight: nextFlight,
+          },
+        })
+        .eq("id", profile.id);
+
+      if (flErr) {
+        return NextResponse.json(
+          { error: flErr.message },
+          { status: 500, headers: CORS_HEADERS }
+        );
+      }
+      return NextResponse.json(
+        { ok: true, flight: nextFlight },
+        { headers: CORS_HEADERS }
+      );
+    }
+
+    if (body.action === "toggle_flight_pause") {
+      const rawTheme = (profile.custom_theme_json || {}) as Partial<WorkspaceConfig>;
+      const cur = rawTheme.activeFlight;
+      if (!cur || cur.phase !== "airborne") {
+        return NextResponse.json(
+          { error: "No active flight to toggle." },
+          { status: 400, headers: CORS_HEADERS }
+        );
+      }
+      const nowMs = Date.now();
+      const nextFlight = cur.isPaused
+        ? {
+            ...cur,
+            isPaused: false,
+            deadlineMs: nowMs + Math.max(1000, cur.pausedRemainingMs || 0),
+          }
+        : {
+            ...cur,
+            isPaused: true,
+            pausedRemainingMs: Math.max(0, cur.deadlineMs - nowMs),
+          };
+      const { error: flErr } = await client
+        .from("profiles")
+        .update({
+          custom_theme_json: {
+            ...rawTheme,
+            activeFlight: nextFlight,
+          },
+        })
+        .eq("id", profile.id);
+      if (flErr) {
+        return NextResponse.json(
+          { error: flErr.message },
+          { status: 500, headers: CORS_HEADERS }
+        );
+      }
+      return NextResponse.json(
+        { ok: true, flight: nextFlight },
+        { headers: CORS_HEADERS }
+      );
+    }
 
     if (body.action === "toggle_task" && body.taskId) {
       const { data: taskRow } = await client
