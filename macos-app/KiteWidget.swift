@@ -8,6 +8,7 @@ final class HUDPanel: NSPanel {
 
 final class DraggableWebView: WKWebView {
     var allowSurfaceDrag: Bool = false
+    var onDragEnd: ((NSWindow) -> Void)?
     private var isDraggingWindow = false
     private var dragStartMouse: NSPoint = .zero
     private var dragStartOrigin: NSPoint = .zero
@@ -41,6 +42,9 @@ final class DraggableWebView: WKWebView {
     override func mouseUp(with event: NSEvent) {
         if isDraggingWindow {
             isDraggingWindow = false
+            if let win = window {
+                onDragEnd?(win)
+            }
             return
         }
         super.mouseUp(with: event)
@@ -89,6 +93,7 @@ final class KiteAppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, 
     private var statusMenu: NSMenu!
     private var desktopModeItem: NSMenuItem!
     private var floatingModeItem: NSMenuItem!
+    private var snapToGridItem: NSMenuItem!
 
     private var widgets: [String: WidgetInstance] = [:]
     private var panelToType: [ObjectIdentifier: String] = [:]
@@ -100,6 +105,7 @@ final class KiteAppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, 
     private var kiteOrigin: String = "https://kite.sunayraval.com"
     private var kiteToken: String = ""
     private var isFloatingMode: Bool = false
+    private var snapToGridEnabled: Bool = false
     private var widgetsHidden: Bool = false
     private var enabledTypes: [String] = ["overview"]
 
@@ -120,6 +126,7 @@ final class KiteAppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, 
             kiteToken = savedToken
         }
         isFloatingMode = defaults.bool(forKey: "kiteFloatingMode")
+        snapToGridEnabled = defaults.bool(forKey: "kiteSnapToGrid")
 
         if let savedTypes = defaults.stringArray(forKey: "kiteEnabledWidgets"), !savedTypes.isEmpty {
             let valid = savedTypes.filter { KITE_WIDGET_SPECS[$0] != nil }
@@ -366,6 +373,11 @@ final class KiteAppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, 
         floatingModeItem.state = isFloatingMode ? .on : .off
         statusMenu.addItem(floatingModeItem)
 
+        snapToGridItem = NSMenuItem(title: "Auto-Snap Widgets to Grid", action: #selector(toggleSnapToGrid), keyEquivalent: "g")
+        snapToGridItem.target = self
+        snapToGridItem.state = snapToGridEnabled ? .on : .off
+        statusMenu.addItem(snapToGridItem)
+
         statusMenu.addItem(NSMenuItem.separator())
 
         let reloadItem = NSMenuItem(title: "Reload All Widgets", action: #selector(reloadAllWidgets), keyEquivalent: "r")
@@ -459,6 +471,12 @@ final class KiteAppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, 
         let webView = DraggableWebView(frame: glassView.bounds, configuration: config)
         webView.autoresizingMask = [.width, .height]
         webView.setValue(false, forKey: "drawsBackground")
+        webView.onDragEnd = { [weak self] win in
+            guard let self = self, self.snapToGridEnabled else { return }
+            let snapped = self.snapOriginToGrid(win.frame.origin, size: win.frame.size)
+            win.setFrameOrigin(snapped)
+            self.savePosition(for: type, origin: snapped)
+        }
 
         glassView.addSubview(webView)
         panel.contentView = glassView
@@ -618,6 +636,32 @@ final class KiteAppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, 
         }
     }
 
+    private func snapOriginToGrid(_ origin: NSPoint, size: NSSize) -> NSPoint {
+        let screenFrame = NSScreen.main?.visibleFrame ?? NSRect(x: 0, y: 0, width: 1440, height: 900)
+        let grid: CGFloat = 16
+        let pad: CGFloat = 16
+        let rawX = screenFrame.minX + pad + round((origin.x - (screenFrame.minX + pad)) / grid) * grid
+        let rawY = screenFrame.minY + pad + round((origin.y - (screenFrame.minY + pad)) / grid) * grid
+        let maxX = max(screenFrame.minX + pad, screenFrame.maxX - size.width - pad)
+        let maxY = max(screenFrame.minY + pad, screenFrame.maxY - size.height - pad)
+        let clampedX = min(max(rawX, screenFrame.minX + pad), maxX)
+        let clampedY = min(max(rawY, screenFrame.minY + pad), maxY)
+        return NSPoint(x: round(clampedX), y: round(clampedY))
+    }
+
+    @objc private func toggleSnapToGrid() {
+        snapToGridEnabled.toggle()
+        snapToGridItem?.state = snapToGridEnabled ? .on : .off
+        UserDefaults.standard.set(snapToGridEnabled, forKey: "kiteSnapToGrid")
+        if snapToGridEnabled {
+            for (type, inst) in widgets {
+                let snapped = snapOriginToGrid(inst.panel.frame.origin, size: inst.panel.frame.size)
+                inst.panel.setFrameOrigin(snapped)
+                savePosition(for: type, origin: snapped)
+            }
+        }
+    }
+
     @objc private func setDesktopMode() {
         isFloatingMode = false
         applyWindowLevelToAll()
@@ -704,7 +748,11 @@ final class KiteAppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, 
                             inst.panel.performDrag(with: event)
                         }
                         self.applyWindowLevel(to: inst.panel)
-                        self.savePosition(for: type, origin: inst.panel.frame.origin)
+                        let finalOrigin = self.snapToGridEnabled
+                            ? self.snapOriginToGrid(inst.panel.frame.origin, size: inst.panel.frame.size)
+                            : inst.panel.frame.origin
+                        inst.panel.setFrameOrigin(finalOrigin)
+                        self.savePosition(for: type, origin: finalOrigin)
                     }
                 }
             } else if name == "kiteStartDrag" {
@@ -713,6 +761,11 @@ final class KiteAppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, 
                    let inst = self.widgets[type],
                    let event = NSApp.currentEvent {
                     inst.panel.performDrag(with: event)
+                    if self.snapToGridEnabled {
+                        let snapped = self.snapOriginToGrid(inst.panel.frame.origin, size: inst.panel.frame.size)
+                        inst.panel.setFrameOrigin(snapped)
+                        self.savePosition(for: type, origin: snapped)
+                    }
                 }
             } else if name == "kiteOpenExternal", let urlStr = body as? String, let url = URL(string: urlStr) {
                 NSWorkspace.shared.open(url)
