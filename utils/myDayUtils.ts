@@ -715,7 +715,12 @@ export function pruneAndSyncMyDaySchedule(
       realTasks.find((t) => t.title.trim().toLowerCase() === cleanBlockTitle);
 
     if (!matched) {
-      // Task no longer exists on the user's Task List -> drop orphan schedule block
+      // Standalone schedule blocks & fixed events (taskId == null, e.g. "APL", "Gym", "Class")
+      // intentionally do not live in the Tasks table — ALWAYS keep them!
+      if (!b.taskId) {
+        syncedTaskBlocks.push(b);
+      }
+      // Only drop blocks whose explicitly linked taskId was deleted from the Tasks table
       continue;
     }
 
