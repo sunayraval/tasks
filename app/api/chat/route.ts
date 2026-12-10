@@ -4666,7 +4666,13 @@ ${serializedBoard || "(No tasks currently on the board)"}${qaSubmissionDirective
           }`
         : "";
 
-    const effectiveSystemPrompt = `${systemPrompt}${collegeContextBlock}${resolvedSkills.promptBlock}`;
+    const effectiveSystemPrompt = isGreeting
+      ? `You are Kite, a sharp, friendly personal productivity assistant. ${
+          TONE_PROMPTS[tone] || TONE_PROMPTS.locked_in
+        }\nCurrent local time: ${clientLocalDateReadable}, ${formatTime12h(
+          clientLocalTimeHHMM
+        )}. The user has ${activeRealTasks.length} active task(s).\nReply naturally and concisely in 1–2 sentences to their greeting and ask what they want to tackle. NEVER output JSON or tool_calls.`
+      : `${systemPrompt}${collegeContextBlock}${resolvedSkills.promptBlock}`;
 
     const skillBadge =
       resolvedSkills.activeSkillIds.length > 0
@@ -4824,8 +4830,24 @@ ${serializedBoard || "(No tasks currently on the board)"}${qaSubmissionDirective
             continue;
           }
 
+          const looksLikeRawToolJson =
+            /^\s*(?:```(?:json)?\s*)?\{\s*"(?:tool_calls|function_call|name)"/i.test(
+              candidateText
+            );
+
+          if (looksLikeRawToolJson && cIdx < candidates.length - 1) {
+            console.warn(
+              `[NVIDIA NIM] Model "${candidate}" emitted raw tool_calls JSON as plain text; failing over to "${candidates[cIdx + 1]}".`
+            );
+            continue;
+          }
+
           usedModel = candidate;
-          replyText = candidateText;
+          replyText = looksLikeRawToolJson
+            ? `Hey! You've got ${activeRealTasks.length} active task${
+                activeRealTasks.length === 1 ? "" : "s"
+              } on deck. What do you want to tackle first?`
+            : candidateText;
           succeeded = true;
           pushStep(
             "think",
@@ -4947,8 +4969,24 @@ ${serializedBoard || "(No tasks currently on the board)"}${qaSubmissionDirective
             continue;
           }
 
+          const looksLikeRawToolJson =
+            /^\s*(?:```(?:json)?\s*)?\{\s*"(?:tool_calls|function_call|name)"/i.test(
+              candidateText
+            );
+
+          if (looksLikeRawToolJson && cIdx < modelChain.length - 1) {
+            console.warn(
+              `[Gemini Chat] Model "${candidate}" emitted raw tool_calls JSON as plain text; failing over to "${modelChain[cIdx + 1]}".`
+            );
+            continue;
+          }
+
           usedModel = candidate;
-          replyText = candidateText;
+          replyText = looksLikeRawToolJson
+            ? `Hey! You've got ${activeRealTasks.length} active task${
+                activeRealTasks.length === 1 ? "" : "s"
+              } on deck. What do you want to tackle first?`
+            : candidateText;
           succeeded = true;
           pushStep(
             "think",
