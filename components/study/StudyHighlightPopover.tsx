@@ -1,12 +1,12 @@
 "use client";
 
-import React, { useRef, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import {
   AIProvider,
   StudyFlashcard,
   WorkspaceConfig,
 } from "@/types/taskit";
-import type { StudyHighlightColor } from "@/types/study";
+import type { StudyHighlightColor, StudyHighlightNote } from "@/types/study";
 import { renderStudyInline } from "@/components/study/StudyMarkdown";
 import {
   Layers,
@@ -31,6 +31,9 @@ interface StudyHighlightPopoverProps {
   effectiveApiKey: string;
   onAddFlashcard?: (card: StudyFlashcard) => void;
   onSaveHighlight?: (quote: string, color: StudyHighlightColor) => void;
+  highlights?: StudyHighlightNote[];
+  onUpdateHighlightAnnotation?: (id: string, annotation: string) => void;
+  onDeleteHighlight?: (id: string) => void;
   children: React.ReactNode;
 }
 
@@ -51,15 +54,102 @@ export const StudyHighlightPopover: React.FC<StudyHighlightPopoverProps> = ({
   effectiveApiKey,
   onAddFlashcard,
   onSaveHighlight,
+  highlights = [],
+  onUpdateHighlightAnnotation,
+  onDeleteHighlight,
   children,
 }) => {
   const containerRef = useRef<HTMLDivElement | null>(null);
+  const contentWrapperRef = useRef<HTMLDivElement | null>(null);
   const followUpInputRef = useRef<HTMLInputElement | null>(null);
   const [selectedText, setSelectedText] = useState<string>("");
+  const [activeMarkPopover, setActiveMarkPopover] = useState<{
+    id: string;
+    top: number;
+    left: number;
+  } | null>(null);
   const [toolbarPos, setToolbarPos] = useState<{
     top: number;
     left: number;
   } | null>(null);
+
+  // Intertwine saved highlights directly over the rendered lesson DOM text
+  useEffect(() => {
+    const root = contentWrapperRef.current;
+    if (!root) return;
+
+    const existingMarks = root.querySelectorAll('mark[data-kite-hl="1"]');
+    existingMarks.forEach((mark) => {
+      const parent = mark.parentNode;
+      if (!parent) return;
+      while (mark.firstChild) {
+        parent.insertBefore(mark.firstChild, mark);
+      }
+      parent.removeChild(mark);
+      parent.normalize();
+    });
+
+    if (!highlights || highlights.length === 0) return;
+
+    const COLOR_MARK_CLS: Record<StudyHighlightColor, string> = {
+      yellow:
+        "bg-amber-400/25 text-amber-100 border-b border-amber-300/70 hover:bg-amber-400/35",
+      sky: "bg-sky-400/25 text-sky-100 border-b border-sky-300/70 hover:bg-sky-400/35",
+      emerald:
+        "bg-emerald-400/25 text-emerald-100 border-b border-emerald-300/70 hover:bg-emerald-400/35",
+      rose: "bg-rose-400/25 text-rose-100 border-b border-rose-300/70 hover:bg-rose-400/35",
+    };
+
+    for (const hl of highlights) {
+      const target = (hl.quote || "").trim();
+      if (target.length < 3) continue;
+      const needle = target.toLowerCase();
+
+      const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT, {
+        acceptNode(node) {
+          const p = node.parentElement;
+          if (!p) return NodeFilter.FILTER_REJECT;
+          if (
+            p.closest(
+              'mark[data-kite-hl="1"], .katex, pre, code, button, input, textarea'
+            )
+          ) {
+            return NodeFilter.FILTER_REJECT;
+          }
+          return (node.nodeValue || "").toLowerCase().includes(needle)
+            ? NodeFilter.FILTER_ACCEPT
+            : NodeFilter.FILTER_SKIP;
+        },
+      });
+
+      const matchNode = walker.nextNode() as Text | null;
+      if (!matchNode || !matchNode.nodeValue) continue;
+      const idx = matchNode.nodeValue.toLowerCase().indexOf(needle);
+      if (idx === -1) continue;
+
+      try {
+        const range = document.createRange();
+        range.setStart(matchNode, idx);
+        range.setEnd(matchNode, idx + target.length);
+        const mark = document.createElement("mark");
+        mark.setAttribute("data-kite-hl", "1");
+        mark.setAttribute("data-hl-id", hl.id);
+        mark.className = `${
+          COLOR_MARK_CLS[hl.color] || COLOR_MARK_CLS.yellow
+        } rounded-sm px-0.5 cursor-pointer transition-colors`;
+        if (hl.annotation?.trim()) {
+          mark.title = `Note: ${hl.annotation.trim()}`;
+        }
+        range.surroundContents(mark);
+      } catch {
+        // Ignore if quote spans complex nested tags
+      }
+    }
+  }, [highlights, lessonContext]);
+
+  const activeMarkNote = activeMarkPopover
+    ? highlights.find((h) => h.id === activeMarkPopover.id) || null
+    : null;
   const [loading, setLoading] = useState(false);
   const [followUpDraft, setFollowUpDraft] = useState("");
   const [resultBox, setResultBox] = useState<{
@@ -476,7 +566,83 @@ export const StudyHighlightPopover: React.FC<StudyHighlightPopoverProps> = ({
         </div>
       )}
 
-      {children}
+      {/* Inline Annotation Popover when clicking any highlighted passage in the lesson */}
+      {activeMarkPopover && activeMarkNote && (
+        <div
+          style={{
+            top: activeMarkPopover.top,
+            left: activeMarkPopover.left,
+          }}
+          className="absolute z-40 w-72 rounded-2xl border border-white/15 bg-[#12151e]/95 backdrop-blur-xl p-3 shadow-2xl space-y-2 text-xs"
+        >
+          <div className="flex items-center justify-between gap-2">
+            <span className="text-[10px] font-semibold uppercase tracking-wider text-primary">
+              Highlight Annotation
+            </span>
+            <div className="flex items-center gap-1">
+              {onDeleteHighlight && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    onDeleteHighlight(activeMarkNote.id);
+                    setActiveMarkPopover(null);
+                  }}
+                  className="text-[10.5px] text-rose-300/80 hover:text-rose-300 px-1.5 py-0.5 rounded hover:bg-rose-500/10"
+                >
+                  Remove
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={() => setActiveMarkPopover(null)}
+                className="p-0.5 text-white/45 hover:text-white"
+              >
+                <X className="w-3.5 h-3.5" />
+              </button>
+            </div>
+          </div>
+          {onUpdateHighlightAnnotation && (
+            <input
+              type="text"
+              autoFocus
+              value={activeMarkNote.annotation || ""}
+              onChange={(e) =>
+                onUpdateHighlightAnnotation(activeMarkNote.id, e.target.value)
+              }
+              placeholder="Write your note on this highlight…"
+              className="w-full rounded-lg border border-white/12 bg-black/45 px-2.5 py-1.5 text-[11.5px] text-white placeholder:text-white/35 focus:outline-none focus:border-primary/50"
+            />
+          )}
+        </div>
+      )}
+
+      <div
+        ref={contentWrapperRef}
+        onClick={(e) => {
+          const target = e.target as HTMLElement | null;
+          const mark = target?.closest('mark[data-kite-hl="1"]') as HTMLElement | null;
+          if (mark) {
+            const hlId = mark.getAttribute("data-hl-id");
+            const container = containerRef.current;
+            if (hlId && container) {
+              const mRect = mark.getBoundingClientRect();
+              const cRect = container.getBoundingClientRect();
+              setActiveMarkPopover({
+                id: hlId,
+                top: Math.max(4, mRect.bottom - cRect.top + 8),
+                left: Math.min(
+                  Math.max(8, mRect.left - cRect.left),
+                  Math.max(8, cRect.width - 296)
+                ),
+              });
+            }
+          } else if (activeMarkPopover) {
+            setActiveMarkPopover(null);
+          }
+        }}
+      >
+        {children}
+      </div>
     </div>
   );
 };

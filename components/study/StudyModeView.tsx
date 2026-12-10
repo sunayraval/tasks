@@ -85,6 +85,8 @@ import {
   KeyRound,
   Layers,
   Loader2,
+  ChevronLeft,
+  ChevronRight,
   Menu,
   Mic,
   RotateCcw,
@@ -208,6 +210,7 @@ export const StudyModeView: React.FC<StudyModeViewProps> = ({
   const [lessonStyleOpen, setLessonStyleOpen] = useState<boolean>(false);
   const [obsidianSyncOpen, setObsidianSyncOpen] = useState<boolean>(false);
   const [notesPanelOpen, setNotesPanelOpen] = useState<boolean>(false);
+  const [syllabusCollapsed, setSyllabusCollapsed] = useState<boolean>(false);
   const [attachments, setAttachments] = useState<StudyAttachment[]>([]);
   const [isDraggingFiles, setIsDraggingFiles] = useState<boolean>(false);
   const [streamingLessonText, setStreamingLessonText] = useState<string>("");
@@ -2917,10 +2920,22 @@ export const StudyModeView: React.FC<StudyModeViewProps> = ({
             />
           )}
 
-          {/* 2-Column Workspace: Left Checklist + Right Active Lesson */}
+          {/* 2-Column Workspace: Collapsible Left Syllabus + Right Active Lesson */}
           <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
-            {/* Left 4 Cols: Clean Syllabus Checklist */}
-            <div className="hidden lg:block lg:col-span-4 sticky top-20">
+            {/* Left 4 Cols: Collapsible Mastery Syllabus */}
+            {!syllabusCollapsed && (
+              <div className="hidden lg:block lg:col-span-4 sticky top-20 space-y-2">
+                <div className="flex justify-end">
+                  <button
+                    type="button"
+                    onClick={() => setSyllabusCollapsed(true)}
+                    className="inline-flex items-center gap-1 rounded-full border border-white/10 bg-white/[0.04] hover:bg-white/[0.10] px-2.5 py-1 text-[10.5px] font-medium text-white/60 hover:text-white transition-colors"
+                    title="Collapse Mastery Syllabus for full-width reading"
+                  >
+                    <ChevronLeft className="h-3 w-3" />
+                    <span>Collapse Syllabus</span>
+                  </button>
+                </div>
               <StudySyllabusSidebar
                 syllabus={syllabus}
                 isBusy={isTutorThinking}
@@ -3040,6 +3055,7 @@ export const StudyModeView: React.FC<StudyModeViewProps> = ({
                 onUpgradeToKhanPath={handleUpgradeLegacySyllabusToKhanPath}
               />
             </div>
+            )}
 
             {/* Mobile Drawer */}
             {mobileDrawerOpen && (
@@ -3166,8 +3182,12 @@ export const StudyModeView: React.FC<StudyModeViewProps> = ({
               </div>
             )}
 
-            {/* Right 8 Cols: Active Study Mode Workspace */}
-            <div className="lg:col-span-8 space-y-4">
+            {/* Right Cols: Active Study Mode Workspace (expands to full width when Syllabus is collapsed) */}
+            <div
+              className={`${
+                syllabusCollapsed ? "lg:col-span-12" : "lg:col-span-8"
+              } space-y-4`}
+            >
               {workspaceMode === "cram" ? (
                 <StudyHighlightPopover
                   syllabusTitle={syllabus.title}
@@ -3400,9 +3420,27 @@ export const StudyModeView: React.FC<StudyModeViewProps> = ({
                     </div>
 
                     <div className="flex flex-wrap items-center gap-2 relative">
+                      {syllabusCollapsed && (
+                        <button
+                          type="button"
+                          onClick={() => setSyllabusCollapsed(false)}
+                          className="hidden lg:inline-flex items-center gap-1.5 rounded-xl border border-white/12 bg-white/[0.04] hover:bg-white/[0.09] px-3 py-1.5 text-xs font-medium text-white/80 hover:text-white transition-colors"
+                          title="Show Mastery Syllabus"
+                        >
+                          <ChevronRight className="h-3.5 w-3.5 text-primary" />
+                          <span>Syllabus</span>
+                        </button>
+                      )}
+
                       <button
                         type="button"
-                        onClick={() => setNotesPanelOpen((v) => !v)}
+                        onClick={() => {
+                          setNotesPanelOpen((v) => {
+                            const next = !v;
+                            if (next) setSyllabusCollapsed(true);
+                            return next;
+                          });
+                        }}
                         className={`inline-flex items-center gap-1.5 rounded-xl border px-3 py-1.5 text-xs font-medium transition-colors ${
                           notesPanelOpen
                             ? "border-primary/45 bg-primary/15 text-highlight"
@@ -3624,6 +3662,23 @@ export const StudyModeView: React.FC<StudyModeViewProps> = ({
                     workspaceConfig={workspaceConfig}
                     effectiveApiKey={effectiveApiKey}
                     onAddFlashcard={(card) => handleAddFlashcardsBatch([card])}
+                    highlights={syllabus.highlights || []}
+                    onUpdateHighlightAnnotation={(hlId, annotation) =>
+                      updateSyllabusState((prev) => ({
+                        ...prev,
+                        highlights: (prev.highlights || []).map((h) =>
+                          h.id === hlId ? { ...h, annotation } : h
+                        ),
+                      }))
+                    }
+                    onDeleteHighlight={(hlId) =>
+                      updateSyllabusState((prev) => ({
+                        ...prev,
+                        highlights: (prev.highlights || []).filter(
+                          (h) => h.id !== hlId
+                        ),
+                      }))
+                    }
                     onSaveHighlight={(quote, color) => {
                       updateSyllabusState(
                         (prev) => ({
