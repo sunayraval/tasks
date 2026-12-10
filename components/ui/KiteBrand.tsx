@@ -226,11 +226,14 @@ export const KiteFlyingLoader: React.FC<KiteFlyingLoaderProps> = ({
 
       {/* Minimalist Typography + Elapsed Counter */}
       <div className="flex flex-col min-w-0 pr-1">
-        <div className="flex items-center gap-2">
-          <span className="text-xs sm:text-[13px] font-medium text-white/90 tracking-tight kite-text-shimmer">
+        <div
+          key={activePhrase}
+          className="flex items-center gap-2 animate-in fade-in slide-in-from-bottom-1 duration-200"
+        >
+          <span className="text-xs sm:text-[13px] font-medium text-white/90 tracking-tight kite-text-shimmer truncate">
             {activePhrase}
           </span>
-          <span className="inline-flex gap-0.5 text-primary text-xs font-bold">
+          <span className="inline-flex gap-0.5 text-primary text-xs font-bold shrink-0">
             <span className="kite-dot-1">.</span>
             <span className="kite-dot-2">.</span>
             <span className="kite-dot-3">.</span>

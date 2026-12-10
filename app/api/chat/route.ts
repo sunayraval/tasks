@@ -4673,9 +4673,53 @@ ${serializedBoard || "(No tasks currently on the board)"}${qaSubmissionDirective
         ? ` • ${resolvedSkills.activeSkillIds.join(", ")}`
         : "";
 
+    const TOOL_LIVE_LABELS: Record<string, string> = {
+      build_day_atomic: "Building your time-blocked schedule",
+      manage_my_day_schedule: "Updating My Day schedule",
+      show_my_day_schedule: "Inspecting today's schedule",
+      add_tasks: "Adding tasks to your board",
+      update_tasks: "Updating task details",
+      delete_tasks: "Removing finished or deleted tasks",
+      move_and_reorder_tasks: "Reordering your task list",
+      manage_headers: "Organizing section headers",
+      update_theme_and_appearance: "Styling workspace theme",
+      update_workspace_settings: "Updating workspace settings",
+      workspace_utilities: "Running workspace action",
+      check_emails: "Scanning your connected inbox",
+      read_email: "Reading email details",
+      get_daily_brief: "Gathering tasks, schedule, journey & mail",
+      control_spotify: "Controlling Spotify playback",
+      manage_user_memory: "Saving to your life memory",
+      prompt_user_qa: "Preparing quick planning questions",
+    };
+
+    let toolCallSeq = 0;
+    const instrumentedTools: Record<string, unknown> = {};
+    for (const [toolName, toolDef] of Object.entries(effectiveTools)) {
+      const def = toolDef as { execute?: (...args: unknown[]) => Promise<unknown> };
+      if (def && typeof def.execute === "function") {
+        const origExec = def.execute;
+        instrumentedTools[toolName] = {
+          ...def,
+          execute: async (...args: unknown[]) => {
+            const seq = ++toolCallSeq;
+            const liveLabel = TOOL_LIVE_LABELS[toolName] || `Running ${toolName}`;
+            pushStep(`tool-${seq}`, liveLabel, "running", intentLabel);
+            const res = await origExec(...args);
+            pushStep(`tool-${seq}`, liveLabel, "done");
+            return res;
+          },
+        };
+      } else {
+        instrumentedTools[toolName] = toolDef;
+      }
+    }
+
     pushStep(
       "route",
-      `Scanning workspace (${intentLabel})`,
+      resolvedSkills.activeSkillIds.length > 0
+        ? `Applying ${resolvedSkills.activeSkillIds[0]} playbook`
+        : `Reading workspace (${intentLabel})`,
       "done",
       `${activeRealTasks.length} active task${activeRealTasks.length === 1 ? "" : "s"}${skillBadge}`
     );
@@ -4733,17 +4777,22 @@ ${serializedBoard || "(No tasks currently on the board)"}${qaSubmissionDirective
               model: nvidia(candidate),
               system: effectiveSystemPrompt,
               messages: conversationMessages,
-              tools: effectiveTools as typeof tools,
+              tools: instrumentedTools as typeof tools,
               temperature: 0.2,
               // Force tool call on day-plan or retry so models never dodge with a lazy question
               ...((isDayPlanIntent || cIdx > 0) &&
               isExplicitMutationIntent &&
               !qaState.prompt &&
-              Object.keys(effectiveTools).length > 0
+              Object.keys(instrumentedTools).length > 0
                 ? { toolChoice: "required" as const }
                 : {}),
               maxSteps: isGreeting ? 1 : 6,
               maxTokens: 2500,
+              onStepFinish: ({ toolCalls }) => {
+                if (toolCalls && toolCalls.length > 0) {
+                  pushStep("compose", "Writing your summary", "running", shortModelName);
+                }
+              },
             }),
             timeoutPromise,
           ]);
@@ -4853,7 +4902,7 @@ ${serializedBoard || "(No tasks currently on the board)"}${qaSubmissionDirective
               model: google(candidate),
               system: effectiveSystemPrompt,
               messages: conversationMessages,
-              tools: effectiveTools as typeof tools,
+              tools: instrumentedTools as typeof tools,
               temperature: 0.2,
               ...((isDayPlanIntent || cIdx > 0) &&
               isExplicitMutationIntent &&
@@ -4863,6 +4912,11 @@ ${serializedBoard || "(No tasks currently on the board)"}${qaSubmissionDirective
                 : {}),
               maxSteps: isGreeting ? 1 : 6,
               maxTokens: 2500,
+              onStepFinish: ({ toolCalls }) => {
+                if (toolCalls && toolCalls.length > 0) {
+                  pushStep("compose", "Writing your summary", "running", candidate);
+                }
+              },
             }),
             timeoutPromise,
           ]);
