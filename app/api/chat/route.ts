@@ -4578,6 +4578,7 @@ ${serializedBoard || "(No tasks currently on the board)"}${qaSubmissionDirective
         "show_my_day_schedule",
         "build_day_atomic",
         "check_emails",
+        "prompt_user_qa",
       ]);
     } else if (isDayPlanIntent) {
       intentLabel = "Day Planner";
@@ -4588,6 +4589,7 @@ ${serializedBoard || "(No tasks currently on the board)"}${qaSubmissionDirective
         "add_tasks",
         "update_tasks",
         "manage_user_memory",
+        "prompt_user_qa",
       ]);
     } else if (isMusicIntent && !isMailIntent) {
       intentLabel = "Spotify DJ";
@@ -4600,6 +4602,7 @@ ${serializedBoard || "(No tasks currently on the board)"}${qaSubmissionDirective
         "add_tasks",
         "build_day_atomic",
         "manage_user_memory",
+        "prompt_user_qa",
       ]);
     } else if (isAppearanceIntent) {
       intentLabel = "Appearance & Settings";
@@ -4627,6 +4630,7 @@ ${serializedBoard || "(No tasks currently on the board)"}${qaSubmissionDirective
         "show_my_day_schedule",
         "manage_user_memory",
         "workspace_utilities",
+        "prompt_user_qa",
       ]);
     }
 
@@ -4666,13 +4670,18 @@ ${serializedBoard || "(No tasks currently on the board)"}${qaSubmissionDirective
           }`
         : "";
 
+    const hasPersonalRules = Boolean((workingConfig.personalSkillsMd || "").trim());
+    const personalRuleOverrideDirective = hasPersonalRules
+      ? `HIGHEST-PRIORITY USER PERSONAL RULES (THESE STRICTLY OVERRIDE ANY CONFLICTING DEFAULT RULES BELOW, INCLUDING ACT-FIRST OR NO-QUESTIONS RULES — IF THESE RULES TELL YOU TO ASK QUESTIONS OR USE Q&A BEFORE ACTING, CALL \`prompt_user_qa\` FIRST!):\n${workingConfig.personalSkillsMd!.trim().slice(0, 2400)}\n\n`
+      : "";
+
     const effectiveSystemPrompt = isGreeting
       ? `You are Kite, a sharp, friendly personal productivity assistant. ${
           TONE_PROMPTS[tone] || TONE_PROMPTS.locked_in
         }\nCurrent local time: ${clientLocalDateReadable}, ${formatTime12h(
           clientLocalTimeHHMM
         )}. The user has ${activeRealTasks.length} active task(s).\nReply naturally and concisely in 1–2 sentences to their greeting and ask what they want to tackle. NEVER output JSON or tool_calls.`
-      : `${systemPrompt}${collegeContextBlock}${resolvedSkills.promptBlock}`;
+      : `${personalRuleOverrideDirective}${systemPrompt}${collegeContextBlock}${resolvedSkills.promptBlock}`;
 
     const skillBadge =
       resolvedSkills.activeSkillIds.length > 0
