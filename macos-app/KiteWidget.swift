@@ -102,6 +102,7 @@ final class KiteAppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, 
     private var desktopModeItem: NSMenuItem!
     private var floatingModeItem: NSMenuItem!
     private var snapToGridItem: NSMenuItem!
+    private var showFlightMenuBarItem: NSMenuItem!
 
     private var widgets: [String: WidgetInstance] = [:]
     private var panelToType: [ObjectIdentifier: String] = [:]
@@ -116,6 +117,8 @@ final class KiteAppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, 
     private var kiteToken: String = ""
     private var isFloatingMode: Bool = false
     private var snapToGridEnabled: Bool = false
+    private var showFlightInMenuBar: Bool = true
+    private var lastFlightPayload: (isFlight: Bool, origin: String, dest: String, progress: CGFloat, clock: String, landed: Bool, tooltip: String) = (false, "", "", 0, "", false, "Kite Widgets")
     private var widgetsHidden: Bool = false
     private var enabledTypes: [String] = ["overview"]
 
@@ -139,6 +142,11 @@ final class KiteAppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, 
         }
         isFloatingMode = defaults.bool(forKey: "kiteFloatingMode")
         snapToGridEnabled = defaults.bool(forKey: "kiteSnapToGrid")
+        if defaults.object(forKey: "kiteShowFlightInMenuBar") != nil {
+            showFlightInMenuBar = defaults.bool(forKey: "kiteShowFlightInMenuBar")
+        } else {
+            showFlightInMenuBar = true
+        }
 
         if let savedTypes = defaults.stringArray(forKey: "kiteEnabledWidgets"), !savedTypes.isEmpty {
             let valid = savedTypes.filter { KITE_WIDGET_SPECS[$0] != nil }
@@ -393,6 +401,11 @@ final class KiteAppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, 
         snapToGridItem.target = self
         snapToGridItem.state = snapToGridEnabled ? .on : .off
         statusMenu.addItem(snapToGridItem)
+
+        showFlightMenuBarItem = NSMenuItem(title: "Show Flight Tracker in Menu Bar", action: #selector(toggleShowFlightInMenuBar), keyEquivalent: "f")
+        showFlightMenuBarItem.target = self
+        showFlightMenuBarItem.state = showFlightInMenuBar ? .on : .off
+        statusMenu.addItem(showFlightMenuBarItem)
 
         statusMenu.addItem(NSMenuItem.separator())
 
@@ -952,6 +965,36 @@ final class KiteAppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, 
         }
     }
 
+    private func renderMenuBarStatus() {
+        guard let btn = statusItem.button else { return }
+        let st = lastFlightPayload
+        btn.toolTip = st.tooltip
+        if showFlightInMenuBar && st.isFlight && !st.origin.isEmpty && !st.dest.isEmpty {
+            statusItem.length = NSStatusItem.variableLength
+            btn.imagePosition = .imageOnly
+            btn.title = ""
+            btn.image = makeFlightMenuBarImage(
+                origin: st.origin,
+                dest: st.dest,
+                progress: st.progress,
+                clock: st.clock,
+                landed: st.landed
+            )
+        } else {
+            statusItem.length = NSStatusItem.squareLength
+            btn.imagePosition = .imageOnly
+            btn.title = ""
+            btn.image = makeKiteMenuBarIcon()
+        }
+    }
+
+    @objc private func toggleShowFlightInMenuBar() {
+        showFlightInMenuBar.toggle()
+        showFlightMenuBarItem?.state = showFlightInMenuBar ? .on : .off
+        UserDefaults.standard.set(showFlightInMenuBar, forKey: "kiteShowFlightInMenuBar")
+        renderMenuBarStatus()
+    }
+
     @objc private func setDesktopMode() {
         isFloatingMode = false
         applyWindowLevelToAll()
@@ -1083,26 +1126,8 @@ final class KiteAppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, 
                     tooltipText = (dict["tooltip"] as? String) ?? "Kite Widgets"
                 }
 
-                if let btn = self.statusItem.button {
-                    btn.toolTip = tooltipText
-                    if isFlight && !origin.isEmpty && !dest.isEmpty {
-                        self.statusItem.length = NSStatusItem.variableLength
-                        btn.imagePosition = .imageOnly
-                        btn.title = ""
-                        btn.image = self.makeFlightMenuBarImage(
-                            origin: origin,
-                            dest: dest,
-                            progress: progress,
-                            clock: clock,
-                            landed: landed
-                        )
-                    } else {
-                        self.statusItem.length = NSStatusItem.squareLength
-                        btn.imagePosition = .imageOnly
-                        btn.title = ""
-                        btn.image = self.makeKiteMenuBarIcon()
-                    }
-                }
+                self.lastFlightPayload = (isFlight, origin, dest, progress, clock, landed, tooltipText)
+                self.renderMenuBarStatus()
             } else if name == "kiteResize", let dict = body as? [String: Any] {
                 guard let wv = senderWebView,
                       let type = self.webViewToType[ObjectIdentifier(wv)],
