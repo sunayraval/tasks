@@ -158,7 +158,7 @@ ${serializedEmails}
     }
 
     const callGeminiDirect = async (key: string): Promise<string> => {
-      const geminiModels = ["gemini-2.5-flash-lite", "gemini-2.5-flash"];
+      const geminiModels = ["gemini-3.5-flash-lite", "gemini-2.5-flash"];
       let firstErr: Error | null = null;
       for (const modelId of geminiModels) {
         const controller = new AbortController();

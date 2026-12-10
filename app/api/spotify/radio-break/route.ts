@@ -217,7 +217,7 @@ Write the 7-9 second spoken DJ radio transition with 1-2 emotion tags now.`;
     try {
       if (aiProvider === "gemini") {
         const google = createGoogleGenerativeAI({ apiKey: effectiveKey });
-        for (const gemId of ["gemini-2.5-flash-lite", "gemini-2.5-flash"]) {
+        for (const gemId of ["gemini-3.5-flash-lite", "gemini-2.5-flash"]) {
           try {
             const res = await generateText({
               model: google(gemId),

@@ -539,7 +539,7 @@ export async function POST(request: Request) {
 
       const google = createGoogleGenerativeAI({ apiKey: effectiveApiKey });
       const verifyCandidates = [
-        "gemini-2.5-flash-lite",
+        "gemini-3.5-flash-lite",
         "gemini-2.5-flash",
       ];
       let lastErr: unknown = null;
@@ -619,7 +619,7 @@ export async function POST(request: Request) {
         apiKey: geminiKey || customApiKey,
       });
       const arrangeCandidates = [
-        "gemini-2.5-flash-lite",
+        "gemini-3.5-flash-lite",
         "gemini-2.5-flash",
       ];
 
@@ -4748,14 +4748,14 @@ ${serializedBoard || "(No tasks currently on the board)"}${qaSubmissionDirective
       const google = createGoogleGenerativeAI({ apiKey: apiKeyToUse });
       const hasTools = Object.keys(effectiveTools).length > 0;
       // @ai-sdk/google@1.0.0 does not forward Gemini 2.5 thinking thought_signature across multi-step tool calls;
-      // gemini-2.5-flash-lite has thinking disabled by default and executes multi-step tools cleanly.
+      // gemini-3.5-flash-lite has thinking disabled by default and executes multi-step tools cleanly.
       const modelChain = hasTools
-        ? ["gemini-2.5-flash-lite"]
+        ? ["gemini-3.5-flash-lite"]
         : modelChoice === "pro"
         ? ["gemini-2.5-pro", "gemini-2.5-flash"]
         : modelChoice === "lite"
-        ? ["gemini-2.5-flash-lite", "gemini-2.5-flash"]
-        : ["gemini-2.5-flash", "gemini-2.5-flash-lite"];
+        ? ["gemini-3.5-flash-lite", "gemini-2.5-flash"]
+        : ["gemini-2.5-flash", "gemini-3.5-flash-lite"];
 
       usedModel = modelChain[0];
       const candidateTimeoutMs = qaSubmission ? 65000 : 45000;

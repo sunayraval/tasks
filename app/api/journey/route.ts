@@ -937,8 +937,8 @@ EXACT JSON OUTPUT SCHEMA:
         modelChoice === "pro"
           ? ["gemini-2.5-pro", "gemini-2.5-flash"]
           : modelChoice === "lite"
-          ? ["gemini-2.5-flash-lite", "gemini-2.5-flash"]
-          : ["gemini-2.5-flash", "gemini-2.5-flash-lite"];
+          ? ["gemini-3.5-flash-lite", "gemini-2.5-flash"]
+          : ["gemini-2.5-flash", "gemini-3.5-flash-lite"];
 
       for (let i = 0; i < candidates.length; i++) {
         const candidate = candidates[i];

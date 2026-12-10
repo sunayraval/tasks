@@ -1151,7 +1151,7 @@ export async function POST(request: Request) {
       body.geminiModel === "pro"
         ? "gemini-2.5-pro"
         : body.geminiModel === "lite"
-        ? "gemini-2.5-flash-lite"
+        ? "gemini-3.5-flash-lite"
         : "gemini-2.5-flash";
     const tone: AITone = body.tone || "locked_in";
 
@@ -1343,10 +1343,10 @@ export async function POST(request: Request) {
         const candidates = Array.from(
           new Set(
             options?.fastJson && requestedGeminiModel !== "gemini-2.5-pro"
-              ? ["gemini-2.5-flash-lite", "gemini-2.5-flash"]
+              ? ["gemini-3.5-flash-lite", "gemini-2.5-flash"]
               : [
                   requestedGeminiModel,
-                  "gemini-2.5-flash-lite",
+                  "gemini-3.5-flash-lite",
                   "gemini-2.5-flash",
                 ]
           )
@@ -1471,7 +1471,7 @@ export async function POST(request: Request) {
         const candidates = Array.from(
           new Set([
             requestedGeminiModel,
-            "gemini-2.5-flash-lite",
+            "gemini-3.5-flash-lite",
             "gemini-2.5-flash",
           ])
         );

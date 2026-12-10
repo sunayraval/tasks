@@ -730,7 +730,7 @@ HOW TO BEHAVE:
       if (!geminiKey) return false;
       const google = createGoogleGenerativeAI({ apiKey: geminiKey });
       // Both models execute multi-step tool calls cleanly in @ai-sdk/google@1.0.0 without thinking thought_signature issues
-      const gemCandidates = ["gemini-2.5-flash-lite", "gemini-2.0-flash"];
+      const gemCandidates = ["gemini-3.5-flash-lite", "gemini-2.0-flash"];
       const candidateTimeoutMs = 28000;
       for (const gemId of gemCandidates) {
         try {
