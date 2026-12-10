@@ -1625,6 +1625,57 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 </div>
               </div>
 
+              {/* 1C. Personal Agent Skills (skills.md) */}
+              <div className="rounded-xl border border-white/15 bg-black/35 p-4 space-y-3">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <h4 className="text-xs font-bold text-white flex items-center gap-1.5">
+                      <Sparkles className="w-3.5 h-3.5 text-primary" />
+                      Personal Agent Rules (skills.md)
+                    </h4>
+                    <p className="text-[11px] text-white/55 mt-0.5">
+                      Custom Markdown rules injected automatically into Kite alongside built-in playbooks (Day Planner, Exam Crunch, Sunday Reset, Syllabus Intake).
+                    </p>
+                  </div>
+                </div>
+
+                <div className="flex flex-wrap gap-1.5">
+                  {[
+                    "- Never schedule deep work or study blocks after 9:30 PM.",
+                    "- Always include a 10m break after every 60m study block.",
+                    "- Keep chat replies ultra-concise (3–5 bullets max).",
+                    "- Prioritize classes below 92% when scheduling exam prep.",
+                  ].map((chip) => (
+                    <button
+                      key={chip}
+                      type="button"
+                      onClick={() => {
+                        const cur = (workspaceConfig.personalSkillsMd || "").trim();
+                        if (cur.includes(chip)) return;
+                        onUpdateWorkspaceConfig({
+                          personalSkillsMd: cur ? `${cur}\n${chip}` : chip,
+                        });
+                      }}
+                      className="rounded-full border border-white/10 bg-white/[0.04] hover:bg-white/[0.10] px-2.5 py-1 text-[10.5px] text-white/75 transition-colors"
+                    >
+                      + {chip.replace(/^- /, "").slice(0, 38)}…
+                    </button>
+                  ))}
+                </div>
+
+                <textarea
+                  rows={4}
+                  value={workspaceConfig.personalSkillsMd || ""}
+                  onChange={(e) =>
+                    onUpdateWorkspaceConfig({
+                      personalSkillsMd: e.target.value,
+                    })
+                  }
+                  placeholder="- Never schedule study blocks after 9:30 PM&#10;- Put hardest STEM tasks in the morning&#10;- Keep responses short and tactical"
+                  className="w-full rounded-xl border border-white/12 bg-black/45 px-3 py-2 font-mono text-[11.5px] text-white/90 placeholder:text-white/30 focus:outline-none focus:border-primary/50 leading-relaxed"
+                />
+              </div>
+
               {/* 2. AI Provider & API Key Setup */}
               <div className="rounded-xl border border-white/15 bg-black/35 p-4 space-y-4">
                 <div className="flex flex-wrap items-center justify-between gap-2">

@@ -404,6 +404,7 @@ export interface WorkspaceConfig {
   recurringClasses?: RecurringClassBlock[];
   studyMistakes?: StudyMistakeItem[];
   customExams?: ExamAutopilotItem[];
+  personalSkillsMd?: string;
 }
 
 export type NavPosition = "left" | "top";

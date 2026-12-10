@@ -47,6 +47,7 @@ import {
   setSpotifyVolume,
   transferSpotifyPlayback,
 } from "@/utils/spotify/api";
+import { resolveActiveSkills } from "@/utils/skillsLoader";
 import {
   addMinutesToTime,
   cascadeFromBlockIndex,
@@ -4629,11 +4630,54 @@ ${serializedBoard || "(No tasks currently on the board)"}${qaSubmissionDirective
       ]);
     }
 
+    const resolvedSkills = resolveActiveSkills(userMessage, {
+      isDayPlanIntent,
+      isBriefIntent,
+      personalSkillsMd: workingConfig.personalSkillsMd,
+    });
+
+    const todayDowForPrompt = localClockRef.getUTCDay();
+    const todayRecurringSummary = (workingConfig.recurringClasses || [])
+      .filter((c) => Array.isArray(c.days) && c.days.includes(todayDowForPrompt))
+      .map((c) => `${c.title} (${formatTime12h(c.startTime)}–${formatTime12h(c.endTime)})`)
+      .join(", ");
+    const dueMistakesCount = (workingConfig.studyMistakes || []).filter(
+      (m) => !m.nextReviewYmd || m.nextReviewYmd <= clientLocalDateYMD
+    ).length;
+    const customExamsSummary = (workingConfig.customExams || [])
+      .slice(0, 5)
+      .map((e) => `${e.title} (${e.examDateYmd})`)
+      .join(", ");
+
+    const collegeContextBlock =
+      todayRecurringSummary || dueMistakesCount > 0 || customExamsSummary
+        ? `\n\nCOLLEGE AUTOPILOT CONTEXT:\n${
+            todayRecurringSummary
+              ? `- Today's Locked Recurring Classes: ${todayRecurringSummary}\n`
+              : ""
+          }${
+            customExamsSummary
+              ? `- Tracked Upcoming Exams: ${customExamsSummary}\n`
+              : ""
+          }${
+            dueMistakesCount > 0
+              ? `- my flo Mistake Vault: ${dueMistakesCount} spaced-repetition item(s) due today\n`
+              : ""
+          }`
+        : "";
+
+    const effectiveSystemPrompt = `${systemPrompt}${collegeContextBlock}${resolvedSkills.promptBlock}`;
+
+    const skillBadge =
+      resolvedSkills.activeSkillIds.length > 0
+        ? ` • ${resolvedSkills.activeSkillIds.join(", ")}`
+        : "";
+
     pushStep(
       "route",
       `Scanning workspace (${intentLabel})`,
       "done",
-      `${activeRealTasks.length} active task${activeRealTasks.length === 1 ? "" : "s"} • ${Object.keys(effectiveTools).length} tools ready`
+      `${activeRealTasks.length} active task${activeRealTasks.length === 1 ? "" : "s"}${skillBadge}`
     );
 
     const isExplicitMutationIntent =
@@ -4687,7 +4731,7 @@ ${serializedBoard || "(No tasks currently on the board)"}${qaSubmissionDirective
           const result = await Promise.race([
             generateText({
               model: nvidia(candidate),
-              system: systemPrompt,
+              system: effectiveSystemPrompt,
               messages: conversationMessages,
               tools: effectiveTools as typeof tools,
               temperature: 0.2,
@@ -4807,7 +4851,7 @@ ${serializedBoard || "(No tasks currently on the board)"}${qaSubmissionDirective
           const result = await Promise.race([
             generateText({
               model: google(candidate),
-              system: systemPrompt,
+              system: effectiveSystemPrompt,
               messages: conversationMessages,
               tools: effectiveTools as typeof tools,
               temperature: 0.2,
