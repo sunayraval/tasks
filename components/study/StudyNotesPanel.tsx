@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import {
   BookMarked,
   Check,
@@ -8,6 +8,9 @@ import {
   Download,
   ExternalLink,
   Highlighter,
+  IndentDecrease,
+  IndentIncrease,
+  List,
   Plus,
   StickyNote,
   Trash2,
@@ -97,6 +100,58 @@ export function buildObsidianMarkdown(syllabus: StudySyllabus): string {
   return lines.join("\n").trim() + "\n";
 }
 
+interface ParsedNoteLine {
+  kind: "bullet" | "ordered" | "plain";
+  indent: number; // 0..6 (each level = 2 spaces in Markdown)
+  marker: string; // "-", "*", "+", or "1."
+  text: string;
+}
+
+const MAX_INDENT_LEVEL = 6;
+const BULLET_GLYPHS = ["•", "◦", "▪"] as const;
+
+function parseNoteLine(raw: string): ParsedNoteLine {
+  const expanded = raw.replace(/\t/g, "  ");
+  const bulletMatch = expanded.match(/^(\s*)([-*+])(?:\s(.*))?$/);
+  if (bulletMatch) {
+    // Only treat as bullet if there's a space after the marker OR it's literally just "-" / "  -"
+    const hasSpaceAfter = expanded.length > bulletMatch[1].length + 1 && expanded[bulletMatch[1].length + 1] === " ";
+    if (hasSpaceAfter) {
+      const indent = Math.min(MAX_INDENT_LEVEL, Math.floor(bulletMatch[1].length / 2));
+      return {
+        kind: "bullet",
+        indent,
+        marker: bulletMatch[2],
+        text: bulletMatch[3] ?? "",
+      };
+    }
+  }
+
+  const orderedMatch = expanded.match(/^(\s*)(\d+\.)\s(.*)$/);
+  if (orderedMatch) {
+    const indent = Math.min(MAX_INDENT_LEVEL, Math.floor(orderedMatch[1].length / 2));
+    return {
+      kind: "ordered",
+      indent,
+      marker: orderedMatch[2],
+      text: orderedMatch[3] ?? "",
+    };
+  }
+
+  return { kind: "plain", indent: 0, marker: "", text: raw };
+}
+
+function serializeNoteLine(parsed: ParsedNoteLine): string {
+  const pad = "  ".repeat(Math.max(0, Math.min(MAX_INDENT_LEVEL, parsed.indent)));
+  if (parsed.kind === "bullet") {
+    return `${pad}${parsed.marker || "-"} ${parsed.text}`;
+  }
+  if (parsed.kind === "ordered") {
+    return `${pad}${parsed.marker || "1."} ${parsed.text}`;
+  }
+  return parsed.text;
+}
+
 interface StudyNotesPanelProps {
   syllabus: StudySyllabus;
   activeTurn: StudyLessonTurn | null;
@@ -117,12 +172,27 @@ export const StudyNotesPanel: React.FC<StudyNotesPanelProps> = ({
   const [activeLineIdx, setActiveLineIdx] = useState<number | null>(null);
   const [copied, setCopied] = useState(false);
   const [vaultOpen, setVaultOpen] = useState(false);
+  const activeInputRef = useRef<HTMLInputElement | null>(null);
+  const pendingCaretRef = useRef<number | null>(null);
 
   const highlights = syllabus.highlights || [];
   const notesheet = syllabus.notesheetMd || "";
   const vaultName = syllabus.obsidianVault || "";
 
   const noteLines = notesheet.length > 0 ? notesheet.split("\n") : [""];
+
+  useEffect(() => {
+    if (activeLineIdx === null) return;
+    const el = activeInputRef.current;
+    if (!el) return;
+    el.focus();
+    const pos =
+      pendingCaretRef.current !== null
+        ? Math.min(pendingCaretRef.current, el.value.length)
+        : el.value.length;
+    el.setSelectionRange(pos, pos);
+    pendingCaretRef.current = null;
+  }, [activeLineIdx]);
 
   const commitLines = (nextLines: string[]) => {
     onUpdateSyllabus({ notesheetMd: nextLines.join("\n") });
@@ -132,6 +202,48 @@ export const StudyNotesPanel: React.FC<StudyNotesPanelProps> = ({
     const next = [...noteLines];
     next[idx] = val;
     commitLines(next);
+  };
+
+  const handleToggleBulletAt = (idx: number) => {
+    const targetIdx = idx >= 0 && idx < noteLines.length ? idx : noteLines.length - 1;
+    const parsed = parseNoteLine(noteLines[targetIdx] ?? "");
+    const next = [...noteLines];
+    if (parsed.kind === "bullet") {
+      next[targetIdx] = parsed.text;
+    } else {
+      next[targetIdx] = serializeNoteLine({
+        kind: "bullet",
+        indent: parsed.indent,
+        marker: "-",
+        text: parsed.text,
+      });
+    }
+    commitLines(next);
+    setActiveLineIdx(targetIdx);
+  };
+
+  const handleIndentAt = (idx: number, delta: 1 | -1) => {
+    const targetIdx = idx >= 0 && idx < noteLines.length ? idx : noteLines.length - 1;
+    const parsed = parseNoteLine(noteLines[targetIdx] ?? "");
+    const next = [...noteLines];
+    if (parsed.kind === "bullet" || parsed.kind === "ordered") {
+      const nextIndent = Math.max(0, Math.min(MAX_INDENT_LEVEL, parsed.indent + delta));
+      next[targetIdx] = serializeNoteLine({ ...parsed, indent: nextIndent });
+    } else if (delta === 1) {
+      const prevParsed = targetIdx > 0 ? parseNoteLine(noteLines[targetIdx - 1] ?? "") : null;
+      const targetIndent =
+        prevParsed && (prevParsed.kind === "bullet" || prevParsed.kind === "ordered")
+          ? Math.min(MAX_INDENT_LEVEL, prevParsed.indent + 1)
+          : 0;
+      next[targetIdx] = serializeNoteLine({
+        kind: "bullet",
+        indent: targetIndent,
+        marker: "-",
+        text: parsed.text.trimStart(),
+      });
+    }
+    commitLines(next);
+    setActiveLineIdx(targetIdx);
   };
 
   const handleInsertLessonTakeaways = () => {
@@ -264,30 +376,79 @@ export const StudyNotesPanel: React.FC<StudyNotesPanelProps> = ({
         {tab === "notesheet" ? (
           <div className="space-y-2.5 flex flex-col h-full">
             <div className="flex items-center justify-between gap-2">
-              <div className="inline-flex items-center rounded-full bg-white/[0.06] p-0.5 text-[10px] font-medium">
-                <button
-                  type="button"
-                  onClick={() => setEditorMode("live")}
-                  className={`rounded-full px-2 py-0.5 transition-colors ${
-                    editorMode === "live"
-                      ? "bg-white/[0.15] text-white"
-                      : "text-white/45 hover:text-white/80"
-                  }`}
-                >
-                  Live
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setEditorMode("raw")}
-                  className={`rounded-full px-2 py-0.5 transition-colors ${
-                    editorMode === "raw"
-                      ? "bg-white/[0.15] text-white"
-                      : "text-white/45 hover:text-white/80"
-                  }`}
-                >
-                  Raw
-                </button>
+              <div className="flex items-center gap-1.5">
+                <div className="inline-flex items-center rounded-full bg-white/[0.06] p-0.5 text-[10px] font-medium">
+                  <button
+                    type="button"
+                    onClick={() => setEditorMode("live")}
+                    className={`rounded-full px-2 py-0.5 transition-colors ${
+                      editorMode === "live"
+                        ? "bg-white/[0.15] text-white"
+                        : "text-white/45 hover:text-white/80"
+                    }`}
+                  >
+                    Live
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setEditorMode("raw")}
+                    className={`rounded-full px-2 py-0.5 transition-colors ${
+                      editorMode === "raw"
+                        ? "bg-white/[0.15] text-white"
+                        : "text-white/45 hover:text-white/80"
+                    }`}
+                  >
+                    Raw
+                  </button>
+                </div>
+
+                {editorMode === "live" && (
+                  <div className="inline-flex items-center rounded-full bg-white/[0.05] border border-white/[0.08] p-0.5">
+                    <button
+                      type="button"
+                      onMouseDown={(e) => e.preventDefault()}
+                      onClick={() =>
+                        handleToggleBulletAt(
+                          activeLineIdx !== null ? activeLineIdx : noteLines.length - 1
+                        )
+                      }
+                      title="Toggle bullet point (- )"
+                      className="rounded-full p-1 text-white/60 hover:text-white hover:bg-white/[0.10] transition-colors"
+                    >
+                      <List className="w-3 h-3" />
+                    </button>
+                    <button
+                      type="button"
+                      onMouseDown={(e) => e.preventDefault()}
+                      onClick={() =>
+                        handleIndentAt(
+                          activeLineIdx !== null ? activeLineIdx : noteLines.length - 1,
+                          -1
+                        )
+                      }
+                      title="Outdent sub-bullet (Shift+Tab)"
+                      className="rounded-full p-1 text-white/60 hover:text-white hover:bg-white/[0.10] transition-colors"
+                    >
+                      <IndentDecrease className="w-3 h-3" />
+                    </button>
+                    <button
+                      type="button"
+                      onMouseDown={(e) => e.preventDefault()}
+                      onClick={() =>
+                        handleIndentAt(
+                          activeLineIdx !== null ? activeLineIdx : noteLines.length - 1,
+                          1
+                        )
+                      }
+                      title="Indent into sub-bullet (Tab)"
+                      className="rounded-full p-1 text-white/60 hover:text-white hover:bg-white/[0.10] transition-colors"
+                    >
+                      <IndentIncrease className="w-3 h-3" />
+                    </button>
+                  </div>
+                )}
               </div>
+
               {activeTurn && (
                 <button
                   type="button"
@@ -305,7 +466,39 @@ export const StudyNotesPanel: React.FC<StudyNotesPanelProps> = ({
                 rows={14}
                 value={notesheet}
                 onChange={(e) => onUpdateSyllabus({ notesheetMd: e.target.value })}
-                placeholder={`# ${syllabus.title}\n\nWrite Markdown & $LaTeX$ notes here...`}
+                onKeyDown={(e) => {
+                  if (e.key === "Tab") {
+                    e.preventDefault();
+                    const el = e.currentTarget;
+                    const start = el.selectionStart;
+                    const end = el.selectionEnd;
+                    const lineStart = notesheet.lastIndexOf("\n", start - 1) + 1;
+                    if (e.shiftKey) {
+                      if (notesheet.slice(lineStart, lineStart + 2) === "  ") {
+                        const updated =
+                          notesheet.slice(0, lineStart) +
+                          notesheet.slice(lineStart + 2);
+                        onUpdateSyllabus({ notesheetMd: updated });
+                        requestAnimationFrame(() => {
+                          el.setSelectionRange(
+                            Math.max(lineStart, start - 2),
+                            Math.max(lineStart, end - 2)
+                          );
+                        });
+                      }
+                    } else {
+                      const updated =
+                        notesheet.slice(0, lineStart) +
+                        "  " +
+                        notesheet.slice(lineStart);
+                      onUpdateSyllabus({ notesheetMd: updated });
+                      requestAnimationFrame(() => {
+                        el.setSelectionRange(start + 2, end + 2);
+                      });
+                    }
+                  }
+                }}
+                placeholder={`# ${syllabus.title}\n\n- Main idea\n  - Sub-bullet (press Tab)\n    - Deeper detail`}
                 className="w-full flex-1 min-h-[280px] rounded-2xl border border-white/[0.09] bg-black/40 p-3 font-mono text-[12px] text-white/90 placeholder:text-white/30 focus:outline-none focus:border-primary/50 leading-relaxed resize-none"
               />
             ) : (
@@ -321,55 +514,204 @@ export const StudyNotesPanel: React.FC<StudyNotesPanelProps> = ({
                     }
                   }
                 }}
-                className="w-full flex-1 min-h-[280px] rounded-2xl border border-white/[0.09] bg-black/35 p-3.5 space-y-1 cursor-text overflow-y-auto"
+                className="w-full flex-1 min-h-[280px] rounded-2xl border border-white/[0.09] bg-black/35 p-3.5 space-y-0.5 cursor-text overflow-y-auto"
               >
                 {noteLines.map((line, idx) => {
                   const isEditing = activeLineIdx === idx;
+                  const parsed = parseNoteLine(line);
+                  const isList = parsed.kind === "bullet" || parsed.kind === "ordered";
+                  const bulletGlyph =
+                    parsed.kind === "bullet"
+                      ? BULLET_GLYPHS[parsed.indent % BULLET_GLYPHS.length]
+                      : parsed.marker;
+
                   if (isEditing) {
                     return (
-                      <input
+                      <div
                         key={`edit-${idx}`}
-                        type="text"
-                        autoFocus
-                        value={line}
-                        onChange={(e) => updateLineAt(idx, e.target.value)}
-                        onBlur={() => setActiveLineIdx(null)}
-                        onKeyDown={(e) => {
-                          if (e.key === "Enter") {
-                            e.preventDefault();
-                            const next = [...noteLines];
-                            next.splice(idx + 1, 0, "");
-                            commitLines(next);
-                            setActiveLineIdx(idx + 1);
-                          } else if (
-                            e.key === "Backspace" &&
-                            line === "" &&
-                            noteLines.length > 1
-                          ) {
-                            e.preventDefault();
-                            const next = noteLines.filter((_, i) => i !== idx);
-                            commitLines(next);
-                            setActiveLineIdx(Math.max(0, idx - 1));
-                          } else if (e.key === "ArrowUp" && idx > 0) {
-                            e.preventDefault();
-                            setActiveLineIdx(idx - 1);
-                          } else if (
-                            e.key === "ArrowDown" &&
-                            idx < noteLines.length - 1
-                          ) {
-                            e.preventDefault();
-                            setActiveLineIdx(idx + 1);
-                          } else if (e.key === "Escape") {
-                            setActiveLineIdx(null);
-                          }
-                        }}
-                        placeholder={
-                          idx === 0
-                            ? "Type Markdown (# Heading, - bullet, **bold**, $x^2$)…"
-                            : "Continue typing…"
+                        style={
+                          isList
+                            ? { paddingLeft: `${parsed.indent * 18}px` }
+                            : undefined
                         }
-                        className="w-full bg-white/[0.06] rounded-lg px-2 py-1 font-mono text-[12px] text-white placeholder:text-white/30 focus:outline-none ring-1 ring-primary/45"
-                      />
+                        className="flex items-center gap-2 rounded-lg bg-white/[0.06] px-2 py-1 ring-1 ring-primary/45"
+                      >
+                        {isList && (
+                          <span
+                            className={`select-none shrink-0 text-white/65 ${
+                              parsed.kind === "ordered"
+                                ? "text-[11px] font-mono min-w-[16px]"
+                                : "text-[13px] leading-none w-3 text-center"
+                            }`}
+                          >
+                            {bulletGlyph}
+                          </span>
+                        )}
+                        <input
+                          ref={activeInputRef}
+                          type="text"
+                          autoFocus
+                          value={isList ? parsed.text : line}
+                          onChange={(e) => {
+                            const val = e.target.value;
+                            if (isList) {
+                              updateLineAt(
+                                idx,
+                                serializeNoteLine({ ...parsed, text: val })
+                              );
+                            } else {
+                              updateLineAt(idx, val);
+                            }
+                          }}
+                          onBlur={() => setActiveLineIdx(null)}
+                          onKeyDown={(e) => {
+                            const el = e.currentTarget;
+                            const caret = el.selectionStart ?? 0;
+                            const selEnd = el.selectionEnd ?? caret;
+
+                            if (e.key === "Tab") {
+                              e.preventDefault();
+                              handleIndentAt(idx, e.shiftKey ? -1 : 1);
+                              return;
+                            }
+
+                            if (e.key === "Enter") {
+                              e.preventDefault();
+                              const next = [...noteLines];
+
+                              if (isList) {
+                                // Empty bullet: Google Docs outdents one level, or exits list at level 0
+                                if (parsed.text.trim() === "") {
+                                  if (parsed.indent > 0) {
+                                    next[idx] = serializeNoteLine({
+                                      ...parsed,
+                                      indent: parsed.indent - 1,
+                                    });
+                                    commitLines(next);
+                                  } else {
+                                    next[idx] = "";
+                                    commitLines(next);
+                                  }
+                                  return;
+                                }
+
+                                // Non-empty bullet: split at caret and continue same bullet level
+                                const before = parsed.text.slice(0, caret);
+                                const after = parsed.text.slice(selEnd);
+                                next[idx] = serializeNoteLine({
+                                  ...parsed,
+                                  text: before,
+                                });
+                                const nextMarker =
+                                  parsed.kind === "ordered"
+                                    ? `${(parseInt(parsed.marker, 10) || 1) + 1}.`
+                                    : parsed.marker;
+                                next.splice(
+                                  idx + 1,
+                                  0,
+                                  serializeNoteLine({
+                                    ...parsed,
+                                    marker: nextMarker,
+                                    text: after,
+                                  })
+                                );
+                                commitLines(next);
+                                pendingCaretRef.current = 0;
+                                setActiveLineIdx(idx + 1);
+                                return;
+                              }
+
+                              // Plain line: split at caret
+                              const before = line.slice(0, caret);
+                              const after = line.slice(selEnd);
+                              next[idx] = before;
+                              next.splice(idx + 1, 0, after);
+                              commitLines(next);
+                              pendingCaretRef.current = 0;
+                              setActiveLineIdx(idx + 1);
+                              return;
+                            }
+
+                            if (
+                              e.key === "Backspace" &&
+                              caret === 0 &&
+                              selEnd === 0
+                            ) {
+                              if (isList) {
+                                e.preventDefault();
+                                const next = [...noteLines];
+                                if (parsed.indent > 0) {
+                                  // Outdent sub-bullet one level
+                                  next[idx] = serializeNoteLine({
+                                    ...parsed,
+                                    indent: parsed.indent - 1,
+                                  });
+                                  commitLines(next);
+                                  pendingCaretRef.current = 0;
+                                } else {
+                                  // Convert level-0 bullet into plain text
+                                  next[idx] = parsed.text;
+                                  commitLines(next);
+                                  requestAnimationFrame(() => {
+                                    activeInputRef.current?.setSelectionRange(0, 0);
+                                  });
+                                }
+                                return;
+                              }
+
+                              if (idx > 0) {
+                                e.preventDefault();
+                                const next = [...noteLines];
+                                const prevParsed = parseNoteLine(next[idx - 1]);
+                                const mergePoint =
+                                  prevParsed.kind === "bullet" ||
+                                  prevParsed.kind === "ordered"
+                                    ? prevParsed.text.length
+                                    : next[idx - 1].length;
+                                if (
+                                  prevParsed.kind === "bullet" ||
+                                  prevParsed.kind === "ordered"
+                                ) {
+                                  next[idx - 1] = serializeNoteLine({
+                                    ...prevParsed,
+                                    text: prevParsed.text + line,
+                                  });
+                                } else {
+                                  next[idx - 1] = next[idx - 1] + line;
+                                }
+                                next.splice(idx, 1);
+                                commitLines(next);
+                                pendingCaretRef.current = mergePoint;
+                                setActiveLineIdx(idx - 1);
+                                return;
+                              }
+                            }
+
+                            if (e.key === "ArrowUp" && idx > 0) {
+                              e.preventDefault();
+                              pendingCaretRef.current = caret;
+                              setActiveLineIdx(idx - 1);
+                            } else if (
+                              e.key === "ArrowDown" &&
+                              idx < noteLines.length - 1
+                            ) {
+                              e.preventDefault();
+                              pendingCaretRef.current = caret;
+                              setActiveLineIdx(idx + 1);
+                            } else if (e.key === "Escape") {
+                              setActiveLineIdx(null);
+                            }
+                          }}
+                          placeholder={
+                            isList
+                              ? "Bullet note… (Tab for sub-bullet)"
+                              : idx === 0
+                                ? 'Type "- " for bullets, # Heading, **bold**, $x^2$…'
+                                : "Continue typing…"
+                          }
+                          className="w-full bg-transparent text-[12.5px] text-white placeholder:text-white/30 focus:outline-none"
+                        />
+                      </div>
                     );
                   }
 
@@ -381,8 +723,38 @@ export const StudyNotesPanel: React.FC<StudyNotesPanelProps> = ({
                         className="min-h-[22px] rounded-lg hover:bg-white/[0.04] px-1.5 flex items-center text-[11.5px] text-white/25 transition-colors"
                       >
                         {idx === 0 && noteLines.length === 1
-                          ? "Click here to type live Markdown & $LaTeX$…"
+                          ? 'Click to type · "- " for bullets · Tab for sub-bullets'
                           : ""}
+                      </div>
+                    );
+                  }
+
+                  if (isList) {
+                    return (
+                      <div
+                        key={`view-${idx}`}
+                        onClick={() => setActiveLineIdx(idx)}
+                        style={{ paddingLeft: `${parsed.indent * 18 + 6}px` }}
+                        className="flex items-start gap-2 rounded-lg hover:bg-white/[0.05] pr-1.5 py-0.5 transition-colors cursor-text"
+                      >
+                        <span
+                          className={`select-none shrink-0 text-white/60 mt-[1px] ${
+                            parsed.kind === "ordered"
+                              ? "text-[11px] font-mono min-w-[16px]"
+                              : "text-[13px] leading-snug w-3 text-center"
+                          }`}
+                        >
+                          {bulletGlyph}
+                        </span>
+                        <div className="flex-1 min-w-0 [&_p]:my-0 [&_p]:text-[12.5px] [&_p]:leading-snug [&_.my-4]:my-1">
+                          {parsed.text.trim() ? (
+                            <StudyMarkdown content={parsed.text} />
+                          ) : (
+                            <span className="text-[12px] text-white/25 italic">
+                              Empty bullet
+                            </span>
+                          )}
+                        </div>
                       </div>
                     );
                   }
