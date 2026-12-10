@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import { buildUnifiedKiteContext } from "@/utils/kiteContextBuilder";
 import { generateText, CoreMessage } from "ai";
 import { createGoogleGenerativeAI } from "@ai-sdk/google";
 import { createOpenAI } from "@ai-sdk/openai";
@@ -682,8 +683,13 @@ export async function POST(request: Request) {
 The user explicitly toggled on Cursing Mode for fun! In your "reply" field ONLY, openly curse, swear, and be hilariously vulgar (drop real F-bombs, "shit", "ass", "damn", "motherfucker", never censor with asterisks) while keeping the milestone titles/descriptions clean, sharp, and genuinely inspiring!`
       : "";
 
+    const unifiedJourneyCtx = buildUnifiedKiteContext({
+      queryText: `${journey?.title || ""} ${userMessage || ""}`,
+      workspaceConfig: body.workspaceConfig,
+    });
+
     const systemPrompt = `You are the **Journey Agent** inside "kite" — an autonomous, sequential milestone-roadmap architect.
-${TONE_DIRECTIVES[tone]}${cursingDirective}
+${TONE_DIRECTIVES[tone]}${cursingDirective}${unifiedJourneyCtx.contextBlock}${unifiedJourneyCtx.skillsPromptBlock}
 
 CURRENT USER LOCAL DATE: ${clientDateReadable}
 

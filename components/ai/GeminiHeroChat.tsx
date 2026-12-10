@@ -51,6 +51,10 @@ import {
   Zap,
 } from "lucide-react";
 import { MyDayStatusBanner } from "@/components/myday/MyDayStatusBanner";
+import {
+  UniversalBlockRenderer,
+  parseUniversalBlock,
+} from "@/components/blocks/UniversalBlockRenderer";
 import { EnrichedMyDayBlock } from "@/utils/myDayUtils";
 import { KiteFlyingLoader, KiteLogoMark } from "@/components/ui/KiteBrand";
 import { SharinganIcon } from "@/components/ui/SharinganIcon";
@@ -185,6 +189,44 @@ const FormattedAgentMarkdown: React.FC<{ content: string }> = React.memo(
 
     if (!trimmed) {
       idx++;
+      continue;
+    }
+
+    // Universal Modular Skill Block (<BLOCK type="..." mode="...">...</BLOCK>)
+    const blockOpenMatch = /^<BLOCK\s+([^>]+)>/i.exec(trimmed);
+    if (blockOpenMatch) {
+      const attrs = blockOpenMatch[1] || "";
+      const typeMatch = /type=["']([^"']+)["']/i.exec(attrs);
+      const modeMatch = /mode=["']([^"']+)["']/i.exec(attrs);
+      const afterOpen = trimmed.slice(blockOpenMatch[0].length);
+      const bodyLines: string[] = [];
+
+      if (/<\/BLOCK>/i.test(afterOpen)) {
+        bodyLines.push(afterOpen.replace(/<\/BLOCK>[\s\S]*$/i, ""));
+        idx++;
+      } else {
+        if (afterOpen.trim()) bodyLines.push(afterOpen);
+        idx++;
+        while (idx < lines.length && !/<\/BLOCK>/i.test(lines[idx])) {
+          bodyLines.push(lines[idx]);
+          idx++;
+        }
+        if (idx < lines.length) {
+          bodyLines.push(lines[idx].replace(/<\/BLOCK>[\s\S]*$/i, ""));
+          idx++;
+        }
+      }
+
+      const parsed = parseUniversalBlock(
+        typeMatch?.[1] || "",
+        modeMatch?.[1],
+        bodyLines.join("\n")
+      );
+      if (parsed) {
+        blocks.push(
+          <UniversalBlockRenderer key={`chat-ublock-${idx}`} block={parsed} />
+        );
+      }
       continue;
     }
 

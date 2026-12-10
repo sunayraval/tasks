@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import { buildUnifiedKiteContext } from "@/utils/kiteContextBuilder";
 import {
   AIProvider,
   AITone,
@@ -3504,12 +3505,17 @@ MANDATORY LESSON STRUCTURE INSIDE <LESSON> (NUMBERS -> PICTURE -> FORMULA):
       .join("\n\n")
       .slice(0, 10000);
 
+    const unifiedFloContext = buildUnifiedKiteContext({
+      queryText: `${workingSyllabus.title} ${currentSubtopic.title} ${currentModule?.title || ""} ${userMessage || ""}`,
+      workspaceConfig: body.workspaceConfig,
+    });
+
     const userPrompt = `LIVE SYLLABUS STATE:
 ${serializedSyllabus}${
       courseRefContext
         ? `\n\nUSER COURSE NOTES / ATTACHED MATERIALS:\n${courseRefContext}`
         : ""
-    }
+    }${unifiedFloContext.contextBlock}${unifiedFloContext.skillsPromptBlock}
 
 ${toneNote}
 

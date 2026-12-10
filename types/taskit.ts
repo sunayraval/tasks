@@ -405,6 +405,7 @@ export interface WorkspaceConfig {
   studyMistakes?: StudyMistakeItem[];
   customExams?: ExamAutopilotItem[];
   personalSkillsMd?: string;
+  installedSkillIds?: string[];
 }
 
 export type NavPosition = "left" | "top";
@@ -1121,6 +1122,9 @@ export function getWorkspaceConfig(profile: UserProfile): WorkspaceConfig {
     customExams: Array.isArray(raw.customExams) ? raw.customExams : [],
     personalSkillsMd:
       typeof raw.personalSkillsMd === "string" ? raw.personalSkillsMd : "",
+    installedSkillIds: Array.isArray(raw.installedSkillIds)
+      ? raw.installedSkillIds.filter((s): s is string => typeof s === "string")
+      : undefined,
     spotifyClientId:
       typeof raw.spotifyClientId === "string" ? raw.spotifyClientId : null,
     spotifyDjPrefs:

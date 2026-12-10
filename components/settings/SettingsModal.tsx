@@ -30,6 +30,7 @@ import {
 import { SharinganIcon } from "@/components/ui/SharinganIcon";
 import { SakuraIcon } from "@/components/ui/SakuraIcon";
 import { NotificationsView } from "@/components/notifications/NotificationsView";
+import { SkillsLibraryPanel } from "@/components/settings/SkillsLibraryPanel";
 import {
   AlertCircle,
   Bell,
@@ -1633,6 +1634,14 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                   </button>
                 </div>
               </div>
+
+              {/* 1B. Modular Skills Library */}
+              <SkillsLibraryPanel
+                installedSkillIds={workspaceConfig.installedSkillIds}
+                onChangeInstalled={(installedSkillIds) =>
+                  onUpdateWorkspaceConfig({ installedSkillIds })
+                }
+              />
 
               {/* 1C. Personal Agent Skills (skills.md) */}
               <div className="rounded-xl border border-white/15 bg-black/35 p-4 space-y-3">

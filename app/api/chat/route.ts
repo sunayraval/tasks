@@ -48,6 +48,7 @@ import {
   transferSpotifyPlayback,
 } from "@/utils/spotify/api";
 import { resolveActiveSkills } from "@/utils/skillsLoader";
+import { buildUnifiedKiteContext } from "@/utils/kiteContextBuilder";
 import {
   addMinutesToTime,
   cascadeFromBlockIndex,
@@ -4675,18 +4676,26 @@ ${serializedBoard || "(No tasks currently on the board)"}${qaSubmissionDirective
       ? `HIGHEST-PRIORITY USER PERSONAL RULES (THESE STRICTLY OVERRIDE ANY CONFLICTING DEFAULT RULES BELOW, INCLUDING ACT-FIRST OR NO-QUESTIONS RULES — IF THESE RULES TELL YOU TO ASK QUESTIONS OR USE Q&A BEFORE ACTING, CALL \`prompt_user_qa\` FIRST!):\n${workingConfig.personalSkillsMd!.trim().slice(0, 2400)}\n\n`
       : "";
 
+    const unifiedKite = buildUnifiedKiteContext({
+      queryText: userMessage,
+      workspaceConfig: workingConfig,
+      todayYmd: clientLocalDateYMD,
+      todayDow: localClockRef.getUTCDay(),
+    });
+
     const effectiveSystemPrompt = isGreeting
       ? `You are Kite, a sharp, friendly personal productivity assistant. ${
           TONE_PROMPTS[tone] || TONE_PROMPTS.locked_in
         }\nCurrent local time: ${clientLocalDateReadable}, ${formatTime12h(
           clientLocalTimeHHMM
         )}. The user has ${activeRealTasks.length} active task(s).\nReply naturally and concisely in 1–2 sentences to their greeting and ask what they want to tackle. NEVER output JSON or tool_calls.`
-      : `${personalRuleOverrideDirective}${systemPrompt}${collegeContextBlock}${resolvedSkills.promptBlock}`;
+      : `${personalRuleOverrideDirective}${systemPrompt}${collegeContextBlock}${unifiedKite.contextBlock}${resolvedSkills.promptBlock}${unifiedKite.skillsPromptBlock}`;
 
+    const allSkillIds = Array.from(
+      new Set([...resolvedSkills.activeSkillIds, ...unifiedKite.matchedSkillIds])
+    );
     const skillBadge =
-      resolvedSkills.activeSkillIds.length > 0
-        ? ` • ${resolvedSkills.activeSkillIds.join(", ")}`
-        : "";
+      allSkillIds.length > 0 ? ` • ${allSkillIds.join(", ")}` : "";
 
     const TOOL_LIVE_LABELS: Record<string, string> = {
       build_day_atomic: "Building your time-blocked schedule",
