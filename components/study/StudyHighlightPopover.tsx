@@ -122,11 +122,8 @@ export const StudyHighlightPopover: React.FC<StudyHighlightPopoverProps> = ({
       },
     };
 
-    for (const hl of highlights) {
-      const target = (hl.quote || "").trim();
-      if (target.length < 3) continue;
-      const needle = target.toLowerCase();
-
+    // Helper: collapse whitespace runs to single spaces while mapping each char back to its exact (Text node, offset)
+    const buildTextIndex = () => {
       const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT, {
         acceptNode(node) {
           const p = node.parentElement;
@@ -138,33 +135,93 @@ export const StudyHighlightPopover: React.FC<StudyHighlightPopoverProps> = ({
           ) {
             return NodeFilter.FILTER_REJECT;
           }
-          return (node.nodeValue || "").toLowerCase().includes(needle)
+          return (node.nodeValue || "").length > 0
             ? NodeFilter.FILTER_ACCEPT
             : NodeFilter.FILTER_SKIP;
         },
       });
 
-      const matchNode = walker.nextNode() as Text | null;
-      if (!matchNode || !matchNode.nodeValue) continue;
-      const idx = matchNode.nodeValue.toLowerCase().indexOf(needle);
-      if (idx === -1) continue;
+      const chars: Array<{ node: Text; offset: number }> = [];
+      let norm = "";
+      let prevWasSpace = true;
+      let prevBlock: Element | null = null;
 
-      try {
-        const range = document.createRange();
-        range.setStart(matchNode, idx);
-        range.setEnd(matchNode, idx + target.length);
-        const mark = document.createElement("mark");
-        const st = PASTEL_MARK_STYLES[hl.color] || PASTEL_MARK_STYLES.yellow;
-        mark.setAttribute("data-kite-hl", "1");
-        mark.setAttribute("data-hl-id", hl.id);
-        mark.className = "rounded px-0.5 cursor-pointer transition-opacity hover:opacity-90";
-        mark.style.backgroundColor = st.bg;
-        mark.style.color = st.color;
-        mark.style.borderBottom = `1.5px solid ${st.border}`;
-        range.surroundContents(mark);
-      } catch {
-        // Ignore if quote spans complex nested tags
+      let n = walker.nextNode() as Text | null;
+      while (n) {
+        const val = n.nodeValue || "";
+        const curBlock = n.parentElement?.closest("p, li, h1, h2, h3, h4, blockquote, div") || null;
+        if (prevBlock && curBlock && prevBlock !== curBlock && !prevWasSpace && chars.length > 0) {
+          // Virtual space between paragraphs/list items (mapped to end of previous node)
+          const last = chars[chars.length - 1];
+          norm += " ";
+          chars.push({ node: last.node, offset: last.offset + 1 });
+          prevWasSpace = true;
+        }
+        prevBlock = curBlock;
+
+        for (let i = 0; i < val.length; i++) {
+          const ch = val[i];
+          if (/\s/.test(ch)) {
+            if (!prevWasSpace) {
+              norm += " ";
+              chars.push({ node: n, offset: i });
+              prevWasSpace = true;
+            }
+          } else {
+            norm += ch.toLowerCase();
+            chars.push({ node: n, offset: i });
+            prevWasSpace = false;
+          }
+        }
+        n = walker.nextNode() as Text | null;
       }
+      return { norm, chars };
+    };
+
+    for (const hl of highlights) {
+      const needle = (hl.quote || "").trim().replace(/\s+/g, " ").toLowerCase();
+      if (needle.length < 3) continue;
+
+      const { norm, chars } = buildTextIndex();
+      const startIdx = norm.indexOf(needle);
+      if (startIdx === -1) continue;
+      const endIdx = startIdx + needle.length - 1;
+      if (endIdx >= chars.length) continue;
+
+      // Group matched character offsets by Text node so each slice can be wrapped safely across paragraphs & inline tags
+      const slicesByNode = new Map<Text, { start: number; end: number }>();
+      for (let k = startIdx; k <= endIdx; k++) {
+        const entry = chars[k];
+        const maxLen = entry.node.nodeValue?.length || 0;
+        if (entry.offset >= maxLen) continue;
+        const existing = slicesByNode.get(entry.node);
+        if (!existing) {
+          slicesByNode.set(entry.node, { start: entry.offset, end: entry.offset + 1 });
+        } else {
+          existing.start = Math.min(existing.start, entry.offset);
+          existing.end = Math.max(existing.end, entry.offset + 1);
+        }
+      }
+
+      const st = PASTEL_MARK_STYLES[hl.color] || PASTEL_MARK_STYLES.yellow;
+      Array.from(slicesByNode.entries()).forEach(([textNode, span]) => {
+        if (span.end <= span.start) return;
+        try {
+          const range = document.createRange();
+          range.setStart(textNode, span.start);
+          range.setEnd(textNode, Math.min(span.end, textNode.nodeValue?.length || span.end));
+          const mark = document.createElement("mark");
+          mark.setAttribute("data-kite-hl", "1");
+          mark.setAttribute("data-hl-id", hl.id);
+          mark.className = "rounded px-0.5 cursor-pointer transition-opacity hover:opacity-90";
+          mark.style.backgroundColor = st.bg;
+          mark.style.color = st.color;
+          mark.style.borderBottom = `1.5px solid ${st.border}`;
+          range.surroundContents(mark);
+        } catch {
+          // Skip edge-case node slice
+        }
+      });
     }
   }, [highlights, lessonContext]);
 
@@ -191,7 +248,7 @@ export const StudyHighlightPopover: React.FC<StudyHighlightPopoverProps> = ({
     if (typeof window === "undefined") return;
     const sel = window.getSelection();
     const raw = (sel?.toString() || "").trim();
-    if (raw.length < 4 || raw.length > 500 || !sel || sel.rangeCount === 0) {
+    if (raw.length < 3 || raw.length > 2500 || !sel || sel.rangeCount === 0) {
       setToolbarPos(null);
       return;
     }
