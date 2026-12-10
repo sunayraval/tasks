@@ -1114,6 +1114,13 @@ export function getWorkspaceConfig(profile: UserProfile): WorkspaceConfig {
             updatedAt: String(raw.activeFlight.updatedAt || ""),
           }
         : null,
+    recurringClasses: Array.isArray(raw.recurringClasses)
+      ? raw.recurringClasses
+      : [],
+    studyMistakes: Array.isArray(raw.studyMistakes) ? raw.studyMistakes : [],
+    customExams: Array.isArray(raw.customExams) ? raw.customExams : [],
+    personalSkillsMd:
+      typeof raw.personalSkillsMd === "string" ? raw.personalSkillsMd : "",
     spotifyClientId:
       typeof raw.spotifyClientId === "string" ? raw.spotifyClientId : null,
     spotifyDjPrefs:
