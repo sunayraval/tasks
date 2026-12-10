@@ -45,6 +45,7 @@ import {
 } from "@/components/study/StudyMarkdown";
 import { StudyVisualRenderer } from "@/components/study/StudyVisualRenderer";
 import { StudyMistakeVault } from "@/components/study/StudyMistakeVault";
+import { StudyNotesPanel } from "@/components/study/StudyNotesPanel";
 import { StudyCommonsDiagramCard } from "@/components/study/StudyCommonsDiagramCard";
 import { StudyCheckpointCard } from "@/components/study/StudyCheckpointCard";
 import { StudyAdaptiveQuizCard } from "@/components/study/StudyAdaptiveQuizCard";
@@ -206,6 +207,7 @@ export const StudyModeView: React.FC<StudyModeViewProps> = ({
   const [customizeOpen, setCustomizeOpen] = useState<boolean>(false);
   const [lessonStyleOpen, setLessonStyleOpen] = useState<boolean>(false);
   const [obsidianSyncOpen, setObsidianSyncOpen] = useState<boolean>(false);
+  const [notesPanelOpen, setNotesPanelOpen] = useState<boolean>(false);
   const [attachments, setAttachments] = useState<StudyAttachment[]>([]);
   const [isDraggingFiles, setIsDraggingFiles] = useState<boolean>(false);
   const [streamingLessonText, setStreamingLessonText] = useState<string>("");
@@ -3378,8 +3380,9 @@ export const StudyModeView: React.FC<StudyModeViewProps> = ({
                   </button>
                 </div>
               ) : activeLessonTurn ? (
-                /* Active Micro-Lesson Card */
-                <article className="rounded-3xl border border-white/[0.08] bg-[#0b0d12]/85 backdrop-blur-2xl p-7 sm:p-10 shadow-[0_24px_60px_-24px_rgba(0,0,0,0.8),inset_0_1px_0_0_rgba(255,255,255,0.06)] space-y-6">
+                /* Side-by-Side Split: Active Micro-Lesson Card + Sticky Study Notes & Highlights Panel */
+                <div className="flex flex-col lg:flex-row items-start gap-5">
+                <article className="flex-1 min-w-0 w-full rounded-3xl border border-white/[0.08] bg-[#0b0d12]/85 backdrop-blur-2xl p-7 sm:p-10 shadow-[0_24px_60px_-24px_rgba(0,0,0,0.8),inset_0_1px_0_0_rgba(255,255,255,0.06)] space-y-6">
                   {/* Clean Header: Topic Title + Matrix/Style/Lab/Skip Controls */}
                   <div className="flex flex-wrap items-start justify-between gap-3 border-b border-white/[0.08] pb-5">
                     <div className="space-y-1">
@@ -3397,6 +3400,25 @@ export const StudyModeView: React.FC<StudyModeViewProps> = ({
                     </div>
 
                     <div className="flex flex-wrap items-center gap-2 relative">
+                      <button
+                        type="button"
+                        onClick={() => setNotesPanelOpen((v) => !v)}
+                        className={`inline-flex items-center gap-1.5 rounded-xl border px-3 py-1.5 text-xs font-medium transition-colors ${
+                          notesPanelOpen
+                            ? "border-primary/45 bg-primary/15 text-highlight"
+                            : "border-white/12 bg-white/[0.04] text-white/80 hover:bg-white/[0.09] hover:text-white"
+                        }`}
+                        title="Open side-by-side Notesheet, Highlights & Obsidian Export"
+                      >
+                        <BookOpen className="h-3.5 w-3.5 text-primary" />
+                        <span>
+                          Notes
+                          {(syllabus.highlights?.length || 0) > 0
+                            ? ` (${syllabus.highlights!.length})`
+                            : ""}
+                        </span>
+                      </button>
+
                       <button
                         type="button"
                         onClick={() => setObsidianSyncOpen(true)}
@@ -3602,6 +3624,35 @@ export const StudyModeView: React.FC<StudyModeViewProps> = ({
                     workspaceConfig={workspaceConfig}
                     effectiveApiKey={effectiveApiKey}
                     onAddFlashcard={(card) => handleAddFlashcardsBatch([card])}
+                    onSaveHighlight={(quote, color) => {
+                      updateSyllabusState(
+                        (prev) => ({
+                          ...prev,
+                          highlights: [
+                            {
+                              id: `hl-${Date.now()}-${Math.random()
+                                .toString(36)
+                                .slice(2, 6)}`,
+                              subtopicId:
+                                activeLessonTurn.subtopicId ||
+                                progress.activeSubtopic?.id ||
+                                undefined,
+                              subtopicTitle:
+                                activeLessonTurn.subtopicTitle ||
+                                progress.activeSubtopic?.title ||
+                                undefined,
+                              quote,
+                              annotation: "",
+                              color,
+                              createdAt: new Date().toISOString(),
+                            },
+                            ...(prev.highlights || []),
+                          ],
+                        }),
+                        "Saved highlight to Notes!"
+                      );
+                      setNotesPanelOpen(true);
+                    }}
                   >
                     <div
                       className={
@@ -3839,6 +3890,18 @@ export const StudyModeView: React.FC<StudyModeViewProps> = ({
                     />
                   )}
                 </article>
+                {notesPanelOpen && (
+                  <StudyNotesPanel
+                    syllabus={syllabus}
+                    activeTurn={activeLessonTurn}
+                    onUpdateSyllabus={(updates) =>
+                      updateSyllabusState((prev) => ({ ...prev, ...updates }))
+                    }
+                    onClose={() => setNotesPanelOpen(false)}
+                    onShowToast={onShowToast}
+                  />
+                )}
+                </div>
               ) : null}
 
               <div ref={streamEndRef} />

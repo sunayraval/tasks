@@ -6,6 +6,7 @@ import {
   StudyFlashcard,
   WorkspaceConfig,
 } from "@/types/taskit";
+import type { StudyHighlightColor } from "@/types/study";
 import { renderStudyInline } from "@/components/study/StudyMarkdown";
 import {
   Layers,
@@ -29,6 +30,7 @@ interface StudyHighlightPopoverProps {
   workspaceConfig: WorkspaceConfig;
   effectiveApiKey: string;
   onAddFlashcard?: (card: StudyFlashcard) => void;
+  onSaveHighlight?: (quote: string, color: StudyHighlightColor) => void;
   children: React.ReactNode;
 }
 
@@ -48,6 +50,7 @@ export const StudyHighlightPopover: React.FC<StudyHighlightPopoverProps> = ({
   workspaceConfig,
   effectiveApiKey,
   onAddFlashcard,
+  onSaveHighlight,
   children,
 }) => {
   const containerRef = useRef<HTMLDivElement | null>(null);
@@ -293,6 +296,30 @@ export const StudyHighlightPopover: React.FC<StudyHighlightPopoverProps> = ({
           style={{ top: toolbarPos.top, left: toolbarPos.left }}
           className="absolute z-40 flex flex-wrap items-center gap-1 rounded-xl border border-primary/50 bg-[#11141b]/95 p-1 shadow-2xl backdrop-blur-md"
         >
+          {onSaveHighlight && (
+            <div className="flex items-center gap-1 px-1.5 py-0.5 border-r border-white/15 mr-0.5">
+              {(
+                [
+                  { color: "yellow", cls: "bg-amber-300", label: "Yellow highlight" },
+                  { color: "sky", cls: "bg-sky-400", label: "Blue highlight" },
+                  { color: "emerald", cls: "bg-emerald-400", label: "Green highlight" },
+                  { color: "rose", cls: "bg-rose-400", label: "Rose highlight" },
+                ] as const
+              ).map((c) => (
+                <button
+                  key={c.color}
+                  type="button"
+                  title={`Save ${c.label}`}
+                  onClick={() => {
+                    onSaveHighlight(selectedText, c.color);
+                    setToolbarPos(null);
+                    window.getSelection()?.removeAllRanges();
+                  }}
+                  className={`h-4 w-4 rounded-full ${c.cls} ring-1 ring-white/30 hover:scale-125 transition-transform`}
+                />
+              ))}
+            </div>
+          )}
           <button
             type="button"
             onClick={openFollowUpComposer}

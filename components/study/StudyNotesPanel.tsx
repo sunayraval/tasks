@@ -1,0 +1,384 @@
+"use client";
+
+import React, { useState } from "react";
+import {
+  BookMarked,
+  Check,
+  Copy,
+  Download,
+  ExternalLink,
+  Highlighter,
+  Plus,
+  StickyNote,
+  Trash2,
+  X,
+} from "lucide-react";
+import {
+  StudyHighlightColor,
+  StudyHighlightNote,
+  StudyLessonTurn,
+  StudySyllabus,
+} from "@/types/study";
+
+const HIGHLIGHT_STYLES: Record<
+  StudyHighlightColor,
+  { border: string; bg: string; dot: string; callout: string }
+> = {
+  yellow: {
+    border: "border-amber-400/35",
+    bg: "bg-amber-400/[0.08]",
+    dot: "bg-amber-300",
+    callout: "quote",
+  },
+  sky: {
+    border: "border-sky-400/35",
+    bg: "bg-sky-400/[0.08]",
+    dot: "bg-sky-400",
+    callout: "info",
+  },
+  emerald: {
+    border: "border-emerald-400/35",
+    bg: "bg-emerald-400/[0.08]",
+    dot: "bg-emerald-400",
+    callout: "tip",
+  },
+  rose: {
+    border: "border-rose-400/35",
+    bg: "bg-rose-400/[0.08]",
+    dot: "bg-rose-400",
+    callout: "warning",
+  },
+};
+
+export function buildObsidianMarkdown(syllabus: StudySyllabus): string {
+  const today = new Date().toISOString().slice(0, 10);
+  const safeTag = syllabus.title
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/^-|-$/g, "");
+
+  const highlights = syllabus.highlights || [];
+  const notesheet = (syllabus.notesheetMd || "").trim();
+
+  const lines: string[] = [
+    "---",
+    `title: "${syllabus.title.replace(/"/g, '\\"')}"`,
+    `date: ${today}`,
+    `source: kite-flo`,
+    `tags: [kite, flo${safeTag ? `, ${safeTag}` : ""}]`,
+    "---",
+    "",
+    `# ${syllabus.title}`,
+    "",
+  ];
+
+  if (notesheet) {
+    lines.push("## Notesheet", "", notesheet, "");
+  }
+
+  if (highlights.length > 0) {
+    lines.push("## Highlights & Annotations", "");
+    for (const h of highlights) {
+      const calloutType = HIGHLIGHT_STYLES[h.color]?.callout || "quote";
+      const heading = h.subtopicTitle ? ` ${h.subtopicTitle}` : " Highlight";
+      lines.push(`> [!${calloutType}]${heading}`);
+      for (const qLine of h.quote.split("\n")) {
+        lines.push(`> ${qLine}`);
+      }
+      if (h.annotation?.trim()) {
+        lines.push(">");
+        lines.push(`> **Note:** ${h.annotation.trim()}`);
+      }
+      lines.push("");
+    }
+  }
+
+  return lines.join("\n").trim() + "\n";
+}
+
+interface StudyNotesPanelProps {
+  syllabus: StudySyllabus;
+  activeTurn: StudyLessonTurn | null;
+  onUpdateSyllabus: (updates: Partial<StudySyllabus>) => void;
+  onClose: () => void;
+  onShowToast?: (msg: string) => void;
+}
+
+export const StudyNotesPanel: React.FC<StudyNotesPanelProps> = ({
+  syllabus,
+  activeTurn,
+  onUpdateSyllabus,
+  onClose,
+  onShowToast,
+}) => {
+  const [tab, setTab] = useState<"notesheet" | "highlights">("notesheet");
+  const [copied, setCopied] = useState(false);
+  const [vaultOpen, setVaultOpen] = useState(false);
+
+  const highlights = syllabus.highlights || [];
+  const notesheet = syllabus.notesheetMd || "";
+  const vaultName = syllabus.obsidianVault || "";
+
+  const handleInsertLessonTakeaways = () => {
+    if (!activeTurn) return;
+    const subTitle = activeTurn.subtopicTitle || "Current Lesson";
+    const takeaways = (activeTurn.keyTakeaways || [])
+      .map((t) => `- ${t}`)
+      .join("\n");
+    const snippet = `\n### ${subTitle}\n${
+      takeaways || "- Key intuition:\n- Formula / Rule:\n- Watch out for:"
+    }\n`;
+    onUpdateSyllabus({
+      notesheetMd: `${notesheet.trimEnd()}${notesheet ? "\n" : ""}${snippet}`.trimStart(),
+    });
+    onShowToast?.(`Inserted "${subTitle}" template into Notesheet`);
+  };
+
+  const handleUpdateAnnotation = (id: string, annotation: string) => {
+    onUpdateSyllabus({
+      highlights: highlights.map((h) =>
+        h.id === id ? { ...h, annotation } : h
+      ),
+    });
+  };
+
+  const handleDeleteHighlight = (id: string) => {
+    onUpdateSyllabus({
+      highlights: highlights.filter((h) => h.id !== id),
+    });
+  };
+
+  const handleCopyObsidian = async () => {
+    const md = buildObsidianMarkdown(syllabus);
+    await navigator.clipboard.writeText(md);
+    setCopied(true);
+    setTimeout(() => setCopied(false), 1800);
+    onShowToast?.("Copied Obsidian Markdown to clipboard");
+  };
+
+  const handleDownloadMd = () => {
+    const md = buildObsidianMarkdown(syllabus);
+    const slug = syllabus.title
+      .replace(/[^a-zA-Z0-9\s-]/g, "")
+      .trim()
+      .replace(/\s+/g, " ")
+      .slice(0, 60);
+    const blob = new Blob([md], { type: "text/markdown;charset=utf-8" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = `${slug || "Kite-Study-Notes"}.md`;
+    a.click();
+    URL.revokeObjectURL(url);
+    onShowToast?.("Downloaded Obsidian .md note");
+  };
+
+  const handleSendToObsidian = () => {
+    const md = buildObsidianMarkdown(syllabus);
+    const fileName = (syllabus.title || "Kite Flo Notes")
+      .replace(/[\\/:*?"<>|]/g, "")
+      .trim()
+      .slice(0, 80);
+    const params = new URLSearchParams();
+    if (vaultName.trim()) {
+      params.set("vault", vaultName.trim());
+    }
+    params.set("name", fileName);
+    params.set("content", md);
+    const uri = `obsidian://new?${params.toString()}`;
+    window.location.href = uri;
+    onShowToast?.(
+      vaultName.trim()
+        ? `Opening note in Obsidian vault "${vaultName.trim()}"…`
+        : "Opening note directly in Obsidian…"
+    );
+  };
+
+  return (
+    <aside className="w-full lg:w-[360px] xl:w-[390px] shrink-0 lg:sticky lg:top-4 self-start rounded-3xl border border-white/[0.10] bg-[#0c0e14]/90 backdrop-blur-2xl flex flex-col max-h-[calc(100vh-7rem)] overflow-hidden shadow-2xl">
+      {/* Header */}
+      <div className="px-4 py-3 border-b border-white/[0.08] flex items-center justify-between gap-2">
+        <div className="flex items-center gap-2 min-w-0">
+          <BookMarked className="w-4 h-4 text-primary shrink-0" />
+          <span className="text-xs font-semibold text-white truncate">
+            Study Notes &amp; Highlights
+          </span>
+        </div>
+        <button
+          type="button"
+          onClick={onClose}
+          className="rounded-full p-1 text-white/45 hover:text-white hover:bg-white/[0.08] transition-colors"
+          title="Close notes panel"
+        >
+          <X className="w-3.5 h-3.5" />
+        </button>
+      </div>
+
+      {/* Segmented Tabs */}
+      <div className="px-4 pt-3 pb-2 flex items-center justify-between gap-2">
+        <div className="grid grid-cols-2 flex-1 rounded-full bg-white/[0.06] p-0.5 text-[11px] font-medium">
+          <button
+            type="button"
+            onClick={() => setTab("notesheet")}
+            className={`inline-flex items-center justify-center gap-1.5 rounded-full py-1 transition-colors ${
+              tab === "notesheet"
+                ? "bg-white/[0.14] text-white"
+                : "text-white/50 hover:text-white/80"
+            }`}
+          >
+            <StickyNote className="w-3 h-3" />
+            <span>Notesheet</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => setTab("highlights")}
+            className={`inline-flex items-center justify-center gap-1.5 rounded-full py-1 transition-colors ${
+              tab === "highlights"
+                ? "bg-white/[0.14] text-white"
+                : "text-white/50 hover:text-white/80"
+            }`}
+          >
+            <Highlighter className="w-3 h-3" />
+            <span>Highlights ({highlights.length})</span>
+          </button>
+        </div>
+      </div>
+
+      {/* Body */}
+      <div className="flex-1 overflow-y-auto px-4 py-2 space-y-3">
+        {tab === "notesheet" ? (
+          <div className="space-y-2.5 flex flex-col h-full">
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-[10.5px] text-white/45">
+                Markdown · Auto-saved
+              </span>
+              {activeTurn && (
+                <button
+                  type="button"
+                  onClick={handleInsertLessonTakeaways}
+                  className="inline-flex items-center gap-1 rounded-full border border-white/12 bg-white/[0.05] hover:bg-white/[0.12] px-2.5 py-0.5 text-[10.5px] font-medium text-white/80 transition-colors"
+                >
+                  <Plus className="w-2.5 h-2.5 text-primary" />
+                  <span>Insert Takeaways</span>
+                </button>
+              )}
+            </div>
+            <textarea
+              rows={14}
+              value={notesheet}
+              onChange={(e) => onUpdateSyllabus({ notesheetMd: e.target.value })}
+              placeholder={`# ${syllabus.title}\n\nWrite Markdown notes while reading the lesson on the left...\n\nTip: Highlight any text in the lesson to save annotated quotes!`}
+              className="w-full flex-1 min-h-[260px] rounded-2xl border border-white/[0.09] bg-black/40 p-3 font-mono text-[12px] text-white/90 placeholder:text-white/30 focus:outline-none focus:border-primary/50 leading-relaxed resize-none"
+            />
+          </div>
+        ) : highlights.length === 0 ? (
+          <div className="py-10 text-center space-y-1.5">
+            <Highlighter className="w-5 h-5 text-white/30 mx-auto" />
+            <p className="text-xs font-medium text-white/65">
+              No highlights yet
+            </p>
+            <p className="text-[11px] text-white/40 max-w-[240px] mx-auto leading-relaxed">
+              Select any sentence or formula in the lesson on the left to highlight and annotate it.
+            </p>
+          </div>
+        ) : (
+          <div className="space-y-2.5">
+            {highlights.map((h) => {
+              const st = HIGHLIGHT_STYLES[h.color] || HIGHLIGHT_STYLES.yellow;
+              return (
+                <div
+                  key={h.id}
+                  className={`rounded-2xl border ${st.border} ${st.bg} p-3 space-y-2`}
+                >
+                  <div className="flex items-start justify-between gap-2">
+                    <div className="flex items-center gap-1.5 min-w-0">
+                      <span className={`h-2 w-2 rounded-full shrink-0 ${st.dot}`} />
+                      <span className="text-[10px] font-semibold uppercase tracking-wider text-white/55 truncate">
+                        {h.subtopicTitle || "Lesson Highlight"}
+                      </span>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => handleDeleteHighlight(h.id)}
+                      className="text-white/35 hover:text-rose-400 transition-colors shrink-0"
+                      title="Remove highlight"
+                    >
+                      <Trash2 className="w-3 h-3" />
+                    </button>
+                  </div>
+                  <blockquote className="text-[11.5px] text-white/90 leading-relaxed border-l-2 border-white/25 pl-2.5 italic">
+                    &ldquo;{h.quote}&rdquo;
+                  </blockquote>
+                  <input
+                    type="text"
+                    value={h.annotation || ""}
+                    onChange={(e) => handleUpdateAnnotation(h.id, e.target.value)}
+                    placeholder="Add annotation…"
+                    className="w-full rounded-lg border border-white/[0.08] bg-black/35 px-2.5 py-1 text-[11px] text-white/85 placeholder:text-white/35 focus:outline-none focus:border-white/25"
+                  />
+                </div>
+              );
+            })}
+          </div>
+        )}
+      </div>
+
+      {/* Obsidian Export Footer */}
+      <div className="p-3.5 border-t border-white/[0.08] bg-white/[0.02] space-y-2">
+        {vaultOpen && (
+          <div className="flex items-center gap-1.5">
+            <input
+              type="text"
+              value={vaultName}
+              onChange={(e) => onUpdateSyllabus({ obsidianVault: e.target.value })}
+              placeholder="Obsidian Vault name (optional — blank = default)"
+              className="flex-1 rounded-xl border border-white/12 bg-black/45 px-2.5 py-1.5 text-[11px] text-white placeholder:text-white/35 focus:outline-none focus:border-violet-400/50"
+            />
+          </div>
+        )}
+
+        <div className="flex items-center gap-1.5">
+          <button
+            type="button"
+            onClick={handleSendToObsidian}
+            className="flex-1 inline-flex items-center justify-center gap-1.5 rounded-xl bg-violet-500 hover:bg-violet-400 px-3 py-2 text-xs font-semibold text-white transition-colors"
+            title="Create this note directly inside your Obsidian vault"
+          >
+            <ExternalLink className="w-3.5 h-3.5" />
+            <span>Send to Obsidian</span>
+          </button>
+          <button
+            type="button"
+            onClick={handleDownloadMd}
+            className="rounded-xl border border-white/12 bg-white/[0.05] hover:bg-white/[0.12] p-2 text-white/80 transition-colors"
+            title="Download .md file"
+          >
+            <Download className="w-3.5 h-3.5" />
+          </button>
+          <button
+            type="button"
+            onClick={handleCopyObsidian}
+            className="rounded-xl border border-white/12 bg-white/[0.05] hover:bg-white/[0.12] p-2 text-white/80 transition-colors"
+            title="Copy Obsidian Markdown"
+          >
+            {copied ? (
+              <Check className="w-3.5 h-3.5 text-emerald-400" />
+            ) : (
+              <Copy className="w-3.5 h-3.5" />
+            )}
+          </button>
+        </div>
+
+        <button
+          type="button"
+          onClick={() => setVaultOpen((v) => !v)}
+          className="w-full text-center text-[10px] text-white/40 hover:text-white/70 transition-colors"
+        >
+          {vaultName.trim()
+            ? `Target vault: "${vaultName.trim()}" (change)`
+            : "Set target Obsidian vault name…"}
+        </button>
+      </div>
+    </aside>
+  );
+};

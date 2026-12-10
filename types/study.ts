@@ -211,6 +211,18 @@ export interface StudyModule {
   subtopics: StudySubtopic[];
 }
 
+export type StudyHighlightColor = "yellow" | "sky" | "emerald" | "rose";
+
+export interface StudyHighlightNote {
+  id: string;
+  subtopicId?: string;
+  subtopicTitle?: string;
+  quote: string;
+  annotation?: string;
+  color: StudyHighlightColor;
+  createdAt: string;
+}
+
 export interface StudySyllabus {
   id: string;
   topicQuery: string;
@@ -232,6 +244,9 @@ export interface StudySyllabus {
   lastDrillQuestions?: StudyDrillQuestion[];
   adaptiveQuizzes?: Record<string, StudyAdaptiveQuizQuestion[]>;
   mistakes?: StudyMistakeEntry[];
+  highlights?: StudyHighlightNote[];
+  notesheetMd?: string;
+  obsidianVault?: string;
   audioBrief?: StudyAudioBrief | null;
   stats?: StudyCourseStats;
   diagnosticCompleted?: boolean;
