@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import {
   Check,
   Mail,
@@ -131,11 +131,12 @@ interface DesktopWidgetCardProps {
   type: Exclude<DesktopWidgetType, "overview">;
   data: WidgetSummaryData | null;
   glassSurfaceClass: string;
+  isSpotlight?: boolean;
   optimisticDone: Record<string, boolean>;
   flightMetrics: { remainingSec: number; pct: number };
   onToggleTask: (taskId: string, currentDone: boolean) => void;
   onQuickAddTask: (title: string) => Promise<boolean>;
-  onStartQuickFlight: (minutes: number) => Promise<void>;
+  onStartQuickFlight: (minutes: number, objective?: string) => Promise<void>;
   onToggleFlightPause: () => Promise<void>;
   onStartNativeDrag: (e: React.MouseEvent) => void;
   rootRef: React.RefObject<HTMLDivElement>;
@@ -170,6 +171,7 @@ export const DesktopWidgetCard: React.FC<DesktopWidgetCardProps> = ({
   type,
   data,
   glassSurfaceClass,
+  isSpotlight = false,
   optimisticDone,
   flightMetrics,
   onToggleTask,
@@ -181,10 +183,29 @@ export const DesktopWidgetCard: React.FC<DesktopWidgetCardProps> = ({
 }) => {
   const [captureDraft, setCaptureDraft] = useState("");
   const [captureBusy, setCaptureBusy] = useState(false);
-  const [captureFlash, setCaptureFlash] = useState(false);
+  const [captureFlash, setCaptureFlash] = useState<string | null>(null);
   const [flightBusy, setFlightBusy] = useState(false);
   const [recallIdx, setRecallIdx] = useState(0);
   const [recallRevealed, setRecallRevealed] = useState(false);
+  const spotlightInputRef = useRef<HTMLInputElement | null>(null);
+
+  useEffect(() => {
+    if (!isSpotlight) return;
+    const focusNow = () => spotlightInputRef.current?.focus();
+    focusNow();
+    (window as unknown as { __kiteFocusSpotlight?: () => void }).__kiteFocusSpotlight = focusNow;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        (window as unknown as {
+          webkit?: { messageHandlers?: { kiteSpotlightClose?: { postMessage: (v: null) => void } } };
+        }).webkit?.messageHandlers?.kiteSpotlightClose?.postMessage(null);
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => {
+      window.removeEventListener("keydown", onKey);
+    };
+  }, [isSpotlight]);
 
   const tasks = data?.tasks?.items || [];
   const tasksDoneLive = tasks.reduce((acc, item) => {
@@ -767,33 +788,71 @@ export const DesktopWidgetCard: React.FC<DesktopWidgetCardProps> = ({
     );
   }
 
-  // 11. MICRO PILL: QUICK CAPTURE BAR
+  // 11. MICRO PILL: QUICK CAPTURE BAR (also powers global ⌘⇧K Spotlight)
   return (
     <form
       ref={rootRef as unknown as React.RefObject<HTMLFormElement>}
-      onMouseDown={onStartNativeDrag}
+      onMouseDown={isSpotlight ? undefined : onStartNativeDrag}
       onSubmit={async (e) => {
         e.preventDefault();
         const trimmed = captureDraft.trim();
         if (!trimmed || captureBusy) return;
         setCaptureBusy(true);
+
+        // Quick flight command: e.g. "flight 45m Calc" or "fly 25m"
+        const flightMatch = /^(?:flight|fly)\s+(\d{1,3})m?(?:\s+(.*))?$/i.exec(trimmed);
+        if (flightMatch) {
+          const mins = Math.max(10, Math.min(180, Number(flightMatch[1]) || 25));
+          const obj = (flightMatch[2] || "").trim() || `${mins}m Focus Flight`;
+          await onStartQuickFlight(mins, obj);
+          setCaptureBusy(false);
+          setCaptureDraft("");
+          setCaptureFlash(`Flight ${mins}m started ✈`);
+          if (isSpotlight) {
+            setTimeout(() => {
+              (window as unknown as {
+                webkit?: { messageHandlers?: { kiteSpotlightClose?: { postMessage: (v: null) => void } } };
+              }).webkit?.messageHandlers?.kiteSpotlightClose?.postMessage(null);
+            }, 350);
+          } else {
+            setTimeout(() => setCaptureFlash(null), 1600);
+          }
+          return;
+        }
+
         const ok = await onQuickAddTask(trimmed);
         setCaptureBusy(false);
         if (ok) {
           setCaptureDraft("");
-          setCaptureFlash(true);
-          setTimeout(() => setCaptureFlash(false), 1600);
+          setCaptureFlash("Added to Today ✓");
+          if (isSpotlight) {
+            setTimeout(() => {
+              (window as unknown as {
+                webkit?: { messageHandlers?: { kiteSpotlightClose?: { postMessage: (v: null) => void } } };
+              }).webkit?.messageHandlers?.kiteSpotlightClose?.postMessage(null);
+            }, 350);
+          } else {
+            setTimeout(() => setCaptureFlash(null), 1600);
+          }
         }
       }}
-      className={`w-[332px] h-[52px] rounded-full ${RIM_SHADOW} ${glassSurfaceClass} pl-4 pr-2 flex items-center gap-2 text-white/90 cursor-grab active:cursor-grabbing`}
+      className={`${
+        isSpotlight ? "w-[440px] h-[56px]" : "w-[332px] h-[52px] cursor-grab active:cursor-grabbing"
+      } rounded-full ${RIM_SHADOW} ${glassSurfaceClass} pl-4 pr-2 flex items-center gap-2.5 text-white/90`}
     >
-      <Plus className="w-3.5 h-3.5 text-white/50 shrink-0" />
+      <Plus className="w-4 h-4 text-sky-400 shrink-0" />
       <input
+        ref={spotlightInputRef}
         type="text"
         value={captureDraft}
         onChange={(e) => setCaptureDraft(e.target.value)}
-        placeholder={captureFlash ? "Added to Today ✓" : "Quick add task to Today…"}
-        className="flex-1 bg-transparent text-[12px] text-white placeholder:text-white/45 focus:outline-none min-w-0"
+        placeholder={
+          captureFlash ||
+          (isSpotlight
+            ? "Add task to Today, or 'flight 45m Bio'… (Esc to close)"
+            : "Quick add task to Today…")
+        }
+        className="flex-1 bg-transparent text-[13px] text-white placeholder:text-white/45 focus:outline-none min-w-0"
       />
       <button
         type="submit"

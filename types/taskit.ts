@@ -331,6 +331,43 @@ export interface NtfyBriefSettings {
   lastSentDate?: string | null; // YYYY-MM-DD in user's timezone
 }
 
+export interface RecurringClassBlock {
+  id: string;
+  title: string;
+  courseCode?: string;
+  location?: string;
+  /** Days of week: 0=Sun, 1=Mon, 2=Tue, 3=Wed, 4=Thu, 5=Fri, 6=Sat */
+  days: number[];
+  /** 24h HH:mm */
+  startTime: string;
+  /** 24h HH:mm */
+  endTime: string;
+}
+
+export interface StudyMistakeItem {
+  id: string;
+  topic: string;
+  subtopic: string;
+  question: string;
+  wrongAnswer: string;
+  correctAnswer: string;
+  explanation: string;
+  /** Spaced repetition interval in days: 1 -> 3 -> 7 -> 14 -> 30 */
+  intervalDays: number;
+  /** Next due review date YYYY-MM-DD */
+  nextReviewYmd: string;
+  reviewCount: number;
+  createdAt: string;
+}
+
+export interface ExamAutopilotItem {
+  id: string;
+  title: string;
+  courseCode?: string;
+  examDateYmd: string;
+  targetGrade?: number;
+}
+
 export interface WorkspaceConfig {
   workspaceTitle: string;
   workspaceSubtitle: string;
@@ -364,6 +401,9 @@ export interface WorkspaceConfig {
   canvasApi?: CanvasApiSettings;
   widgetToken?: string | null;
   activeFlight?: ActiveFlightSnapshot | null;
+  recurringClasses?: RecurringClassBlock[];
+  studyMistakes?: StudyMistakeItem[];
+  customExams?: ExamAutopilotItem[];
 }
 
 export type NavPosition = "left" | "top";

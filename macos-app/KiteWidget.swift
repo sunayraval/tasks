@@ -1,5 +1,10 @@
 import Cocoa
 import WebKit
+import Carbon.HIToolbox
+
+private var globalHotKeyHandlerRef: EventHandlerRef?
+private var globalHotKeyRef: EventHotKeyRef?
+private weak var globalKiteDelegate: KiteAppDelegate?
 
 final class HUDPanel: NSPanel {
     override var canBecomeKey: Bool { true }
@@ -104,6 +109,8 @@ final class KiteAppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, 
 
     private var galleryPanel: HUDPanel?
     private var galleryWebView: WKWebView?
+    private var spotlightPanel: HUDPanel?
+    private var spotlightWebView: WKWebView?
 
     private var kiteOrigin: String = "https://kite.sunayraval.com"
     private var kiteToken: String = ""
@@ -114,10 +121,12 @@ final class KiteAppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, 
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         NSApp.setActivationPolicy(.accessory)
+        globalKiteDelegate = self
         loadConfig()
         setupStatusBar()
         spawnEnabledWidgets()
         setupSleepObservers()
+        registerGlobalSpotlightHotKey()
     }
 
     private func loadConfig() {
@@ -360,6 +369,10 @@ final class KiteAppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, 
         galleryItem.target = self
         statusMenu.addItem(galleryItem)
 
+        let spotlightItem = NSMenuItem(title: "Quick Capture… (⌘⇧K)", action: #selector(toggleSpotlightCapture), keyEquivalent: "")
+        spotlightItem.target = self
+        statusMenu.addItem(spotlightItem)
+
         let toggleItem = NSMenuItem(title: "Show / Hide All Widgets", action: #selector(toggleAllWidgetsVisibility), keyEquivalent: "k")
         toggleItem.target = self
         statusMenu.addItem(toggleItem)
@@ -434,7 +447,7 @@ final class KiteAppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, 
         let frame = NSRect(origin: origin, size: NSSize(width: spec.width, height: spec.height))
         let panel = HUDPanel(
             contentRect: frame,
-            styleMask: [.borderless],
+            styleMask: [.borderless, .nonactivatingPanel],
             backing: .buffered,
             defer: false
         )
@@ -531,7 +544,9 @@ final class KiteAppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, 
         if isFloatingMode {
             panel.level = .floating
         } else {
-            let desktopWidgetLevel = Int(CGWindowLevelForKey(.desktopIconWindow))
+            // +1 above desktopIconWindow so Finder's desktop icon plane NEVER buries or steals clicks from widgets,
+            // while staying strictly beneath every normal app window!
+            let desktopWidgetLevel = Int(CGWindowLevelForKey(.desktopIconWindow)) + 1
             panel.level = NSWindow.Level(rawValue: desktopWidgetLevel)
         }
     }
@@ -556,6 +571,130 @@ final class KiteAppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, 
                 self?.reloadAllWidgets()
             }
         }
+        ws.addObserver(
+            forName: NSWorkspace.didActivateApplicationNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] notif in
+            guard let app = notif.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication,
+                  app.bundleIdentifier == "com.apple.finder" else { return }
+            Task { @MainActor in
+                guard let self = self, !self.widgetsHidden else { return }
+                for (_, inst) in self.widgets {
+                    inst.panel.orderFrontRegardless()
+                }
+            }
+        }
+    }
+
+    private func registerGlobalSpotlightHotKey() {
+        var eventType = EventTypeSpec(
+            eventClass: OSType(kEventClassKeyboard),
+            eventKind: UInt32(kEventHotKeyPressed)
+        )
+        let callback: EventHandlerUPP = { _, _, _ in
+            Task { @MainActor in
+                globalKiteDelegate?.toggleSpotlightCapture()
+            }
+            return noErr
+        }
+        InstallEventHandler(
+            GetApplicationEventTarget(),
+            callback,
+            1,
+            &eventType,
+            nil,
+            &globalHotKeyHandlerRef
+        )
+        let hotKeyID = EventHotKeyID(signature: OSType(0x4B495445), id: 1) // 'KITE'
+        // Cmd + Shift + K (kVK_ANSI_K = 40)
+        RegisterEventHotKey(
+            UInt32(kVK_ANSI_K),
+            UInt32(cmdKey | shiftKey),
+            hotKeyID,
+            GetApplicationEventTarget(),
+            0,
+            &globalHotKeyRef
+        )
+    }
+
+    private func spotlightURL() -> URL {
+        let base = kiteOrigin.trimmingCharacters(in: CharacterSet(charactersIn: "/"))
+        var urlStr = "\(base)/widget?transparent=1&type=quick_capture&spotlight=1"
+        if !kiteToken.isEmpty {
+            let encoded = kiteToken.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? kiteToken
+            urlStr += "&token=\(encoded)"
+        }
+        return URL(string: urlStr) ?? URL(string: "https://kite.sunayraval.com/widget?transparent=1&type=quick_capture&spotlight=1")!
+    }
+
+    @objc func toggleSpotlightCapture() {
+        if let sp = spotlightPanel, sp.isVisible {
+            sp.orderOut(nil)
+            return
+        }
+        let screenFrame = NSScreen.main?.visibleFrame ?? NSRect(x: 0, y: 0, width: 1440, height: 900)
+        let w: CGFloat = 440
+        let h: CGFloat = 56
+        let x = round(screenFrame.midX - w / 2)
+        let y = round(screenFrame.minY + screenFrame.height * 0.68)
+
+        if let existing = spotlightPanel {
+            existing.setFrame(NSRect(x: x, y: y, width: w, height: h), display: true)
+            existing.makeKeyAndOrderFront(nil)
+            NSApp.activate(ignoringOtherApps: true)
+            spotlightWebView?.evaluateJavaScript("window.__kiteFocusSpotlight && window.__kiteFocusSpotlight();")
+            return
+        }
+
+        let panel = HUDPanel(
+            contentRect: NSRect(x: x, y: y, width: w, height: h),
+            styleMask: [.borderless],
+            backing: .buffered,
+            defer: false
+        )
+        panel.delegate = self
+        panel.isOpaque = false
+        panel.backgroundColor = .clear
+        panel.hasShadow = true
+        panel.level = .popUpMenu
+        panel.collectionBehavior = [.canJoinAllSpaces, .moveToActiveSpace]
+
+        let glass = NSVisualEffectView(frame: NSRect(origin: .zero, size: NSSize(width: w, height: h)))
+        glass.autoresizingMask = [.width, .height]
+        glass.material = .hudWindow
+        glass.blendingMode = .behindWindow
+        glass.state = .active
+        glass.maskImage = makeRoundedMaskImage(cornerRadius: 28)
+        glass.wantsLayer = true
+        glass.layer?.cornerRadius = 28
+        glass.layer?.masksToBounds = true
+
+        let ucc = WKUserContentController()
+        ucc.add(self, name: "kiteSpotlightClose")
+        let cfg = WKWebViewConfiguration()
+        cfg.userContentController = ucc
+        cfg.websiteDataStore = .default()
+
+        let wv = WKWebView(frame: glass.bounds, configuration: cfg)
+        wv.autoresizingMask = [.width, .height]
+        wv.setValue(false, forKey: "drawsBackground")
+        wv.load(URLRequest(url: spotlightURL()))
+
+        glass.addSubview(wv)
+        panel.contentView = glass
+        panel.invalidateShadow()
+        panel.makeKeyAndOrderFront(nil)
+        NSApp.activate(ignoringOtherApps: true)
+
+        spotlightPanel = panel
+        spotlightWebView = wv
+    }
+
+    func windowDidResignKey(_ notification: Notification) {
+        if let win = notification.object as? HUDPanel, win === spotlightPanel {
+            win.orderOut(nil)
+        }
     }
 
     @objc private func openWidgetsGallery() {
@@ -578,7 +717,7 @@ final class KiteAppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, 
 
         let panel = HUDPanel(
             contentRect: frame,
-            styleMask: [.borderless],
+            styleMask: [.borderless, .nonactivatingPanel],
             backing: .buffered,
             defer: false
         )
@@ -856,7 +995,10 @@ final class KiteAppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, 
         let body = message.body
         let senderWebView = message.webView
         Task { @MainActor in
-            if name == "kiteGalleryAction", let dict = body as? [String: Any], let action = dict["action"] as? String {
+            if name == "kiteSpotlightClose" {
+                self.spotlightPanel?.orderOut(nil)
+                self.reloadAllWidgets()
+            } else if name == "kiteGalleryAction", let dict = body as? [String: Any], let action = dict["action"] as? String {
                 if action == "close" {
                     self.galleryPanel?.orderOut(nil)
                 } else if action == "reset_positions" {

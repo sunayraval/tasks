@@ -82,6 +82,7 @@ function KiteWidgetInner() {
   const token = (searchParams.get("token") || "").trim();
   const isTransparent = searchParams.get("transparent") === "1";
   const isBrowserHandoff = searchParams.get("handoff") === "1";
+  const isSpotlight = searchParams.get("spotlight") === "1";
   const rawType = (searchParams.get("type") || "overview").trim();
   const widgetType: DesktopWidgetType =
     rawType in WIDGET_DIMENSIONS
@@ -293,12 +294,20 @@ function KiteWidgetInner() {
     }
   };
 
-  const handleStartQuickFlight = async (minutes: number): Promise<void> => {
+  const handleStartQuickFlight = async (
+    minutes: number,
+    objective?: string
+  ): Promise<void> => {
     try {
       const res = await fetch("/api/widget/summary", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ token, action: "start_quick_flight", minutes }),
+        body: JSON.stringify({
+          token,
+          action: "start_quick_flight",
+          minutes,
+          objective,
+        }),
       });
       if (res.ok) {
         void fetchSummary();
@@ -475,6 +484,7 @@ function KiteWidgetInner() {
           type={widgetType}
           data={data}
           glassSurfaceClass={glassSurfaceClass}
+          isSpotlight={isSpotlight}
           optimisticDone={optimisticDone}
           flightMetrics={flightMetrics}
           onToggleTask={(id, done) => void handleToggleTask(id, done)}

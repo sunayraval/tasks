@@ -54,6 +54,7 @@ import {
   swapScheduleBlocks,
 } from "@/utils/myDayUtils";
 import { MyDayStatusBanner } from "./MyDayStatusBanner";
+import { CollegeAutopilotBar } from "./CollegeAutopilotBar";
 import {
   ArrowDown,
   ArrowLeftRight,
@@ -1152,6 +1153,22 @@ export const MyDayView: React.FC<MyDayViewProps> = ({
         workspaceConfig={workspaceConfig}
         variant="hero"
         onToggleBlockComplete={handleToggleBlockComplete}
+      />
+
+      {/* 1A. RECURRING CLASS LOCK-IN & EXAM AUTOPILOT */}
+      <CollegeAutopilotBar
+        tasks={tasks}
+        blocks={blocks}
+        workspaceConfig={workspaceConfig}
+        onUpdateWorkspaceConfig={onUpdateWorkspaceConfig}
+        onInsertBlocks={(newBlocks, toastMsg) => {
+          const merged = [...blocks, ...newBlocks].sort(
+            (a, b) =>
+              parseTimeToMinutes(a.startTime) - parseTimeToMinutes(b.startTime)
+          );
+          saveSchedule(merged, { aiSummary: null });
+          onShowToast(toastMsg);
+        }}
       />
 
       {/* 1B. AUTOPILOT BAR (1-CLICK AUTO-BLOCK + RE-FLOW) & DECAY RADAR */}

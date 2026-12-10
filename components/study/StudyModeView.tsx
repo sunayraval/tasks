@@ -44,6 +44,7 @@ import {
   renderStudyTitle,
 } from "@/components/study/StudyMarkdown";
 import { StudyVisualRenderer } from "@/components/study/StudyVisualRenderer";
+import { StudyMistakeVault } from "@/components/study/StudyMistakeVault";
 import { StudyCommonsDiagramCard } from "@/components/study/StudyCommonsDiagramCard";
 import { StudyCheckpointCard } from "@/components/study/StudyCheckpointCard";
 import { StudyAdaptiveQuizCard } from "@/components/study/StudyAdaptiveQuizCard";
@@ -1247,6 +1248,33 @@ export const StudyModeView: React.FC<StudyModeViewProps> = ({
         recordStatsOnSyllabus(syllabus, false),
         [mkEntry]
       );
+      // Also persist into global Spaced Repetition Mistake Vault across all Flo topics
+      const prevVault = workspaceConfig.studyMistakes || [];
+      if (!prevVault.some((v) => v.question === mkEntry.question)) {
+        const d = new Date();
+        const todayStr = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(
+          2,
+          "0"
+        )}-${String(d.getDate()).padStart(2, "0")}`;
+        onUpdateWorkspaceConfig({
+          studyMistakes: [
+            {
+              id: mkEntry.id,
+              topic: syllabus.title,
+              subtopic: mkEntry.subtopicTitle || "Concept Check",
+              question: mkEntry.question,
+              wrongAnswer: mkEntry.yourAnswer,
+              correctAnswer: mkEntry.correctAnswer,
+              explanation: mkEntry.whyMissed,
+              intervalDays: 1,
+              nextReviewYmd: todayStr,
+              reviewCount: 0,
+              createdAt: mkEntry.createdAt,
+            },
+            ...prevVault,
+          ].slice(0, 60),
+        });
+      }
       const updatedSyl: StudySyllabus = {
         ...withMistake,
         modules: withMistake.modules.map((m) => ({
@@ -3229,6 +3257,12 @@ export const StudyModeView: React.FC<StudyModeViewProps> = ({
                 />
               ) : (
                 <>
+                  <StudyMistakeVault
+                    mistakes={workspaceConfig.studyMistakes || []}
+                    onUpdateMistakes={(next) =>
+                      onUpdateWorkspaceConfig({ studyMistakes: next })
+                    }
+                  />
               {isTutorThinking ? (
                 /* Live Streaming / Loading State with Model Switcher */
                 <div className="rounded-2xl border theme-panel p-6 space-y-4">

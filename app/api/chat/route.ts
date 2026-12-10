@@ -1874,10 +1874,35 @@ ${serializedBoard || "(No tasks currently on the board)"}${qaSubmissionDirective
             includeBreaks: include_breaks,
           });
 
-          // 4. Merge any fixed events in chronological order & cascade overlaps cleanly
+          // 4. Merge any fixed events + today's locked recurring classes in chronological order & cascade overlaps cleanly
+          const todayDow = localClockRef.getUTCDay();
+          const recurringToday = (workingConfig.recurringClasses || []).filter(
+            (c) => Array.isArray(c.days) && c.days.includes(todayDow)
+          );
+          const allFixedEvents = [
+            ...fixed_events,
+            ...recurringToday
+              .filter(
+                (rc) =>
+                  !fixed_events.some(
+                    (fe) =>
+                      fe.title.trim().toLowerCase() ===
+                      rc.title.trim().toLowerCase()
+                  )
+              )
+              .map((rc) => ({
+                title: rc.title,
+                start_time: rc.startTime,
+                duration_minutes: computeDurationMinutes(
+                  rc.startTime,
+                  rc.endTime
+                ),
+              })),
+          ];
+
           let finalBlocks: MyDayBlock[] = [...arranged.blocks];
-          if (fixed_events.length > 0) {
-            const fixedBlocks: MyDayBlock[] = fixed_events.map((ev) => {
+          if (allFixedEvents.length > 0) {
+            const fixedBlocks: MyDayBlock[] = allFixedEvents.map((ev) => {
               const sMins = parseTimeToMinutes(ev.start_time, clientLocalMinutesOfDay);
               const sHHMM = minutesToTimeString(sMins);
               const dur = Math.max(15, Math.min(360, ev.duration_minutes || 60));
@@ -1888,7 +1913,7 @@ ${serializedBoard || "(No tasks currently on the board)"}${qaSubmissionDirective
                 startTime: sHHMM,
                 endTime: addMinutesToTime(sHHMM, dur),
                 durationMinutes: dur,
-                category: "Event",
+                category: "Class",
                 priority: "High",
                 notes: "Fixed commitment",
                 completed: false,
