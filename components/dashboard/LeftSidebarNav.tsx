@@ -67,6 +67,7 @@ const TAB_LABELS: Record<WorkspaceTab, string> = {
   player: "my player",
   stats: "my stats",
   study: "my flo",
+  settings: "settings",
 };
 
 export const LeftSidebarNav: React.FC<LeftSidebarNavProps> = React.memo(

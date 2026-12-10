@@ -2141,7 +2141,7 @@ export default function KiteWorkspacePage() {
 
   const handleOpenCustomizeSettings = useCallback(() => {
     setSettingsTab("view");
-    setIsSettingsOpen(true);
+    setActiveTab("settings");
   }, []);
 
   const handleOpenApiKeySetup = useCallback(() => {
@@ -2781,7 +2781,7 @@ export default function KiteWorkspacePage() {
                     onChangeTone={(tone) => handleUpdateProfile({ ai_tone: tone })}
                     onOpenSettings={() => {
                       setSettingsTab("ai");
-                      setIsSettingsOpen(true);
+                      setActiveTab("settings");
                     }}
                     onQuickSyncCanvas={handleOpenCanvasSyncModal}
                     onApplyAgentMutation={handleApplyAgentMutation}
@@ -2857,6 +2857,28 @@ export default function KiteWorkspacePage() {
                     workspaceConfig={workspaceConfig}
                     onSelectTab={setActiveTab}
                   />
+                ) : effectiveTab === "settings" ? (
+                  <SettingsModal
+                    isOpen={true}
+                    embedded
+                    initialTab={settingsTab}
+                    onClose={() => setActiveTab("chat")}
+                    profile={profile}
+                    workspaceConfig={workspaceConfig}
+                    tasks={syncedTasks}
+                    aiTemporarilyDisabled={aiTemporarilyDisabled}
+                    effectiveApiKey={effectiveApiKey}
+                    onSetAiTemporarilyDisabled={handleSetAiTemporarilyDisabled}
+                    onSaveApiKey={handleSaveApiKey}
+                    onUpdateProfile={handleUpdateProfile}
+                    onUpdateWorkspaceConfig={handleUpdateWorkspaceConfig}
+                    onCustomVideoUploaded={() => setCustomVideoVersion((v) => v + 1)}
+                    onOpenCanvasSync={handleOpenCanvasSyncModal}
+                    onSyncCanvasTasks={handleSyncCanvasTasks}
+                    onSyncCanvasApi={handleSyncCanvasApi}
+                    onImportCalendarDeadlines={handleImportCalendarDeadlines}
+                    onShowToast={showToast}
+                  />
                 ) : effectiveTab === "study" ? (
                   /* my flo: Multimodal 6-Mode Study Workspace */
                   <StudyModeView
@@ -2900,7 +2922,7 @@ export default function KiteWorkspacePage() {
                       onResumeSnapshot={handleResumeTaskSnapshot}
                       onOpenSettingsTab={(tab) => {
                         setSettingsTab(tab);
-                        setIsSettingsOpen(true);
+                        setActiveTab("settings");
                       }}
                     />
                   </div>
@@ -2945,7 +2967,8 @@ export default function KiteWorkspacePage() {
                 onOpenCanvasSync={handleOpenCanvasSyncModal}
                 onOpenCanvasSettings={() => {
                   setSettingsTab("integrations");
-                  setIsSettingsOpen(true);
+                  setMyViewOpen(false);
+                  setActiveTab("settings");
                 }}
                 onPurgeOverdueCanvasTasks={handlePurgeOverdueCanvasTasks}
                 onShowToast={showToast}

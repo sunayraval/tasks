@@ -417,7 +417,8 @@ export type WorkspaceTab =
   | "mail"
   | "player"
   | "stats"
-  | "study";
+  | "study"
+  | "settings";
 
 export type AIModelChoice = "lite" | "flash" | "pro";
 

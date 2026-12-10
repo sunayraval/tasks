@@ -71,6 +71,7 @@ export type SettingsTabId =
 
 interface SettingsModalProps {
   isOpen: boolean;
+  embedded?: boolean;
   initialTab?: SettingsTabId;
   onClose: () => void;
   profile: UserProfile;
@@ -264,6 +265,7 @@ const OptionGroupEditor: React.FC<{
 
 export const SettingsModal: React.FC<SettingsModalProps> = ({
   isOpen,
+  embedded = false,
   initialTab = "customize",
   onClose,
   profile,
@@ -627,16 +629,13 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
     UNIFIED_TABS.find((item) => item.id === activeGroup) || UNIFIED_TABS[0];
   const CurrentTabIcon = currentTabMeta.icon;
 
-  return (
-    <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 backdrop-blur-sm p-2 sm:p-4"
-      onClick={onClose}
-      onKeyDown={(e) => {
-        if (e.key === "Escape") onClose();
-      }}
-    >
+  const cardShell = (
       <div
-        className="relative w-full max-w-4xl h-[90vh] sm:h-[82vh] max-h-[780px] rounded-3xl border border-white/[0.12] bg-[#0e1015]/95 backdrop-blur-2xl shadow-[0_24px_80px_rgba(0,0,0,0.65)] flex flex-col md:flex-row overflow-hidden animate-in fade-in zoom-in-95 duration-150"
+        className={
+          embedded
+            ? "relative w-full max-w-5xl mx-auto min-h-[calc(100vh-7.5rem)] rounded-3xl border border-white/[0.10] bg-[#0e1015]/85 backdrop-blur-2xl shadow-xl flex flex-col md:flex-row overflow-hidden"
+            : "relative w-full max-w-4xl h-[90vh] sm:h-[82vh] max-h-[780px] rounded-3xl border border-white/[0.12] bg-[#0e1015]/95 backdrop-blur-2xl shadow-[0_24px_80px_rgba(0,0,0,0.65)] flex flex-col md:flex-row overflow-hidden animate-in fade-in zoom-in-95 duration-150"
+        }
         onClick={(e) => e.stopPropagation()}
       >
         {/* Minimalist Apple System Settings Sidebar */}
@@ -2951,19 +2950,36 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
           )}
         </div>
 
-        {/* Modal Footer */}
-        <div className="flex items-center justify-between border-t border-white/10 theme-header-bg px-4 sm:px-6 py-3 text-xs text-white/60 shrink-0">
-          <span className="truncate">All customizations auto-save &amp; sync</span>
-          <button
-            type="button"
-            onClick={onClose}
-            className="rounded-xl bg-primary px-4 py-1.5 font-bold text-black hover:brightness-110 transition-all shadow-neon shrink-0"
-          >
-            Done
-          </button>
-        </div>
+        {/* Footer (hidden in embedded full-tab mode since settings auto-save) */}
+        {!embedded && (
+          <div className="flex items-center justify-between border-t border-white/[0.08] px-5 sm:px-6 py-3 text-xs text-white/50 shrink-0">
+            <span className="truncate">Changes auto-save &amp; sync</span>
+            <button
+              type="button"
+              onClick={onClose}
+              className="rounded-xl bg-primary px-4 py-1.5 font-semibold text-black hover:brightness-110 transition-all shrink-0"
+            >
+              Done
+            </button>
+          </div>
+        )}
         </div>
       </div>
+  );
+
+  if (embedded) {
+    return cardShell;
+  }
+
+  return (
+    <div
+      className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 backdrop-blur-sm p-2 sm:p-4"
+      onClick={onClose}
+      onKeyDown={(e) => {
+        if (e.key === "Escape") onClose();
+      }}
+    >
+      {cardShell}
     </div>
   );
 };
