@@ -19,6 +19,7 @@ import {
   StudyLessonTurn,
   StudySyllabus,
 } from "@/types/study";
+import { StudyMarkdown } from "@/components/study/StudyMarkdown";
 
 const HIGHLIGHT_STYLES: Record<
   StudyHighlightColor,
@@ -112,12 +113,26 @@ export const StudyNotesPanel: React.FC<StudyNotesPanelProps> = ({
   onShowToast,
 }) => {
   const [tab, setTab] = useState<"notesheet" | "highlights">("notesheet");
+  const [editorMode, setEditorMode] = useState<"live" | "raw">("live");
+  const [activeLineIdx, setActiveLineIdx] = useState<number | null>(null);
   const [copied, setCopied] = useState(false);
   const [vaultOpen, setVaultOpen] = useState(false);
 
   const highlights = syllabus.highlights || [];
   const notesheet = syllabus.notesheetMd || "";
   const vaultName = syllabus.obsidianVault || "";
+
+  const noteLines = notesheet.length > 0 ? notesheet.split("\n") : [""];
+
+  const commitLines = (nextLines: string[]) => {
+    onUpdateSyllabus({ notesheetMd: nextLines.join("\n") });
+  };
+
+  const updateLineAt = (idx: number, val: string) => {
+    const next = [...noteLines];
+    next[idx] = val;
+    commitLines(next);
+  };
 
   const handleInsertLessonTakeaways = () => {
     if (!activeTurn) return;
@@ -249,9 +264,30 @@ export const StudyNotesPanel: React.FC<StudyNotesPanelProps> = ({
         {tab === "notesheet" ? (
           <div className="space-y-2.5 flex flex-col h-full">
             <div className="flex items-center justify-between gap-2">
-              <span className="text-[10.5px] text-white/45">
-                Markdown · Auto-saved
-              </span>
+              <div className="inline-flex items-center rounded-full bg-white/[0.06] p-0.5 text-[10px] font-medium">
+                <button
+                  type="button"
+                  onClick={() => setEditorMode("live")}
+                  className={`rounded-full px-2 py-0.5 transition-colors ${
+                    editorMode === "live"
+                      ? "bg-white/[0.15] text-white"
+                      : "text-white/45 hover:text-white/80"
+                  }`}
+                >
+                  Live
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setEditorMode("raw")}
+                  className={`rounded-full px-2 py-0.5 transition-colors ${
+                    editorMode === "raw"
+                      ? "bg-white/[0.15] text-white"
+                      : "text-white/45 hover:text-white/80"
+                  }`}
+                >
+                  Raw
+                </button>
+              </div>
               {activeTurn && (
                 <button
                   type="button"
@@ -263,13 +299,106 @@ export const StudyNotesPanel: React.FC<StudyNotesPanelProps> = ({
                 </button>
               )}
             </div>
-            <textarea
-              rows={14}
-              value={notesheet}
-              onChange={(e) => onUpdateSyllabus({ notesheetMd: e.target.value })}
-              placeholder={`# ${syllabus.title}\n\nWrite Markdown notes while reading the lesson on the left...\n\nTip: Highlight any text in the lesson to save annotated quotes!`}
-              className="w-full flex-1 min-h-[260px] rounded-2xl border border-white/[0.09] bg-black/40 p-3 font-mono text-[12px] text-white/90 placeholder:text-white/30 focus:outline-none focus:border-primary/50 leading-relaxed resize-none"
-            />
+
+            {editorMode === "raw" ? (
+              <textarea
+                rows={14}
+                value={notesheet}
+                onChange={(e) => onUpdateSyllabus({ notesheetMd: e.target.value })}
+                placeholder={`# ${syllabus.title}\n\nWrite Markdown & $LaTeX$ notes here...`}
+                className="w-full flex-1 min-h-[280px] rounded-2xl border border-white/[0.09] bg-black/40 p-3 font-mono text-[12px] text-white/90 placeholder:text-white/30 focus:outline-none focus:border-primary/50 leading-relaxed resize-none"
+              />
+            ) : (
+              <div
+                onClick={(e) => {
+                  if (e.target === e.currentTarget) {
+                    const lastIdx = noteLines.length - 1;
+                    if (noteLines[lastIdx]?.trim()) {
+                      commitLines([...noteLines, ""]);
+                      setActiveLineIdx(noteLines.length);
+                    } else {
+                      setActiveLineIdx(lastIdx);
+                    }
+                  }
+                }}
+                className="w-full flex-1 min-h-[280px] rounded-2xl border border-white/[0.09] bg-black/35 p-3.5 space-y-1 cursor-text overflow-y-auto"
+              >
+                {noteLines.map((line, idx) => {
+                  const isEditing = activeLineIdx === idx;
+                  if (isEditing) {
+                    return (
+                      <input
+                        key={`edit-${idx}`}
+                        type="text"
+                        autoFocus
+                        value={line}
+                        onChange={(e) => updateLineAt(idx, e.target.value)}
+                        onBlur={() => setActiveLineIdx(null)}
+                        onKeyDown={(e) => {
+                          if (e.key === "Enter") {
+                            e.preventDefault();
+                            const next = [...noteLines];
+                            next.splice(idx + 1, 0, "");
+                            commitLines(next);
+                            setActiveLineIdx(idx + 1);
+                          } else if (
+                            e.key === "Backspace" &&
+                            line === "" &&
+                            noteLines.length > 1
+                          ) {
+                            e.preventDefault();
+                            const next = noteLines.filter((_, i) => i !== idx);
+                            commitLines(next);
+                            setActiveLineIdx(Math.max(0, idx - 1));
+                          } else if (e.key === "ArrowUp" && idx > 0) {
+                            e.preventDefault();
+                            setActiveLineIdx(idx - 1);
+                          } else if (
+                            e.key === "ArrowDown" &&
+                            idx < noteLines.length - 1
+                          ) {
+                            e.preventDefault();
+                            setActiveLineIdx(idx + 1);
+                          } else if (e.key === "Escape") {
+                            setActiveLineIdx(null);
+                          }
+                        }}
+                        placeholder={
+                          idx === 0
+                            ? "Type Markdown (# Heading, - bullet, **bold**, $x^2$)…"
+                            : "Continue typing…"
+                        }
+                        className="w-full bg-white/[0.06] rounded-lg px-2 py-1 font-mono text-[12px] text-white placeholder:text-white/30 focus:outline-none ring-1 ring-primary/45"
+                      />
+                    );
+                  }
+
+                  if (!line.trim()) {
+                    return (
+                      <div
+                        key={`empty-${idx}`}
+                        onClick={() => setActiveLineIdx(idx)}
+                        className="min-h-[22px] rounded-lg hover:bg-white/[0.04] px-1.5 flex items-center text-[11.5px] text-white/25 transition-colors"
+                      >
+                        {idx === 0 && noteLines.length === 1
+                          ? "Click here to type live Markdown & $LaTeX$…"
+                          : ""}
+                      </div>
+                    );
+                  }
+
+                  return (
+                    <div
+                      key={`view-${idx}`}
+                      onClick={() => setActiveLineIdx(idx)}
+                      className="rounded-lg hover:bg-white/[0.05] px-1.5 py-0.5 transition-colors cursor-text [&_.my-4]:my-1.5 [&_h1]:text-base [&_h2]:text-sm [&_h3]:text-[13px] [&_p]:text-[12.5px] [&_li]:text-[12.5px]"
+                    >
+                      <StudyMarkdown content={line} />
+                    </div>
+                  );
+                })}
+              </div>
+            )}
           </div>
         ) : highlights.length === 0 ? (
           <div className="py-10 text-center space-y-1.5">
