@@ -1264,7 +1264,7 @@ export async function POST(request: Request) {
         const fastFallbacks = [
           "google/gemma-4-31b-it",
           "google/gemma-3-12b-it",
-          "meta/llama-3.3-70b-instruct",
+          "nvidia/nemotron-3.5-lightning-30b-a3b",
         ];
         const candidates = Array.from(
           new Set(

@@ -779,7 +779,7 @@ HOW TO BEHAVE:
           ? "nvidia/nemotron-3.5-lightning-30b-a3b"
           : "google/gemma-4-31b-it";
       const candidates = Array.from(
-        new Set([primaryModel, backupModel, "meta/llama-3.3-70b-instruct"])
+        new Set([primaryModel, backupModel, "google/gemma-4-31b-it", "google/gemma-3-12b-it"])
       ).filter(Boolean);
       const candidateTimeoutMs = 28000;
 

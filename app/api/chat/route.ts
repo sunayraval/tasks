@@ -4770,7 +4770,7 @@ ${serializedBoard || "(No tasks currently on the board)"}${qaSubmissionDirective
           : "google/gemma-4-31b-it";
 
       const candidates = Array.from(
-        new Set([primaryModel, backupModel, "meta/llama-3.3-70b-instruct"])
+        new Set([primaryModel, backupModel, "google/gemma-4-31b-it", "google/gemma-3-12b-it"])
       ).slice(0, 3);
       const candidateTimeoutMs = qaSubmission ? 35000 : 28000;
 
