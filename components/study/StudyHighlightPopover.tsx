@@ -68,6 +68,11 @@ export const StudyHighlightPopover: React.FC<StudyHighlightPopoverProps> = ({
     top: number;
     left: number;
   } | null>(null);
+  const [hoverMarkTooltip, setHoverMarkTooltip] = useState<{
+    id: string;
+    top: number;
+    left: number;
+  } | null>(null);
   const [toolbarPos, setToolbarPos] = useState<{
     top: number;
     left: number;
@@ -91,13 +96,30 @@ export const StudyHighlightPopover: React.FC<StudyHighlightPopoverProps> = ({
 
     if (!highlights || highlights.length === 0) return;
 
-    const COLOR_MARK_CLS: Record<StudyHighlightColor, string> = {
-      yellow:
-        "bg-amber-400/25 text-amber-100 border-b border-amber-300/70 hover:bg-amber-400/35",
-      sky: "bg-sky-400/25 text-sky-100 border-b border-sky-300/70 hover:bg-sky-400/35",
-      emerald:
-        "bg-emerald-400/25 text-emerald-100 border-b border-emerald-300/70 hover:bg-emerald-400/35",
-      rose: "bg-rose-400/25 text-rose-100 border-b border-rose-300/70 hover:bg-rose-400/35",
+    const PASTEL_MARK_STYLES: Record<
+      StudyHighlightColor,
+      { bg: string; color: string; border: string }
+    > = {
+      yellow: {
+        bg: "rgba(254, 240, 138, 0.24)",
+        color: "#fef9c3",
+        border: "rgba(253, 224, 71, 0.55)",
+      },
+      sky: {
+        bg: "rgba(186, 230, 253, 0.24)",
+        color: "#e0f2fe",
+        border: "rgba(125, 211, 252, 0.55)",
+      },
+      emerald: {
+        bg: "rgba(167, 243, 208, 0.24)",
+        color: "#d1fae5",
+        border: "rgba(110, 231, 183, 0.55)",
+      },
+      rose: {
+        bg: "rgba(254, 205, 211, 0.24)",
+        color: "#ffe4e6",
+        border: "rgba(253, 164, 175, 0.55)",
+      },
     };
 
     for (const hl of highlights) {
@@ -132,14 +154,13 @@ export const StudyHighlightPopover: React.FC<StudyHighlightPopoverProps> = ({
         range.setStart(matchNode, idx);
         range.setEnd(matchNode, idx + target.length);
         const mark = document.createElement("mark");
+        const st = PASTEL_MARK_STYLES[hl.color] || PASTEL_MARK_STYLES.yellow;
         mark.setAttribute("data-kite-hl", "1");
         mark.setAttribute("data-hl-id", hl.id);
-        mark.className = `${
-          COLOR_MARK_CLS[hl.color] || COLOR_MARK_CLS.yellow
-        } rounded-sm px-0.5 cursor-pointer transition-colors`;
-        if (hl.annotation?.trim()) {
-          mark.title = `Note: ${hl.annotation.trim()}`;
-        }
+        mark.className = "rounded px-0.5 cursor-pointer transition-opacity hover:opacity-90";
+        mark.style.backgroundColor = st.bg;
+        mark.style.color = st.color;
+        mark.style.borderBottom = `1.5px solid ${st.border}`;
         range.surroundContents(mark);
       } catch {
         // Ignore if quote spans complex nested tags
@@ -150,6 +171,10 @@ export const StudyHighlightPopover: React.FC<StudyHighlightPopoverProps> = ({
   const activeMarkNote = activeMarkPopover
     ? highlights.find((h) => h.id === activeMarkPopover.id) || null
     : null;
+  const hoverMarkNote =
+    hoverMarkTooltip && hoverMarkTooltip.id !== activeMarkPopover?.id
+      ? highlights.find((h) => h.id === hoverMarkTooltip.id) || null
+      : null;
   const [loading, setLoading] = useState(false);
   const [followUpDraft, setFollowUpDraft] = useState("");
   const [resultBox, setResultBox] = useState<{
@@ -390,22 +415,23 @@ export const StudyHighlightPopover: React.FC<StudyHighlightPopoverProps> = ({
             <div className="flex items-center gap-1 px-1.5 py-0.5 border-r border-white/15 mr-0.5">
               {(
                 [
-                  { color: "yellow", cls: "bg-amber-300", label: "Yellow highlight" },
-                  { color: "sky", cls: "bg-sky-400", label: "Blue highlight" },
-                  { color: "emerald", cls: "bg-emerald-400", label: "Green highlight" },
-                  { color: "rose", cls: "bg-rose-400", label: "Rose highlight" },
+                  { color: "yellow", hex: "#fef08a", label: "Pastel Yellow" },
+                  { color: "sky", hex: "#bae6fd", label: "Pastel Blue" },
+                  { color: "emerald", hex: "#a7f3d0", label: "Pastel Mint" },
+                  { color: "rose", hex: "#fecdd3", label: "Pastel Blush" },
                 ] as const
               ).map((c) => (
                 <button
                   key={c.color}
                   type="button"
                   title={`Save ${c.label}`}
+                  style={{ backgroundColor: c.hex }}
                   onClick={() => {
                     onSaveHighlight(selectedText, c.color);
                     setToolbarPos(null);
                     window.getSelection()?.removeAllRanges();
                   }}
-                  className={`h-4 w-4 rounded-full ${c.cls} ring-1 ring-white/30 hover:scale-125 transition-transform`}
+                  className="h-4 w-4 rounded-full ring-1 ring-white/40 hover:scale-125 transition-transform"
                 />
               ))}
             </div>
@@ -566,6 +592,23 @@ export const StudyHighlightPopover: React.FC<StudyHighlightPopoverProps> = ({
         </div>
       )}
 
+      {/* Hover Annotation Preview Tooltip */}
+      {hoverMarkTooltip && hoverMarkNote && (
+        <div
+          style={{
+            top: hoverMarkTooltip.top,
+            left: hoverMarkTooltip.left,
+          }}
+          className="pointer-events-none absolute z-30 max-w-[260px] rounded-xl border border-white/15 bg-[#12151e]/95 backdrop-blur-xl px-3 py-2 shadow-xl text-[11.5px] leading-snug"
+        >
+          {hoverMarkNote.annotation?.trim() ? (
+            <p className="text-white/90">{hoverMarkNote.annotation.trim()}</p>
+          ) : (
+            <p className="text-white/45 italic">Click highlight to add a note…</p>
+          )}
+        </div>
+      )}
+
       {/* Inline Annotation Popover when clicking any highlighted passage in the lesson */}
       {activeMarkPopover && activeMarkNote && (
         <div
@@ -618,6 +661,32 @@ export const StudyHighlightPopover: React.FC<StudyHighlightPopoverProps> = ({
 
       <div
         ref={contentWrapperRef}
+        onMouseOver={(e) => {
+          const target = e.target as HTMLElement | null;
+          const mark = target?.closest('mark[data-kite-hl="1"]') as HTMLElement | null;
+          if (mark) {
+            const hlId = mark.getAttribute("data-hl-id");
+            const container = containerRef.current;
+            if (hlId && container) {
+              const mRect = mark.getBoundingClientRect();
+              const cRect = container.getBoundingClientRect();
+              setHoverMarkTooltip({
+                id: hlId,
+                top: Math.max(4, mRect.top - cRect.top - 42),
+                left: Math.min(
+                  Math.max(8, mRect.left - cRect.left),
+                  Math.max(8, cRect.width - 270)
+                ),
+              });
+            }
+          }
+        }}
+        onMouseOut={(e) => {
+          const target = e.target as HTMLElement | null;
+          if (target?.closest('mark[data-kite-hl="1"]')) {
+            setHoverMarkTooltip(null);
+          }
+        }}
         onClick={(e) => {
           const target = e.target as HTMLElement | null;
           const mark = target?.closest('mark[data-kite-hl="1"]') as HTMLElement | null;

@@ -23,30 +23,30 @@ import { StudyMarkdown } from "@/components/study/StudyMarkdown";
 
 const HIGHLIGHT_STYLES: Record<
   StudyHighlightColor,
-  { border: string; bg: string; dot: string; callout: string }
+  { border: string; bg: string; dotHex: string; callout: string }
 > = {
   yellow: {
-    border: "border-amber-400/35",
-    bg: "bg-amber-400/[0.08]",
-    dot: "bg-amber-300",
+    border: "rgba(253, 224, 71, 0.35)",
+    bg: "rgba(254, 240, 138, 0.09)",
+    dotHex: "#fef08a",
     callout: "quote",
   },
   sky: {
-    border: "border-sky-400/35",
-    bg: "bg-sky-400/[0.08]",
-    dot: "bg-sky-400",
+    border: "rgba(125, 211, 252, 0.35)",
+    bg: "rgba(186, 230, 253, 0.09)",
+    dotHex: "#bae6fd",
     callout: "info",
   },
   emerald: {
-    border: "border-emerald-400/35",
-    bg: "bg-emerald-400/[0.08]",
-    dot: "bg-emerald-400",
+    border: "rgba(110, 231, 183, 0.35)",
+    bg: "rgba(167, 243, 208, 0.09)",
+    dotHex: "#a7f3d0",
     callout: "tip",
   },
   rose: {
-    border: "border-rose-400/35",
-    bg: "bg-rose-400/[0.08]",
-    dot: "bg-rose-400",
+    border: "rgba(253, 164, 175, 0.35)",
+    bg: "rgba(254, 205, 211, 0.09)",
+    dotHex: "#fecdd3",
     callout: "warning",
   },
 };
@@ -417,11 +417,18 @@ export const StudyNotesPanel: React.FC<StudyNotesPanelProps> = ({
               return (
                 <div
                   key={h.id}
-                  className={`rounded-2xl border ${st.border} ${st.bg} p-3 space-y-2`}
+                  style={{
+                    borderColor: st.border,
+                    backgroundColor: st.bg,
+                  }}
+                  className="rounded-2xl border p-3 space-y-2"
                 >
                   <div className="flex items-start justify-between gap-2">
                     <div className="flex items-center gap-1.5 min-w-0">
-                      <span className={`h-2 w-2 rounded-full shrink-0 ${st.dot}`} />
+                      <span
+                        style={{ backgroundColor: st.dotHex }}
+                        className="h-2.5 w-2.5 rounded-full shrink-0"
+                      />
                       <span className="text-[10px] font-semibold uppercase tracking-wider text-white/55 truncate">
                         {h.subtopicTitle || "Lesson Highlight"}
                       </span>
