@@ -46,6 +46,7 @@ import {
   Palette,
   Plus,
   RefreshCw,
+  Search,
   Sliders,
   Sparkles,
   Tags,
@@ -281,7 +282,19 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   onImportCalendarDeadlines,
   onShowToast,
 }) => {
-  const [activeTab, setActiveTab] = useState<SettingsTabId>(initialTab);
+  const toUnifiedTab = (
+    tab: SettingsTabId
+  ): "general" | "ai" | "connections" | "customize" => {
+    if (tab === "view" || tab === "appearance") return "general";
+    if (tab === "ai" || tab === "memory") return "ai";
+    if (tab === "integrations" || tab === "alerts") return "connections";
+    return "customize";
+  };
+
+  const [activeGroup, setActiveGroup] = useState<
+    "general" | "ai" | "connections" | "customize"
+  >(() => toUnifiedTab(initialTab));
+  const [settingsSearch, setSettingsSearch] = useState("");
   const [uploadStatus, setUploadStatus] = useState<string>("");
   const [canvasSyncLoading, setCanvasSyncLoading] = useState(false);
   const [canvasSyncMessage, setCanvasSyncMessage] = useState<string>("");
@@ -368,7 +381,8 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
 
   useEffect(() => {
     if (isOpen && initialTab) {
-      setActiveTab(initialTab);
+      setActiveGroup(toUnifiedTab(initialTab));
+      setSettingsSearch("");
     }
   }, [isOpen, initialTab]);
 
@@ -539,203 +553,199 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
     THEME_OPTIONS.find((t) => t.id === profile.theme)?.colors ||
     THEME_OPTIONS[0].colors;
 
-  const SETTINGS_GROUPS: Array<{
-    group: string;
-    items: Array<{
-      id: SettingsTabId;
-      label: string;
-      shortLabel: string;
-      desc: string;
-      icon: typeof Tags;
-    }>;
+  const UNIFIED_TABS: Array<{
+    id: "general" | "ai" | "connections" | "customize";
+    label: string;
+    shortLabel: string;
+    desc: string;
+    keywords: string;
+    icon: typeof Tags;
   }> = [
     {
-      group: "Look & Feel",
-      items: [
-        {
-          id: "view",
-          label: "Layout & View",
-          shortLabel: "Layout",
-          desc: "Sidebar position, doc view & completed rows",
-          icon: LayoutPanelLeft,
-        },
-        {
-          id: "appearance",
-          label: "Themes & Backdrop",
-          shortLabel: "Themes",
-          desc: "Color palettes, animated scenes & dimming",
-          icon: Palette,
-        },
-      ],
+      id: "general",
+      label: "General & Look",
+      shortLabel: "General",
+      desc: "Layout, sidebar, themes & background",
+      keywords: "layout sidebar view theme color palette background video blur dim completed",
+      icon: Palette,
     },
     {
-      group: "Workspace",
-      items: [
-        {
-          id: "customize",
-          label: "Board & Labels",
-          shortLabel: "Board",
-          desc: "Tags, categories, statuses & column names",
-          icon: Tags,
-        },
-        {
-          id: "integrations",
-          label: "Canvas & Calendars",
-          shortLabel: "Sync",
-          desc: "Canvas LMS feed, Google & Apple Calendar",
-          icon: Calendar,
-        },
-        {
-          id: "alerts",
-          label: "My Alerts & Briefs",
-          shortLabel: "Alerts",
-          desc: "ntfy morning briefs & calendar deadline sync",
-          icon: Bell,
-        },
-      ],
+      id: "ai",
+      label: "AI & Memory",
+      shortLabel: "AI",
+      desc: "Models, API keys, personal rules & memory notes",
+      keywords: "ai model gemini nvidia api key tone coaching cursing rules skills memory context",
+      icon: Bot,
     },
     {
-      group: "Intelligence",
-      items: [
-        {
-          id: "ai",
-          label: "AI & API Keys",
-          shortLabel: "AI",
-          desc: "Model provider, coaching tone & keys",
-          icon: Bot,
-        },
-        {
-          id: "memory",
-          label: "Memory & Context",
-          shortLabel: "Memory",
-          desc: "Persistent life notes & preferences",
-          icon: Brain,
-        },
-      ],
+      id: "connections",
+      label: "Sync & Alerts",
+      shortLabel: "Sync",
+      desc: "Canvas LMS, calendars, desktop widget & ntfy briefs",
+      keywords: "canvas lms grades calendar google apple ics widget token ntfy alerts notifications brief",
+      icon: Calendar,
+    },
+    {
+      id: "customize",
+      label: "Board & Labels",
+      shortLabel: "Board",
+      desc: "Tags, categories, statuses, priorities & headers",
+      keywords: "tags categories types statuses priorities columns sections headers dividers",
+      icon: Tags,
     },
   ];
 
-  const allNavItems = SETTINGS_GROUPS.flatMap((g) => g.items);
+  const SEARCH_SHORTCUTS: Array<{
+    label: string;
+    hint: string;
+    tab: "general" | "ai" | "connections" | "customize";
+    keywords: string;
+  }> = [
+    { label: "Themes & Background", hint: "General & Look", tab: "general", keywords: "theme color palette aurora background video blur dim" },
+    { label: "Sidebar & Layout", hint: "General & Look", tab: "general", keywords: "layout nav sidebar position view mode completed" },
+    { label: "API Keys & Models", hint: "AI & Memory", tab: "ai", keywords: "api key nvidia gemini model provider" },
+    { label: "Personal Agent Rules (skills.md)", hint: "AI & Memory", tab: "ai", keywords: "skills rules prompt preferences behavior" },
+    { label: "AI Tone & Cursing Mode", hint: "AI & Memory", tab: "ai", keywords: "tone personality killer bee naruto cursing" },
+    { label: "Life Context & Memory Notes", hint: "AI & Memory", tab: "ai", keywords: "memory notes context exams classes" },
+    { label: "Canvas LMS & Live Grades", hint: "Sync & Alerts", tab: "connections", keywords: "canvas lms token grades assignments sync" },
+    { label: "Google & Apple Calendar", hint: "Sync & Alerts", tab: "connections", keywords: "calendar google apple ics feed sync" },
+    { label: "Desktop Widget Token", hint: "Sync & Alerts", tab: "connections", keywords: "widget mac desktop token" },
+    { label: "ntfy Daily Briefs & Alerts", hint: "Sync & Alerts", tab: "connections", keywords: "ntfy alerts push notifications brief schedule" },
+    { label: "Tags, Statuses & Priorities", hint: "Board & Labels", tab: "customize", keywords: "tags statuses priorities types categories columns headers" },
+  ];
+
+  const trimmedQuery = settingsSearch.trim().toLowerCase();
+  const matchingShortcuts = trimmedQuery
+    ? SEARCH_SHORTCUTS.filter(
+        (s) =>
+          s.label.toLowerCase().includes(trimmedQuery) ||
+          s.keywords.includes(trimmedQuery)
+      )
+    : [];
+
   const currentTabMeta =
-    allNavItems.find((item) => item.id === activeTab) || allNavItems[0];
+    UNIFIED_TABS.find((item) => item.id === activeGroup) || UNIFIED_TABS[0];
   const CurrentTabIcon = currentTabMeta.icon;
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-2 sm:p-4"
+      className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 backdrop-blur-sm p-2 sm:p-4"
       onClick={onClose}
       onKeyDown={(e) => {
         if (e.key === "Escape") onClose();
       }}
     >
       <div
-        className="relative w-full max-w-5xl h-[92vh] sm:h-[85vh] max-h-[820px] rounded-2xl border theme-panel shadow-2xl flex flex-col md:flex-row overflow-hidden animate-in fade-in zoom-in-95 duration-200"
+        className="relative w-full max-w-4xl h-[90vh] sm:h-[82vh] max-h-[780px] rounded-3xl border border-white/[0.12] bg-[#0e1015]/95 backdrop-blur-2xl shadow-[0_24px_80px_rgba(0,0,0,0.65)] flex flex-col md:flex-row overflow-hidden animate-in fade-in zoom-in-95 duration-150"
         onClick={(e) => e.stopPropagation()}
       >
-        {/* Desktop Left Sidebar Navigation (Claude / Linear Style) */}
-        <aside className="hidden md:flex w-60 shrink-0 flex-col border-r border-white/10 bg-black/35 select-none">
-          <div className="flex items-center gap-2.5 px-4 py-4 border-b border-white/10">
-            <div className="flex h-8 w-8 items-center justify-center rounded-xl bg-primary/15 border border-primary/30 text-primary shrink-0">
-              <Sliders className="w-4 h-4" />
-            </div>
-            <div className="min-w-0">
-              <h2 className="text-sm font-bold text-white leading-tight">
+        {/* Minimalist Apple System Settings Sidebar */}
+        <aside className="hidden md:flex w-52 shrink-0 flex-col border-r border-white/[0.08] bg-white/[0.02] select-none">
+          <div className="px-4 pt-4 pb-3 space-y-3">
+            <div className="flex items-center justify-between">
+              <h2 className="text-[13px] font-semibold tracking-tight text-white/90">
                 Settings
               </h2>
-              <p className="text-[11px] text-white/50 truncate">
-                Workspace preferences
-              </p>
+              <span className="text-[10px] text-white/35">Auto-saved</span>
+            </div>
+
+            {/* Instant Search */}
+            <div className="relative">
+              <Search className="w-3.5 h-3.5 text-white/35 absolute left-2.5 top-1/2 -translate-y-1/2" />
+              <input
+                type="text"
+                value={settingsSearch}
+                onChange={(e) => setSettingsSearch(e.target.value)}
+                placeholder="Search…"
+                className="w-full rounded-xl border border-white/[0.08] bg-white/[0.05] pl-8 pr-2.5 py-1.5 text-[11.5px] text-white placeholder:text-white/35 focus:outline-none focus:border-white/25"
+              />
             </div>
           </div>
 
           <nav
             aria-label="Settings Sections"
-            className="flex-1 overflow-y-auto px-2.5 py-3.5 space-y-5"
+            className="flex-1 overflow-y-auto px-2.5 pb-4 space-y-1"
           >
-            {SETTINGS_GROUPS.map((section) => (
-              <div key={section.group} className="space-y-1">
-                <div className="px-2.5 pb-1 text-[10px] font-semibold uppercase tracking-widest text-white/40">
-                  {section.group}
-                </div>
-                {section.items.map((item) => {
-                  const Icon = item.icon;
-                  const isActive = activeTab === item.id;
-                  return (
-                    <button
-                      key={item.id}
-                      type="button"
-                      onClick={() => setActiveTab(item.id)}
-                      className={`w-full flex items-start gap-2.5 rounded-xl px-2.5 py-2 text-left transition-colors ${
-                        isActive
-                          ? "bg-primary/15 border border-primary/40 text-white"
-                          : "border border-transparent text-white/70 hover:text-white hover:bg-white/[0.06]"
+            {trimmedQuery ? (
+              matchingShortcuts.length === 0 ? (
+                <p className="px-2.5 py-3 text-[11px] text-white/40">
+                  No matching settings.
+                </p>
+              ) : (
+                matchingShortcuts.map((s) => (
+                  <button
+                    key={s.label}
+                    type="button"
+                    onClick={() => {
+                      setActiveGroup(s.tab);
+                      setSettingsSearch("");
+                    }}
+                    className="w-full rounded-xl px-2.5 py-2 text-left hover:bg-white/[0.08] transition-colors"
+                  >
+                    <div className="text-[11.5px] font-medium text-white">
+                      {s.label}
+                    </div>
+                    <div className="text-[10px] text-white/40">{s.hint}</div>
+                  </button>
+                ))
+              )
+            ) : (
+              UNIFIED_TABS.map((item) => {
+                const Icon = item.icon;
+                const isActive = activeGroup === item.id;
+                return (
+                  <button
+                    key={item.id}
+                    type="button"
+                    onClick={() => setActiveGroup(item.id)}
+                    className={`w-full flex items-center gap-2.5 rounded-xl px-3 py-2 text-left text-[12.5px] transition-colors ${
+                      isActive
+                        ? "bg-white/[0.11] text-white font-semibold"
+                        : "text-white/60 hover:text-white hover:bg-white/[0.05] font-medium"
+                    }`}
+                  >
+                    <Icon
+                      className={`w-4 h-4 shrink-0 ${
+                        isActive ? "text-primary" : "text-white/45"
                       }`}
-                    >
-                      <Icon
-                        className={`w-4 h-4 mt-0.5 shrink-0 ${
-                          isActive ? "text-primary" : "text-white/50"
-                        }`}
-                      />
-                      <div className="min-w-0">
-                        <div
-                          className={`text-xs leading-tight ${
-                            isActive ? "font-bold text-white" : "font-medium"
-                          }`}
-                        >
-                          {item.label}
-                        </div>
-                        <div className="text-[10px] text-white/45 truncate mt-0.5">
-                          {item.desc}
-                        </div>
-                      </div>
-                    </button>
-                  );
-                })}
-              </div>
-            ))}
+                    />
+                    <span className="truncate">{item.label}</span>
+                  </button>
+                );
+              })
+            )}
           </nav>
-
-          <div className="border-t border-white/10 px-4 py-3 text-[11px] text-white/45">
-            Changes auto-save &amp; sync
-          </div>
         </aside>
 
         {/* Mobile Header + Clean Compact Pill Strip */}
-        <div className="md:hidden shrink-0 border-b border-white/10 theme-header-bg">
+        <div className="md:hidden shrink-0 border-b border-white/[0.08] bg-white/[0.02]">
           <div className="flex items-center justify-between px-4 py-3">
-            <div className="flex items-center gap-2">
-              <Sliders className="w-4 h-4 text-primary" />
-              <h2 className="text-sm font-bold text-white">Settings</h2>
-            </div>
+            <h2 className="text-sm font-semibold text-white">Settings</h2>
             <button
               type="button"
               onClick={onClose}
-              className="rounded-lg p-1.5 text-white/60 hover:bg-white/10 hover:text-white transition-colors"
+              className="rounded-full p-1.5 text-white/55 hover:bg-white/10 hover:text-white transition-colors"
               aria-label="Close settings"
             >
-              <X className="w-5 h-5" />
+              <X className="w-4 h-4" />
             </button>
           </div>
           <div className="flex items-center gap-1.5 px-3 pb-2.5 overflow-x-auto no-scrollbar">
-            {allNavItems.map((item) => {
+            {UNIFIED_TABS.map((item) => {
               const Icon = item.icon;
-              const isActive = activeTab === item.id;
+              const isActive = activeGroup === item.id;
               return (
                 <button
                   key={item.id}
                   type="button"
-                  onClick={() => setActiveTab(item.id)}
-                  className={`inline-flex items-center gap-1.5 rounded-full px-3 py-1.5 text-xs font-semibold whitespace-nowrap shrink-0 transition-colors ${
+                  onClick={() => setActiveGroup(item.id)}
+                  className={`inline-flex items-center gap-1.5 rounded-full px-3 py-1 text-xs font-medium whitespace-nowrap shrink-0 transition-colors ${
                     isActive
-                      ? "bg-primary/20 text-highlight border border-primary/45"
-                      : "bg-white/[0.05] text-white/65 border border-white/10 hover:text-white"
+                      ? "bg-white/[0.14] text-white"
+                      : "bg-white/[0.04] text-white/55 hover:text-white"
                   }`}
                 >
-                  <Icon
-                    className={`w-3.5 h-3.5 ${
-                      isActive ? "text-primary" : "text-white/50"
-                    }`}
-                  />
+                  <Icon className={`w-3.5 h-3.5 ${isActive ? "text-primary" : "text-white/45"}`} />
                   <span>{item.shortLabel}</span>
                 </button>
               );
@@ -745,15 +755,15 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
 
         {/* Right Content Pane */}
         <div className="flex-1 flex flex-col min-w-0 min-h-0">
-          {/* Desktop Section Header */}
-          <div className="hidden md:flex items-center justify-between border-b border-white/10 px-6 py-4 theme-header-bg shrink-0">
+          {/* Minimalist Desktop Section Header */}
+          <div className="hidden md:flex items-center justify-between border-b border-white/[0.08] px-6 py-3.5 shrink-0">
             <div className="flex items-center gap-2.5 min-w-0">
               <CurrentTabIcon className="w-4 h-4 text-primary shrink-0" />
               <div className="min-w-0">
-                <h3 className="text-sm font-bold text-white leading-tight">
+                <h3 className="text-[13.5px] font-semibold text-white leading-tight">
                   {currentTabMeta.label}
                 </h3>
-                <p className="text-xs text-white/55 truncate">
+                <p className="text-[11px] text-white/45 truncate">
                   {currentTabMeta.desc}
                 </p>
               </div>
@@ -761,17 +771,17 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
             <button
               type="button"
               onClick={onClose}
-              className="rounded-lg p-1.5 text-white/60 hover:bg-white/10 hover:text-white transition-colors shrink-0"
+              className="rounded-full p-1.5 text-white/50 hover:bg-white/10 hover:text-white transition-colors shrink-0"
               aria-label="Close settings"
             >
-              <X className="w-5 h-5" />
+              <X className="w-4 h-4" />
             </button>
           </div>
 
           {/* Tab Content Body */}
-          <div className="flex-1 overflow-y-auto p-4 sm:p-6 space-y-5 sm:space-y-6 text-white">
-          {/* TAB 1: TAGS, TYPES, STATUSES, PRIORITIES & HEADERS */}
-          {activeTab === "customize" && (
+          <div className="flex-1 overflow-y-auto p-5 sm:p-6 space-y-6 text-white">
+          {/* TAB 1: BOARD & LABELS */}
+          {activeGroup === "customize" && (
             <div className="space-y-6">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div>
@@ -1013,7 +1023,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
           )}
 
           {/* TAB 2: APPEARANCE & VIDEO ENGINE */}
-          {activeTab === "appearance" && (
+          {activeGroup === "general" && (
             <div className="space-y-6">
               <div>
                 <h3 className="text-sm font-bold text-white mb-1">
@@ -1316,7 +1326,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
           )}
 
           {/* TAB 3: LAYOUT & TASK DOCUMENT VIEW PREFERENCE */}
-          {activeTab === "view" && (
+          {activeGroup === "general" && (
             <div className="space-y-6">
               {/* Navigation Bar Position (Left Sidebar vs Top Bar) */}
               <div className="space-y-3">
@@ -1522,7 +1532,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
           )}
 
           {/* TAB 4: AI AGENT & API KEY */}
-          {activeTab === "ai" && (
+          {activeGroup === "ai" && (
             <div className="space-y-6">
               {/* 1. Enable / Hide AI Workspace Agent Toggle */}
               <div className="rounded-xl border border-white/15 bg-black/40 p-4 space-y-3">
@@ -2137,7 +2147,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
           )}
 
           {/* TAB 5: LIFE CONTEXT & MEMORY */}
-          {activeTab === "memory" && (
+          {activeGroup === "ai" && (
             <div className="space-y-6">
               {/* Header card */}
               <div className="rounded-xl border border-white/15 bg-white/[0.03] p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
@@ -2380,7 +2390,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
           )}
 
           {/* TAB 6: INTEGRATIONS */}
-          {activeTab === "integrations" && (
+          {activeGroup === "connections" && (
             <div className="space-y-6">
               {/* 0. Direct Canvas REST API (Live Grades, Auto-Complete & Flo Modules) */}
               <div className="rounded-xl border border-primary/25 bg-white/[0.03] p-4 space-y-3.5">
@@ -2926,7 +2936,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
             </div>
           )}
 
-          {activeTab === "alerts" && (
+          {activeGroup === "connections" && (
             <NotificationsView
               profile={profile}
               tasks={tasks}
