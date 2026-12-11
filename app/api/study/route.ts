@@ -933,6 +933,40 @@ function normalizeVisualPayload(
   };
 }
 
+/**
+ * Strips any leaked reasoning tags or AI scratchpad self-talk ("Wait, let me recheck...",
+ * "Actually, ...", "Oops...", "Hmm...") from quiz answer keys, solutions, and explanations.
+ */
+function sanitizeQuizText(raw: unknown, fallback = ""): string {
+  let text = String(raw ?? "")
+    .replace(/<think>[\s\S]*?<\/think>/gi, "")
+    .trim();
+  if (!text) return fallback;
+
+  // Split into sentences while keeping LaTeX intact and drop scratchpad/self-correction sentences
+  const scratchpadStartRe =
+    /^(?:wait\b|hold on\b|oops\b|hmm+\b|uh\b|scratch that\b|actually,\s*(?:let me|wait|no|it'?s|the|I|we)|let(?:'s| me)\s+(?:re-?check|double-?check|re-?calculate|verify|redo|rethink|check that|fix)|my bad\b|sorry,?\s*(?:let me|that'?s|I)|correction:)/i;
+
+  // If a mid-paragraph scratchpad marker appears (e.g. "... Wait, let me recalculate ..."),
+  // trim everything from the scratchpad pivot onward or keep only clean sentences.
+  const sentences = text.split(/(?<=[.!?])\s+(?=[A-Z"$\\])/);
+  const cleanSentences = sentences.filter(
+    (s) => !scratchpadStartRe.test(s.trim())
+  );
+
+  let cleaned = cleanSentences.join(" ").trim();
+  // Also strip inline parenthetical scratchpad notes like "(wait, let me check...)"
+  cleaned = cleaned
+    .replace(
+      /\(\s*(?:wait|actually|let me|let's check|oops|hmm)[^)]*\)/gi,
+      ""
+    )
+    .replace(/\s{2,}/g, " ")
+    .trim();
+
+  return cleaned || fallback;
+}
+
 function normalizeCheckpoint(
   rawCheckpoint: unknown,
   subtopic: StudySubtopic
@@ -954,19 +988,17 @@ function normalizeCheckpoint(
           string,
           unknown
         >;
-        const isCorrect = Boolean(o.isCorrect);
+        const isCorrect = Boolean(o.isCorrect) && !hasCorrect;
         if (isCorrect) hasCorrect = true;
+        const defaultExpl = isCorrect
+          ? `Correct! This directly follows from the formula and worked example for ${subtopic.title}.`
+          : `Not quite—check the step-by-step method in the worked example above.`;
         return {
           id: makeId(`opt-${idx}`),
           label: labels[idx] || String(idx + 1),
-          text: String(o.text || `Option ${labels[idx]}`),
+          text: sanitizeQuizText(o.text, `Option ${labels[idx]}`),
           isCorrect,
-          explanation: String(
-            o.explanation ||
-              (isCorrect
-                ? `Correct! This directly follows from the formula and worked example for ${subtopic.title}.`
-                : `Not quite—check the step-by-step method in the worked example above.`)
-          ),
+          explanation: sanitizeQuizText(o.explanation, defaultExpl),
         };
       });
 
@@ -1323,11 +1355,8 @@ export async function POST(request: Request) {
 
             const data = await res.json();
             const msg = data?.choices?.[0]?.message;
-            const contentText = (
-              msg?.content ||
-              msg?.reasoning_content ||
-              ""
-            ).trim();
+            // NEVER fall back to msg.reasoning_content — that leaks raw AI scratchpad into student-facing text!
+            const contentText = (msg?.content || "").trim();
             if (contentText && contentText.length > 15) {
               return { text: contentText, modelUsed: candidate };
             }
@@ -2189,7 +2218,12 @@ Return ONLY valid JSON:
       const prompt = `Generate ${count} exam-realistic practice problems for this course (mix: "${questionMix}").
 ${buildCourseContext(syl)}${focusNote}
 
-Include a realistic blend of "mcq" and "short_answer" (unless mix specifies otherwise). For EVERY question, provide "stepByStepSolution" (3-4 progressive steps so the student can reveal hints one step at a time) and "finalAnswer". Use $...$ for math.
+Include a realistic blend of "mcq" and "short_answer" (unless mix specifies otherwise). Use $...$ for math.
+
+ACCURACY & NO-SCRATCHPAD RULE (CRITICAL):
+- Solve the problem cleanly in "stepByStepSolution" FIRST and lock in "finalAnswer" BEFORE writing "options".
+- Ensure EXACTLY ONE option matches "finalAnswer" and has "isCorrect": true.
+- NEVER write scratchpad notes, self-talk, or mid-sentence corrections ("Wait...", "Actually...", "Let me recheck...", "Oops...", "Hmm...") in ANY field. Every step and option explanation must be clean, final, student-facing text.
 
 Return ONLY valid JSON:
 {
@@ -2201,14 +2235,14 @@ Return ONLY valid JSON:
       "difficulty": "core" | "exam" | "challenge",
       "question": "Clear, concrete problem statement",
       "hint": "Quick starting nudge",
-      "options": [
-        { "label": "A", "text": "...", "isCorrect": true, "explanation": "..." },
-        { "label": "B", "text": "...", "isCorrect": false, "explanation": "..." },
-        { "label": "C", "text": "...", "isCorrect": false, "explanation": "..." },
-        { "label": "D", "text": "...", "isCorrect": false, "explanation": "..." }
-      ],
       "stepByStepSolution": ["Step 1: ...", "Step 2: ...", "Step 3: ..."],
-      "finalAnswer": "Exact final answer"
+      "finalAnswer": "Exact verified final answer",
+      "options": [
+        { "label": "A", "text": "...", "isCorrect": true, "explanation": "1 crisp final sentence" },
+        { "label": "B", "text": "...", "isCorrect": false, "explanation": "1 crisp final sentence" },
+        { "label": "C", "text": "...", "isCorrect": false, "explanation": "1 crisp final sentence" },
+        { "label": "D", "text": "...", "isCorrect": false, "explanation": "1 crisp final sentence" }
+      ]
     }
   ]
 }`;
@@ -2239,18 +2273,28 @@ Return ONLY valid JSON:
           let hasCorrect = false;
           options = q.options.slice(0, 4).map((oRaw, oIdx) => {
             const o = (oRaw || {}) as Record<string, unknown>;
-            const isCorrect = Boolean(o.isCorrect);
+            const isCorrect = Boolean(o.isCorrect) && !hasCorrect;
             if (isCorrect) hasCorrect = true;
             return {
               id: makeId(`qopt-${idx}-${oIdx}`),
               label: labels[oIdx] || String(oIdx + 1),
-              text: String(o.text || `Option ${labels[oIdx]}`),
+              text: sanitizeQuizText(o.text, `Option ${labels[oIdx]}`),
               isCorrect,
-              explanation: String(o.explanation || ""),
+              explanation: sanitizeQuizText(
+                o.explanation,
+                isCorrect
+                  ? "This matches the verified final answer."
+                  : "Check the step-by-step solution to see where this diverges."
+              ),
             };
           });
           if (!hasCorrect && options.length > 0) options[0].isCorrect = true;
         }
+        const cleanSteps = Array.isArray(q.stepByStepSolution)
+          ? q.stepByStepSolution
+              .map((s) => sanitizeQuizText(s))
+              .filter(Boolean)
+          : [];
         return {
           id: makeId("drill"),
           subtopicId: q.subtopicId ? String(q.subtopicId) : undefined,
@@ -2260,13 +2304,14 @@ Return ONLY valid JSON:
             q.difficulty === "challenge" || q.difficulty === "exam"
               ? q.difficulty
               : "core",
-          question: String(q.question || "Solve the problem."),
-          hint: q.hint ? String(q.hint) : undefined,
+          question: sanitizeQuizText(q.question, "Solve the problem."),
+          hint: q.hint ? sanitizeQuizText(q.hint) || undefined : undefined,
           options,
-          stepByStepSolution: Array.isArray(q.stepByStepSolution)
-            ? q.stepByStepSolution.map(String)
-            : ["Identify the governing formula.", "Substitute values and simplify."],
-          finalAnswer: String(q.finalAnswer || ""),
+          stepByStepSolution:
+            cleanSteps.length > 0
+              ? cleanSteps
+              : ["Identify the governing formula.", "Substitute values and simplify."],
+          finalAnswer: sanitizeQuizText(q.finalAnswer),
         };
       });
       return NextResponse.json({ questions, modelUsed: llmRes.modelUsed });
@@ -2386,11 +2431,12 @@ ${coveredLessons.map((l) => `- [id="${l.id}"] ${l.title}: ${l.description || ""}
 }
 ${spiralContext}
 
-QUESTION MIX & CONCISENESS RULES:
+QUESTION MIX & ACCURACY RULES:
 1. Include ${baseCount} fresh questions on the target lesson(s) AND ${spiralCount} spiral redemption/review question(s) (total ${totalCount}).
 2. Include at least 1 "short_answer" active-recall question and the rest 4-option "mcq" questions.
-3. Keep option "explanation" to 1 crisp sentence and "stepByStepSolution" to 2-3 concise steps. Use $...$ for LaTeX math.
-4. Set each question's "subtopicId" and "subtopicTitle" to the exact lesson ID & title it tests!
+3. SOLVE FIRST, THEN WRITE OPTIONS: Compute "stepByStepSolution" (2-3 clean steps) and lock in "finalAnswer" BEFORE writing "options". Make sure EXACTLY ONE option matches "finalAnswer" with "isCorrect": true (vary which letter A/B/C/D is correct).
+4. NO SCRATCHPAD RULE: NEVER output internal thinking, scratchpad notes, or mid-sentence self-corrections ("Wait...", "Actually...", "Let me recheck...", "Oops...", "Hmm...") in ANY field. Every "explanation" must be 1 crisp, final sentence using $...$ for math.
+5. Set each question's "subtopicId" and "subtopicTitle" to the exact lesson ID & title it tests!
 
 Return ONLY valid JSON:
 {
@@ -2405,14 +2451,14 @@ Return ONLY valid JSON:
       "isSpiralRedemption": false,
       "linkedMistakeId": "",
       "redemptionConcept": "",
-      "options": [
-        { "label": "A", "text": "...", "isCorrect": true, "explanation": "..." },
-        { "label": "B", "text": "...", "isCorrect": false, "explanation": "..." },
-        { "label": "C", "text": "...", "isCorrect": false, "explanation": "..." },
-        { "label": "D", "text": "...", "isCorrect": false, "explanation": "..." }
-      ],
       "stepByStepSolution": ["Step 1: ...", "Step 2: ..."],
-      "finalAnswer": "Exact final answer"
+      "finalAnswer": "Exact verified final answer",
+      "options": [
+        { "label": "A", "text": "...", "isCorrect": false, "explanation": "1 crisp final sentence" },
+        { "label": "B", "text": "...", "isCorrect": true, "explanation": "1 crisp final sentence" },
+        { "label": "C", "text": "...", "isCorrect": false, "explanation": "1 crisp final sentence" },
+        { "label": "D", "text": "...", "isCorrect": false, "explanation": "1 crisp final sentence" }
+      ]
     }
   ]
 }`;
@@ -2447,14 +2493,19 @@ Return ONLY valid JSON:
             let hasCorrect = false;
             options = q.options.slice(0, 4).map((oRaw, oIdx) => {
               const o = (oRaw || {}) as Record<string, unknown>;
-              const isCorrect = Boolean(o.isCorrect);
+              const isCorrect = Boolean(o.isCorrect) && !hasCorrect;
               if (isCorrect) hasCorrect = true;
               return {
                 id: makeId(`aqopt-${idx}-${oIdx}`),
                 label: labels[oIdx] || String(oIdx + 1),
-                text: String(o.text || `Option ${labels[oIdx]}`),
+                text: sanitizeQuizText(o.text, `Option ${labels[oIdx]}`),
                 isCorrect,
-                explanation: String(o.explanation || ""),
+                explanation: sanitizeQuizText(
+                  o.explanation,
+                  isCorrect
+                    ? "This matches the verified final answer."
+                    : "Review the step-by-step solution to see where this diverges."
+                ),
               };
             });
             if (!hasCorrect && options.length > 0) options[0].isCorrect = true;
@@ -2468,6 +2519,11 @@ Return ONLY valid JSON:
             : undefined;
           const isSpiral =
             Boolean(q.isSpiralRedemption) || Boolean(linkedMistakeId);
+          const cleanSteps = Array.isArray(q.stepByStepSolution)
+            ? q.stepByStepSolution
+                .map((s) => sanitizeQuizText(s))
+                .filter(Boolean)
+            : [];
 
           return {
             id: makeId("aq"),
@@ -2480,13 +2536,14 @@ Return ONLY valid JSON:
               q.difficulty === "synthesis" || q.difficulty === "exam"
                 ? q.difficulty
                 : "core",
-            question: String(q.question || "Solve the problem."),
-            hint: q.hint ? String(q.hint) : undefined,
+            question: sanitizeQuizText(q.question, "Solve the problem."),
+            hint: q.hint ? sanitizeQuizText(q.hint) || undefined : undefined,
             options,
-            stepByStepSolution: Array.isArray(q.stepByStepSolution)
-              ? q.stepByStepSolution.map(String)
-              : ["Identify the governing principle.", "Apply step-by-step and check units."],
-            finalAnswer: String(q.finalAnswer || ""),
+            stepByStepSolution:
+              cleanSteps.length > 0
+                ? cleanSteps
+                : ["Identify the governing principle.", "Apply step-by-step and check units."],
+            finalAnswer: sanitizeQuizText(q.finalAnswer),
             isSpiralRedemption: isSpiral,
             linkedMistakeId: linkedMistakeId || undefined,
             redemptionConcept: q.redemptionConcept
