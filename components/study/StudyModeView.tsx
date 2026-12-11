@@ -1377,8 +1377,13 @@ export const StudyModeView: React.FC<StudyModeViewProps> = ({
           expectedNextStep: workedSteps[revealedWorkedSteps] || null,
           aiProvider: activeProvider,
           nvidiaModel: activeNvidiaModel,
-          geminiTier,
-          apiKey: effectiveApiKey,
+          geminiModel: geminiTier,
+          workspaceConfig: {
+            ...workspaceConfig,
+            aiProvider: activeProvider,
+            nvidiaModel: activeNvidiaModel,
+          },
+          customApiKey: effectiveApiKey,
         }),
       });
       const data = await res.json();

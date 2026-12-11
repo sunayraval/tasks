@@ -1140,7 +1140,13 @@ export async function POST(request: Request) {
         sizeBytes: Number(a.sizeBytes || 0),
       }));
 
-    const customApiKey: string = (body.customApiKey || "").trim();
+    const customApiKey: string = (
+      body.customApiKey ||
+      body.apiKey ||
+      request.headers.get("x-nvidia-api-key") ||
+      request.headers.get("x-gemini-api-key") ||
+      ""
+    ).trim();
     const rawExplicitProvider: string | undefined =
       body.aiProvider || body.workspaceConfig?.aiProvider;
     const requestedNvidiaModel: string = resolveValidNvidiaModel(
@@ -1267,12 +1273,8 @@ export async function POST(request: Request) {
           "nvidia/nemotron-3.5-lightning-30b-a3b",
         ];
         const candidates = Array.from(
-          new Set(
-            options?.fastJson
-              ? [...fastFallbacks, requestedNvidiaModel]
-              : [requestedNvidiaModel, ...fastFallbacks]
-          )
-        ).slice(0, 3);
+          new Set([requestedNvidiaModel, ...fastFallbacks])
+        ).slice(0, 4);
 
         for (const candidate of candidates) {
           const isReasoningModel =
@@ -1344,11 +1346,11 @@ export async function POST(request: Request) {
         const candidates = Array.from(
           new Set(
             options?.fastJson && requestedGeminiModel !== "gemini-2.5-pro"
-              ? ["gemini-3.5-flash-lite", "gemini-2.5-flash"]
+              ? [requestedGeminiModel, "gemini-2.5-flash", "gemini-3.5-flash-lite"]
               : [
                   requestedGeminiModel,
-                  "gemini-3.5-flash-lite",
                   "gemini-2.5-flash",
+                  "gemini-3.5-flash-lite",
                 ]
           )
         );
@@ -3064,8 +3066,8 @@ Return STRICT JSON:
       const res = await runModelPrompt(
         "You are a warm, sharp math/STEM tutor who checks one step at a time without spoiling the full solution. Return valid JSON only.",
         prompt,
-        500,
-        14000,
+        800,
+        22000,
         { jsonMode: true, fastJson: true }
       );
 
@@ -3081,11 +3083,18 @@ Return STRICT JSON:
         feedback?: string;
       }>(res.text);
 
+      const plainFallback = res.text
+        .replace(/<think>[\s\S]*?<\/think>/gi, "")
+        .replace(/^```(?:json)?\s*|\s*```$/gi, "")
+        .trim();
+
       return NextResponse.json({
         status: parsed?.status === "correct" ? "correct" : "nudge",
         feedback:
           parsed?.feedback ||
-          "Good effort! Double-check your algebra on this step and compare with the previous line.",
+          (plainFallback && !plainFallback.startsWith("{")
+            ? plainFallback
+            : "Good effort! Double-check your algebra on this step and compare with the previous line."),
         modelUsed: res.modelUsed,
       });
     }
@@ -3538,10 +3547,18 @@ Output your response using these exact section tags (do NOT wrap the whole respo
 
 {{IMAGE: short specific Wikimedia Commons diagram query for the core concept | Crisp 1-line caption of what to notice}}
 
+<RECALL>
+{"question": "Quick 1-tap active recall question directly testing Micro-Segment 1 (use $...$ for math)", "options": ["Plausible choice A", "Plausible choice B", "Plausible choice C"], "correctIndex": 1, "hint": "Short 1-line nudge", "explanation": "Crisp 1-sentence reason why the right answer works."}
+</RECALL>
+
 ### 2. The Picture & Formal Rule
 (Visual/geometric intuition + exact LaTeX notation $...$ / $$...$$ mapped directly back to the tiny example)
 
 {{IMAGE: second specific Wikimedia Commons diagram query for a key mechanism or stage | Crisp 1-line caption}}
+
+<RECALL>
+{"question": "Quick active recall check directly testing Micro-Segment 2's formula or visual intuition", "options": ["Choice A", "Choice B", "Choice C"], "correctIndex": 2, "hint": "Short 1-line nudge", "explanation": "Crisp 1-sentence explanation."}
+</RECALL>
 
 ### 3. Step-by-Step Recipe & Worked Example
 1. **Step 1:** ...
@@ -3549,7 +3566,13 @@ Output your response using these exact section tags (do NOT wrap the whole respo
 3. **Step 3:** ...
 
 **Worked Example:** ... (Show problem, step-by-step work, and final answer)
+
+<RECALL>
+{"question": "Quick active recall check applying Micro-Segment 3's recipe to a tiny twist", "options": ["Choice A", "Choice B", "Choice C"], "correctIndex": 0, "hint": "Short 1-line nudge", "explanation": "Crisp 1-sentence explanation."}
+</RECALL>
 </LESSON>
+
+ACTIVE RECALL RULE: You MUST include a <RECALL>...</RECALL> mini-question right after EACH micro-segment (3 total inside <LESSON>). Vary "correctIndex" across 0, 1, and 2 so the answer is not always A. Keep each <RECALL> compact valid JSON on 1 line.
 
 <WORKED_STEPS>
 [

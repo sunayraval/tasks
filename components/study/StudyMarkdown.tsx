@@ -4,6 +4,10 @@ import React from "react";
 import katex from "katex";
 import { StudyCommonsDiagramCard } from "@/components/study/StudyCommonsDiagramCard";
 import {
+  StudyMiniRecallCard,
+  parseMiniRecallJson,
+} from "@/components/study/StudyMiniRecallCard";
+import {
   UniversalBlockRenderer,
   parseUniversalBlock,
 } from "@/components/blocks/UniversalBlockRenderer";
@@ -371,6 +375,46 @@ export const StudyMarkdown: React.FC<StudyMarkdownProps> = ({
         />
       );
       idx++;
+      continue;
+    }
+
+    // Inline Active Recall Mini-Check: <RECALL>{...}</RECALL> or :::recall ... :::
+    if (/^<RECALL>/i.test(trimmed) || /^:::recall\b/i.test(trimmed)) {
+      const isFence = /^:::recall\b/i.test(trimmed);
+      const closeRe = isFence ? /^:::\s*$/ : /<\/RECALL>/i;
+      const afterOpen = isFence
+        ? trimmed.replace(/^:::recall\b/i, "")
+        : trimmed.replace(/^<RECALL>/i, "");
+      const bodyLines: string[] = [];
+
+      if (!isFence && /<\/RECALL>/i.test(afterOpen)) {
+        bodyLines.push(afterOpen.replace(/<\/RECALL>[\s\S]*$/i, ""));
+        idx++;
+      } else {
+        if (afterOpen.trim()) bodyLines.push(afterOpen);
+        idx++;
+        while (idx < lines.length && !closeRe.test(lines[idx].trim())) {
+          bodyLines.push(lines[idx]);
+          idx++;
+        }
+        if (idx < lines.length) {
+          if (!isFence) {
+            bodyLines.push(lines[idx].replace(/<\/RECALL>[\s\S]*$/i, ""));
+          }
+          idx++;
+        }
+      }
+
+      const parsedRecall = parseMiniRecallJson(bodyLines.join("\n"));
+      if (parsedRecall) {
+        blocks.push(
+          <StudyMiniRecallCard
+            key={`recall-${idx}`}
+            payload={parsedRecall}
+            renderInline={renderStudyInline}
+          />
+        );
+      }
       continue;
     }
 
