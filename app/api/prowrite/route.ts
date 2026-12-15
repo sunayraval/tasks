@@ -78,6 +78,131 @@ function extractJsonObject<T = Record<string, unknown>>(rawText: string): T | nu
   }
 }
 
+function extractBalancedArray(source: string, keyName: string): string | null {
+  const keyRe = new RegExp(`"${keyName}"\\s*:\\s*\\[`, "i");
+  const m = keyRe.exec(source);
+  if (!m) return null;
+  const startIdx = source.indexOf("[", m.index);
+  if (startIdx === -1) return null;
+
+  let depth = 0;
+  let inStr = false;
+  for (let i = startIdx; i < source.length; i++) {
+    const ch = source[i];
+    if (ch === '"' && (i === 0 || source[i - 1] !== "\\")) {
+      inStr = !inStr;
+      continue;
+    }
+    if (inStr) continue;
+    if (ch === "[") depth++;
+    else if (ch === "]") {
+      depth--;
+      if (depth === 0) return source.slice(startIdx, i + 1);
+    }
+  }
+  return null;
+}
+
+/**
+ * Resilient parser for ProWrite Coach JSON responses.
+ * Handles unescaped double quotes inside `"reply"` (e.g. `a quiet "you've got this"`)
+ * by salvaging `reply`, `operations`, and `quickReplies` independently when strict JSON.parse fails.
+ */
+function parseCoachPayload(rawText: string): {
+  reply: string;
+  operations: ProWriteAgentOperation[];
+  quickReplies: string[];
+} {
+  const direct = extractJsonObject<{
+    reply?: string;
+    operations?: ProWriteAgentOperation[];
+    quickReplies?: string[];
+  }>(rawText);
+
+  if (direct && (direct.reply || Array.isArray(direct.operations))) {
+    return {
+      reply: String(direct.reply || "").trim(),
+      operations: Array.isArray(direct.operations) ? direct.operations : [],
+      quickReplies: Array.isArray(direct.quickReplies)
+        ? direct.quickReplies.map((q) => String(q).trim()).filter(Boolean).slice(0, 3)
+        : [],
+    };
+  }
+
+  const cleaned = rawText
+    .replace(/<think>[\s\S]*?<\/think>/gi, "")
+    .replace(/^```(?:json)?\s*|\s*```$/gi, "")
+    .trim();
+
+  // 1. Salvage "reply" even if it contains unescaped inner quotes
+  let salvagedReply = "";
+  const replyMatch =
+    /"reply"\s*:\s*"([\s\S]*?)"\s*(?:,\s*"(?:operations|quickReplies)"|\s*\})/i.exec(
+      cleaned
+    );
+  if (replyMatch && replyMatch[1]) {
+    salvagedReply = replyMatch[1]
+      .replace(/\\n/g, "\n")
+      .replace(/\\t/g, "\t")
+      .replace(/\\"/g, '"')
+      .trim();
+  }
+
+  // 2. Salvage "operations" array (whole array first, then per-object fallback)
+  let salvagedOps: ProWriteAgentOperation[] = [];
+  const opsRaw = extractBalancedArray(cleaned, "operations");
+  if (opsRaw) {
+    try {
+      const arr = JSON.parse(repairJson(opsRaw));
+      if (Array.isArray(arr)) salvagedOps = arr;
+    } catch {
+      const objMatches = opsRaw.match(/\{[^{}]*\}/g) || [];
+      for (const objStr of objMatches) {
+        try {
+          const parsedObj = JSON.parse(repairJson(objStr));
+          if (parsedObj && typeof parsedObj === "object" && "op" in parsedObj) {
+            salvagedOps.push(parsedObj as ProWriteAgentOperation);
+          }
+        } catch {
+          // skip malformed op
+        }
+      }
+    }
+  }
+
+  // 3. Salvage "quickReplies" array
+  let salvagedQuick: string[] = [];
+  const qrRaw = extractBalancedArray(cleaned, "quickReplies");
+  if (qrRaw) {
+    try {
+      const arr = JSON.parse(repairJson(qrRaw));
+      if (Array.isArray(arr)) {
+        salvagedQuick = arr
+          .map((q) => String(q).trim())
+          .filter(Boolean)
+          .slice(0, 3);
+      }
+    } catch {
+      // ignore
+    }
+  }
+
+  // Never dump raw JSON into the UI if we salvaged operations or detected a JSON envelope
+  const finalReply =
+    salvagedReply ||
+    (salvagedOps.length > 0
+      ? "I've updated your ProWrite canvas — take a look on the left and let me know which direction feels most like you!"
+      : !cleaned.startsWith("{")
+      ? cleaned
+      : "I've updated your workspace — tell me which direction you want to take next!");
+
+  return {
+    reply: finalReply,
+    operations: salvagedOps,
+    quickReplies: salvagedQuick,
+  };
+}
+
 export async function POST(request: Request) {
   try {
     const body = await request.json();
@@ -575,7 +700,7 @@ AVAILABLE CANVAS OPERATIONS (include in "operations" array whenever updating the
 - {"op": "set_section_feedback", "sectionId": "exact id", "feedback": "1-2 sentence pinned coaching note for this section"}
 - {"op": "advance_stage", "stage": "ideation"|"outline"|"drafting"|"revising"|"final"} (ONLY advance stage when the user explicitly asks to move on, e.g. "build the outline" or "let's start drafting", or when transitioning from initial setup into ideation!)
 
-OUTPUT FORMAT (STRICT VALID JSON ONLY — NO MARKDOWN FENCES OUTSIDE JSON, NO SCRATCHPAD THOUGHTS):
+OUTPUT FORMAT (STRICT VALID JSON ONLY — NO MARKDOWN FENCES OUTSIDE JSON, NO SCRATCHPAD THOUGHTS; use single quotes '...' inside text values instead of unescaped double quotes):
 {
   "reply": "Concise, warm, sharp Markdown coaching response (max 160 words unless giving detailed line-level revision notes).",
   "operations": [ ... ],
@@ -637,30 +762,12 @@ WRITER'S MESSAGE:
       );
     }
 
-    const parsed = extractJsonObject<{
-      reply?: string;
-      operations?: ProWriteAgentOperation[];
-      quickReplies?: string[];
-    }>(llmRes.text);
-
-    const cleanReply =
-      (parsed?.reply || "").trim() ||
-      llmRes.text
-        .replace(/<think>[\s\S]*?<\/think>/gi, "")
-        .replace(/^```(?:json)?\s*|\s*```$/gi, "")
-        .trim();
-
-    const operations = Array.isArray(parsed?.operations)
-      ? parsed!.operations!
-      : [];
-    const quickReplies = Array.isArray(parsed?.quickReplies)
-      ? parsed!.quickReplies!.map((q) => String(q).trim()).filter(Boolean).slice(0, 3)
-      : [];
+    const parsed = parseCoachPayload(llmRes.text);
 
     return NextResponse.json({
-      reply: cleanReply,
-      operations,
-      quickReplies,
+      reply: parsed.reply,
+      operations: parsed.operations,
+      quickReplies: parsed.quickReplies,
       modelUsed: llmRes.modelUsed,
     });
   } catch (err) {
