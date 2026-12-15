@@ -30,6 +30,7 @@ export type StudyLanguageStyle =
 
 export type StudyWorkspaceMode =
   | "learn"
+  | "chat"
   | "cram"
   | "flashcards"
   | "drill"
@@ -388,11 +389,36 @@ export interface SavedStudyCourse {
   updatedAt: string;
 }
 
+export interface StudyChatMessage {
+  id: string;
+  role: "user" | "assistant";
+  content: string;
+  timestamp: string;
+  topicPivot?: string;
+  toolMode?: "auto" | "recall" | "visual" | "socratic" | "practice";
+  modelUsed?: string;
+  contextSavedPct?: number;
+}
+
+export interface SavedStudyChat {
+  id: string;
+  title: string;
+  pinned?: boolean;
+  linkedCourseId?: string | null;
+  linkedCourseTitle?: string | null;
+  messages: StudyChatMessage[];
+  rollingSummary?: string;
+  summarizedUpToIdx?: number;
+  createdAt: string;
+  updatedAt: string;
+}
+
 export interface StudySessionState {
   syllabus: StudySyllabus | null;
   turns: StudyLessonTurn[];
   sessionStarted: boolean;
   savedCourses?: SavedStudyCourse[];
+  savedChats?: SavedStudyChat[];
   updatedAt: string;
 }
 

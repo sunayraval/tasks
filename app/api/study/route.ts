@@ -1139,6 +1139,8 @@ export async function POST(request: Request) {
       | "highlight_action"
       | "check_worked_step"
       | "solver_turn"
+      | "study_chat"
+      | "compact_study_chat"
       | "generate_audio_brief" = body.mode || "tutor_turn";
 
     const rawAttachments: StudyAttachment[] = Array.isArray(body.attachments)
@@ -3153,6 +3155,211 @@ Return STRICT JSON:
             ? plainFallback
             : "Good effort! Double-check your algebra on this step and compare with the previous line."),
         modelUsed: res.modelUsed,
+      });
+    }
+
+    // =========================================================================
+    // MODE: COMPACT STUDY CHAT MEMORY (Rolling Summary for Token & Context Saving)
+    // =========================================================================
+    if (mode === "compact_study_chat") {
+      const existingSummary = String(body.existingSummary || "").trim().slice(0, 1000);
+      const messagesToCompact = Array.isArray(body.messages)
+        ? (body.messages as Array<{ role?: string; content?: string }>).slice(0, 16)
+        : [];
+
+      if (messagesToCompact.length === 0) {
+        return NextResponse.json({ summary: existingSummary });
+      }
+
+      const transcript = messagesToCompact
+        .map(
+          (m) =>
+            `${m.role === "user" ? "Student" : "Tutor"}: ${String(
+              m.content || ""
+            )
+              .replace(/<RECALL>[\s\S]*?<\/RECALL>/gi, "[Recall check]")
+              .replace(/\{\{\s*IMAGE:[^}]+\}\}/gi, "[Diagram]")
+              .slice(0, 700)}`
+        )
+        .join("\n");
+
+      const prompt = `Compress this study chat history into an ultra-compact rolling memory (max 140 words) so future turns stay accurate without wasting tokens.
+${existingSummary ? `PREVIOUS MEMORY:\n${existingSummary}\n\n` : ""}NEW TURNS TO FOLD IN:
+${transcript}
+
+Keep ONLY:
+- Topics & concepts covered (and any topic switches)
+- Key formulas/rules established
+- Student's questions, misconceptions, or weak spots
+- Current goal/focus
+
+Return ONLY valid JSON:
+{ "summary": "- bullet 1\n- bullet 2\n...", "title": "Optional 3-5 word chat title" }`;
+
+      const res = await runModelPrompt(
+        "You compress study conversations into dense, lossless bullet memories. Return valid JSON only.",
+        prompt,
+        360,
+        15000,
+        { jsonMode: true, fastJson: true }
+      );
+
+      if (!res) {
+        return NextResponse.json(
+          { error: lastModelError || "Could not compact memory." },
+          { status: 504 }
+        );
+      }
+
+      const parsed = extractJsonObject<{ summary?: string; title?: string }>(
+        res.text
+      );
+      return NextResponse.json({
+        summary: String(parsed?.summary || existingSummary).trim().slice(0, 1000),
+        title: parsed?.title ? String(parsed.title).trim().slice(0, 60) : undefined,
+        modelUsed: res.modelUsed,
+      });
+    }
+
+    // =========================================================================
+    // MODE: FLO STUDY CHAT (Gemini-style Fluid Chat + Embedded Study Tools)
+    // =========================================================================
+    if (mode === "study_chat") {
+      const userMessage = String(body.message || "").trim();
+      const recentMessages = Array.isArray(body.recentMessages)
+        ? (body.recentMessages as Array<{ role?: string; content?: string }>).slice(-6)
+        : [];
+      const rollingSummary = String(body.rollingSummary || "").trim().slice(0, 950);
+      const courseContext = String(body.courseContext || "").trim().slice(0, 600);
+      const toolMode = String(body.toolMode || "auto");
+      const wantStream = body.stream !== false;
+
+      if (!userMessage && binaryAttachments.length === 0) {
+        return NextResponse.json(
+          { error: "Enter a message or attach a file first." },
+          { status: 400 }
+        );
+      }
+
+      const toolDirective =
+        toolMode === "recall"
+          ? "\nTOOL MODE: End your explanation with 1–2 interactive <RECALL> active-recall mini-checks testing what you just taught."
+          : toolMode === "visual"
+          ? "\nTOOL MODE: Include 1–2 crisp {{IMAGE: specific Wikimedia Commons diagram query | 1-line caption}} visuals right where they clarify the concept."
+          : toolMode === "socratic"
+          ? "\nTOOL MODE: Be strictly Socratic — guide ONE step at a time, ask a probing question, and NEVER spoil the final answer unless explicitly asked."
+          : toolMode === "practice"
+          ? "\nTOOL MODE: Give a fresh, exam-realistic practice problem with a 1-line hint, followed by an interactive <RECALL> check so the student can test themselves immediately."
+          : "";
+
+      const systemPrompt = `You are Kite Flo — an elite, crystal-clear personal study tutor (Gemini-grade clarity, zero fluff).
+You can move fluidly between ANY topics or subjects the student brings up.
+
+EMBEDDED STUDY CAPABILITIES (use naturally when helpful):
+- Math/Science: Always use clean LaTeX ($...$ inline, $$...$$ block).
+- Visuals: When a diagram genuinely helps, embed:
+  {{IMAGE: specific Wikimedia Commons search query | crisp 1-line caption}}
+- Interactive Active Recall: When quizzing or reinforcing a concept, embed:
+  <RECALL>{"question":"...","options":["A","B","C"],"correctIndex":1,"hint":"...","explanation":"1 crisp sentence"}</RECALL>
+  (Vary correctIndex across 0, 1, 2; keep valid single-line JSON; NEVER leak scratchpad thoughts.)
+- Style: Lead with intuition + a tiny concrete example before formalism. Keep answers crisp, high-signal, and directly useful.`;
+
+      const historyText = recentMessages
+        .map(
+          (m) =>
+            `${m.role === "user" ? "Student" : "Flo"}: ${String(m.content || "")
+              .replace(/<RECALL>[\s\S]*?<\/RECALL>/gi, "[Interactive Recall Check]")
+              .slice(0, 1800)}`
+        )
+        .join("\n\n");
+
+      const fullUserPrompt = `${courseContext ? `ACTIVE COURSE CONTEXT:\n${courseContext}\n\n` : ""}${
+        rollingSummary ? `COMPRESSED EARLIER MEMORY:\n${rollingSummary}\n\n` : ""
+      }${historyText ? `RECENT CONVERSATION:\n${historyText}\n\n` : ""}${
+        attachmentTextContext ? `ATTACHED NOTES:\n${attachmentTextContext.slice(0, 5000)}\n\n` : ""
+      }STUDENT:\n${userMessage || "Analyze the attached material and help me understand it."}${toolDirective}`;
+
+      if (wantStream) {
+        const encoder = new TextEncoder();
+        const stream = new ReadableStream({
+          async start(controller) {
+            const emit = (obj: Record<string, unknown>) => {
+              controller.enqueue(encoder.encode(JSON.stringify(obj) + "\n"));
+            };
+            try {
+              const res = await streamModelPrompt(
+                systemPrompt,
+                fullUserPrompt,
+                2800,
+                (delta) => emit({ type: "delta", text: delta })
+              );
+
+              if (!res) {
+                const fallbackRes = await runModelPrompt(
+                  systemPrompt,
+                  fullUserPrompt,
+                  2600,
+                  28000,
+                  { useAttachments: true }
+                );
+                if (!fallbackRes) {
+                  emit({
+                    type: "error",
+                    error:
+                      lastModelError ||
+                      "Could not reach AI model. Check your API key or try another model.",
+                  });
+                } else {
+                  emit({ type: "delta", text: fallbackRes.text });
+                  emit({
+                    type: "done",
+                    content: fallbackRes.text,
+                    modelUsed: fallbackRes.modelUsed,
+                  });
+                }
+              } else {
+                emit({
+                  type: "done",
+                  content: res.text,
+                  modelUsed: res.modelUsed,
+                });
+              }
+            } catch (err) {
+              emit({
+                type: "error",
+                error:
+                  err instanceof Error ? err.message : "Study chat stream failed.",
+              });
+            } finally {
+              controller.close();
+            }
+          },
+        });
+
+        return new Response(stream, {
+          headers: {
+            "Content-Type": "application/x-ndjson; charset=utf-8",
+            "Cache-Control": "no-cache, no-transform",
+          },
+        });
+      }
+
+      const nonStreamRes = await runModelPrompt(
+        systemPrompt,
+        fullUserPrompt,
+        2600,
+        28000,
+        { useAttachments: true }
+      );
+      if (!nonStreamRes) {
+        return NextResponse.json(
+          { error: lastModelError || "Study chat request failed." },
+          { status: 504 }
+        );
+      }
+      return NextResponse.json({
+        content: nonStreamRes.text,
+        modelUsed: nonStreamRes.modelUsed,
       });
     }
 

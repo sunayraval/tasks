@@ -57,6 +57,7 @@ import { StudyVoiceQuizView } from "@/components/study/StudyVoiceQuizView";
 import { StudyDiagnosticCard } from "@/components/study/StudyDiagnosticCard";
 import { StudyHighlightPopover } from "@/components/study/StudyHighlightPopover";
 import { StudyProblemSolverView } from "@/components/study/StudyProblemSolverView";
+import { StudyChatView } from "@/components/study/StudyChatView";
 import { StudyMockExamView } from "@/components/study/StudyMockExamView";
 import { StudyMistakeNotebookView } from "@/components/study/StudyMistakeNotebookView";
 import {
@@ -88,6 +89,7 @@ import {
   ChevronLeft,
   ChevronRight,
   Menu,
+  MessageSquare,
   Mic,
   RotateCcw,
   RotateCw,
@@ -192,7 +194,7 @@ export const StudyModeView: React.FC<StudyModeViewProps> = ({
   onShowToast,
 }) => {
   const [floSubView, setFloSubView] = useState<"home" | "lesson">("home");
-  const [homeSection, setHomeSection] = useState<"courses" | "solver">(
+  const [homeSection, setHomeSection] = useState<"courses" | "chat" | "solver">(
     "courses"
   );
   const [workspaceMode, setWorkspaceMode] =
@@ -2101,7 +2103,11 @@ export const StudyModeView: React.FC<StudyModeViewProps> = ({
           VIEW 1: MINIMALIST "What do you want to learn?" HOME VIEW
          ===================================================================== */}
       {floSubView === "home" || !syllabus ? (
-        <div className="mx-auto max-w-3xl space-y-10">
+        <div
+          className={`mx-auto space-y-8 ${
+            homeSection === "chat" ? "max-w-6xl" : "max-w-3xl"
+          }`}
+        >
           {/* Quiet Top Bar: Mode Switcher + Subtle Utilities */}
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div className="inline-flex items-center gap-1 rounded-xl bg-white/[0.03] p-1 border border-white/[0.06]">
@@ -2115,6 +2121,18 @@ export const StudyModeView: React.FC<StudyModeViewProps> = ({
                 }`}
               >
                 Learn
+              </button>
+              <button
+                type="button"
+                onClick={() => setHomeSection("chat")}
+                className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1 text-xs font-medium transition-colors ${
+                  homeSection === "chat"
+                    ? "bg-white/[0.10] text-white"
+                    : "text-white/50 hover:text-white/85"
+                }`}
+              >
+                <MessageSquare className="w-3 h-3" />
+                <span>Study Chat</span>
               </button>
               <button
                 type="button"
@@ -2145,7 +2163,17 @@ export const StudyModeView: React.FC<StudyModeViewProps> = ({
             </div>
           </div>
 
-          {homeSection === "solver" ? (
+          {homeSection === "chat" ? (
+            <StudyChatView
+              activeSyllabus={syllabus}
+              aiProvider={activeProvider}
+              nvidiaModel={activeNvidiaModel}
+              geminiTier={geminiTier}
+              workspaceConfig={workspaceConfig}
+              effectiveApiKey={effectiveApiKey}
+              onShowToast={onShowToast}
+            />
+          ) : homeSection === "solver" ? (
             <StudyProblemSolverView
               aiProvider={activeProvider}
               nvidiaModel={activeNvidiaModel}
@@ -2774,6 +2802,7 @@ export const StudyModeView: React.FC<StudyModeViewProps> = ({
             {(
               [
                 { id: "learn", label: "Learn", icon: BookOpen },
+                { id: "chat", label: "Study Chat", icon: MessageSquare },
                 { id: "cram", label: "Cram Sheet", icon: FileText },
                 {
                   id: "flashcards",
@@ -3193,7 +3222,37 @@ export const StudyModeView: React.FC<StudyModeViewProps> = ({
                 syllabusCollapsed ? "lg:col-span-12" : "lg:col-span-8"
               } space-y-4`}
             >
-              {workspaceMode === "cram" ? (
+              {workspaceMode === "chat" ? (
+                <StudyChatView
+                  activeSyllabus={syllabus}
+                  activeSubtopicTitle={progress?.activeSubtopic?.title || null}
+                  aiProvider={activeProvider}
+                  nvidiaModel={activeNvidiaModel}
+                  geminiTier={geminiTier}
+                  workspaceConfig={workspaceConfig}
+                  effectiveApiKey={effectiveApiKey}
+                  onAppendToNotesheet={(snippet) => {
+                    const existing = syllabus.notesheetMd || "";
+                    const nextMd = `${existing.trimEnd()}${existing ? "\n\n" : ""}${snippet}`.trimStart();
+                    updateSyllabusState((prev) => ({
+                      ...prev,
+                      notesheetMd: nextMd,
+                    }));
+                  }}
+                  onAddFlashcard={(front, back) => {
+                    handleAddFlashcardsBatch([
+                      {
+                        id: `fc-chat-${Date.now()}`,
+                        front,
+                        back,
+                        box: 1,
+                        reviewCount: 0,
+                      },
+                    ]);
+                  }}
+                  onShowToast={onShowToast}
+                />
+              ) : workspaceMode === "cram" ? (
                 <StudyHighlightPopover
                   syllabusTitle={syllabus.title}
                   subtopicTitle="Cram Cheat Sheet"
