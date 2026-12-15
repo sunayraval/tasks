@@ -1082,8 +1082,8 @@ export const ProWriteCanvas: React.FC<ProWriteCanvasProps> = ({
                   onClick={() =>
                     onCoachAction(
                       activeSection.content.trim()
-                        ? `Review my draft for "${activeSection.title}" — tell me what feels authentic and 1–2 spots I can sharpen (do not rewrite it for me).`
-                        : `I'm staring at a blank page for "${activeSection.title}". Ask me 1 vivid question or give me a structural opening nudge without writing the sentences for me.`,
+                        ? `Review my draft for "${activeSection.title}" and give me concrete 'replace X with Y' sentence edits in proposedEdits + inline highlights.`
+                        : `Help me start "${activeSection.title}" — draft 2 natural opening sentence options in proposedEdits grounded in my prompt and outline beats.`,
                       "section_feedback"
                     )
                   }
@@ -1092,8 +1092,8 @@ export const ProWriteCanvas: React.FC<ProWriteCanvasProps> = ({
                   <MessageSquarePlus className="w-3.5 h-3.5 text-primary" />
                   <span>
                     {activeSection.content.trim()
-                      ? "Coach check this portion"
-                      : "Help me get unstuck"}
+                      ? "Suggest sentence edits"
+                      : "Draft opening options"}
                   </span>
                 </button>
               </div>

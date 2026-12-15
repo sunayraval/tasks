@@ -1,15 +1,20 @@
 "use client";
 
 import React, { useEffect, useRef, useState } from "react";
-import { ProWriteCoachMessage, ProWriteStage } from "@/types/prowrite";
+import {
+  ProWriteCoachMessage,
+  ProWriteProposedEdit,
+  ProWriteStage,
+} from "@/types/prowrite";
 import { StudyMarkdown } from "@/components/study/StudyMarkdown";
 import { KiteLogoMark } from "@/components/ui/KiteBrand";
 import {
   ArrowUp,
+  Check,
   Feather,
   RotateCcw,
-  ShieldCheck,
   Sparkles,
+  Wand2,
   X,
 } from "lucide-react";
 
@@ -21,6 +26,7 @@ interface ProWriteCoachPanelProps {
   canUndo: boolean;
   hasApiKey: boolean;
   onSendMessage: (text: string, intentHint?: string) => void;
+  onApplyProposedEdit: (messageId: string, edit: ProWriteProposedEdit) => void;
   onUndoLastCoachAction: () => void;
   onOpenApiKeySetup: () => void;
   onClose?: () => void;
@@ -42,18 +48,18 @@ const STAGE_DEFAULT_CHIPS: Record<ProWriteStage, string[]> = {
     "Does this section order flow naturally?",
   ],
   drafting: [
-    "How can I start this section without sounding generic?",
-    "Critique what I wrote so far — keep my voice",
-    "How do I transition smoothly into the next section?",
+    "Draft 2 strong opening sentences for this section",
+    "Give me 'replace X with Y' edits on what I wrote",
+    "Draft a smooth transition sentence into the next section",
   ],
   revising: [
-    "Spot any clichés or vague sentences I should sharpen",
-    "Where can I trim words without losing heart?",
-    "Does my ending earn the opening hook?",
+    "Give me 'replace X with Y' rewrites for my weakest lines",
+    "Trim redundant phrasing to hit my word limit",
+    "Rewrite my ending sentence so it lands harder",
   ],
   final: [
+    "Any final sentence-level replacements before I export?",
     "Give me one final gut-check on voice & impact",
-    "Any last awkward phrasing or pacing slips?",
   ],
 };
 
@@ -65,6 +71,7 @@ export const ProWriteCoachPanel: React.FC<ProWriteCoachPanelProps> = ({
   canUndo,
   hasApiKey,
   onSendMessage,
+  onApplyProposedEdit,
   onUndoLastCoachAction,
   onOpenApiKeySetup,
   onClose,
@@ -106,11 +113,11 @@ export const ProWriteCoachPanel: React.FC<ProWriteCoachPanelProps> = ({
           </div>
           <div className="min-w-0">
             <div className="text-xs font-semibold text-white truncate">
-              Writing Coach
+              Writing Coach &amp; Editor
             </div>
             <div className="inline-flex items-center gap-1 text-[10px] text-emerald-300/80">
-              <ShieldCheck className="w-2.5 h-2.5" />
-              <span>Guides only · 100% your words</span>
+              <Wand2 className="w-2.5 h-2.5" />
+              <span>1-click edits &amp; sentence drafts · Your voice</span>
             </div>
           </div>
         </div>
@@ -167,8 +174,8 @@ export const ProWriteCoachPanel: React.FC<ProWriteCoachPanelProps> = ({
               Your side-by-side editorial coach
             </p>
             <p className="text-[11.5px] text-white/45 leading-relaxed">
-              Ask about angles, structure, transitions, or pacing. I&apos;ll update
-              your ideas and outline beats—never ghostwrite your prose.
+              Ask for angles, outline beats, drafted hooks/transitions, or
+              &ldquo;replace X with Y&rdquo; sentence edits you can apply in 1 click.
             </p>
           </div>
         ) : (
@@ -208,6 +215,76 @@ export const ProWriteCoachPanel: React.FC<ProWriteCoachPanelProps> = ({
                   <div className="text-[12.5px] text-zinc-200 leading-relaxed [&_p]:my-1.5 [&_p]:text-[12.5px] [&_li]:text-[12.5px]">
                     <StudyMarkdown content={m.content} />
                   </div>
+
+                  {/* Cursor-Style "Replace X with Y" / Drafted Sentence Cards */}
+                  {m.proposedEdits && m.proposedEdits.length > 0 && (
+                    <div className="space-y-2 pt-1">
+                      {m.proposedEdits.map((ed) => (
+                        <div
+                          key={ed.id}
+                          className="rounded-2xl border border-white/[0.11] bg-black/45 p-3 space-y-2"
+                        >
+                          {ed.targetQuote ? (
+                            <div className="space-y-1 text-xs">
+                              <div className="text-[10px] font-mono uppercase tracking-wider text-rose-300/80">
+                                Replace:
+                              </div>
+                              <div className="rounded-lg bg-rose-500/[0.10] border border-rose-400/20 px-2.5 py-1.5 text-rose-100/80 line-through leading-relaxed">
+                                {ed.targetQuote}
+                              </div>
+                            </div>
+                          ) : (
+                            <div className="text-[10px] font-mono uppercase tracking-wider text-emerald-300/80">
+                              Drafted Sentence(s) to Insert:
+                            </div>
+                          )}
+
+                          <div className="space-y-1 text-xs">
+                            {ed.targetQuote && (
+                              <div className="text-[10px] font-mono uppercase tracking-wider text-emerald-300/80">
+                                With:
+                              </div>
+                            )}
+                            <div className="rounded-lg bg-emerald-500/[0.10] border border-emerald-400/25 px-2.5 py-1.5 text-emerald-50 leading-relaxed">
+                              {ed.replacement}
+                            </div>
+                          </div>
+
+                          {ed.reason && (
+                            <p className="text-[11px] text-white/50 leading-snug">
+                              {ed.reason}
+                            </p>
+                          )}
+
+                          <div className="flex justify-end pt-0.5">
+                            <button
+                              type="button"
+                              disabled={ed.applied}
+                              onClick={() => onApplyProposedEdit(m.id, ed)}
+                              className={`inline-flex items-center gap-1 rounded-full px-3 py-1 text-[11px] font-semibold transition-colors ${
+                                ed.applied
+                                  ? "border border-emerald-400/30 bg-emerald-500/15 text-emerald-200"
+                                  : "bg-white text-black hover:bg-zinc-200"
+                              }`}
+                            >
+                              {ed.applied ? (
+                                <>
+                                  <Check className="w-3 h-3" />
+                                  <span>Applied</span>
+                                </>
+                              ) : (
+                                <span>
+                                  {ed.targetQuote
+                                    ? "Apply Replacement"
+                                    : "Insert into Draft"}
+                                </span>
+                              )}
+                            </button>
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  )}
                 </div>
               </div>
             )

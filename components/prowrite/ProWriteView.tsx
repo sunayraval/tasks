@@ -6,8 +6,10 @@ import {
   PROWRITE_STAGE_META,
   PROWRITE_STAGE_ORDER,
   ProWriteAgentOperation,
+  ProWriteAnnotation,
   ProWriteCoachMessage,
   ProWriteDocument,
+  ProWriteProposedEdit,
   ProWriteStage,
   ProWriteState,
   applyProWriteOperations,
@@ -359,6 +361,32 @@ export const ProWriteView: React.FC<ProWriteViewProps> = ({
       const ops: ProWriteAgentOperation[] = Array.isArray(data.operations)
         ? data.operations
         : [];
+      const rawProposedEdits: ProWriteProposedEdit[] = Array.isArray(
+        data.proposedEdits
+      )
+        ? data.proposedEdits
+            .map(
+              (e: {
+                targetQuote?: string;
+                replacement?: string;
+                reason?: string;
+              }) => {
+                const replacement = String(e?.replacement || "").trim();
+                if (!replacement) return null;
+                return {
+                  id: makeProWriteId("ped"),
+                  targetQuote: e?.targetQuote
+                    ? String(e.targetQuote).trim()
+                    : undefined,
+                  replacement,
+                  reason: e?.reason ? String(e.reason).trim() : undefined,
+                } as ProWriteProposedEdit;
+              }
+            )
+            .filter((x: ProWriteProposedEdit | null): x is ProWriteProposedEdit =>
+              Boolean(x)
+            )
+        : [];
       const nextQuickReplies: string[] = Array.isArray(data.quickReplies)
         ? data.quickReplies
         : [];
@@ -379,6 +407,36 @@ export const ProWriteView: React.FC<ProWriteViewProps> = ({
           appliedSummaries = applied.appliedSummaries;
         }
 
+        // Also mirror any targetQuote proposed edits onto inline manuscript highlights!
+        const inlineFromProposed: ProWriteAnnotation[] = rawProposedEdits
+          .filter((pe) => pe.targetQuote && pe.targetQuote.length >= 3)
+          .map((pe) => ({
+            id: makeProWriteId("ann"),
+            quote: pe.targetQuote!,
+            type: "word_choice",
+            issue: pe.reason || "Suggested rewrite from Coach",
+            replacements: [pe.replacement],
+            sectionId: mutated.activeSectionId,
+            createdAt: new Date().toISOString(),
+          }));
+
+        if (inlineFromProposed.length > 0) {
+          const existingQuotes = new Set(
+            (mutated.annotations || [])
+              .filter((a) => !a.resolved)
+              .map((a) => a.quote.toLowerCase())
+          );
+          const deduped = inlineFromProposed.filter(
+            (a) => !existingQuotes.has(a.quote.toLowerCase())
+          );
+          if (deduped.length > 0) {
+            mutated = {
+              ...mutated,
+              annotations: [...(mutated.annotations || []), ...deduped],
+            };
+          }
+        }
+
         const assistantMsg: ProWriteCoachMessage = {
           id: makeProWriteId("ca"),
           role: "assistant",
@@ -386,6 +444,8 @@ export const ProWriteView: React.FC<ProWriteViewProps> = ({
           timestamp: new Date().toISOString(),
           appliedActions:
             appliedSummaries.length > 0 ? appliedSummaries : undefined,
+          proposedEdits:
+            rawProposedEdits.length > 0 ? rawProposedEdits : undefined,
           modelUsed: data.modelUsed ? String(data.modelUsed) : undefined,
         };
 
@@ -414,6 +474,134 @@ export const ProWriteView: React.FC<ProWriteViewProps> = ({
     }
   };
 
+  const handleApplyProposedEdit = (
+    messageId: string,
+    edit: ProWriteProposedEdit
+  ) => {
+    if (!activeDoc) return;
+    setUndoSnapshot(activeDoc);
+
+    const replaceInStr = (
+      src: string,
+      quote: string,
+      rep: string
+    ): { updated: string; matched: boolean } => {
+      let idx = src.indexOf(quote);
+      if (idx === -1) {
+        idx = src.toLowerCase().indexOf(quote.toLowerCase());
+      }
+      if (idx === -1) return { updated: src, matched: false };
+      return {
+        updated: src.slice(0, idx) + rep + src.slice(idx + quote.length),
+        matched: true,
+      };
+    };
+
+    updateActiveDoc((prev) => {
+      const nextSections = prev.sections.map((s) => ({ ...s }));
+      let nextFullOverride = prev.fullDraftOverride;
+      let applied = false;
+
+      if (edit.targetQuote && edit.targetQuote.trim()) {
+        const q = edit.targetQuote.trim();
+        if (
+          (prev.stage === "revising" || prev.stage === "final") &&
+          typeof nextFullOverride === "string"
+        ) {
+          const r = replaceInStr(nextFullOverride, q, edit.replacement);
+          if (r.matched) {
+            nextFullOverride = r.updated;
+            applied = true;
+          }
+        }
+        if (!applied) {
+          for (let i = 0; i < nextSections.length; i++) {
+            const r = replaceInStr(
+              nextSections[i].content,
+              q,
+              edit.replacement
+            );
+            if (r.matched) {
+              nextSections[i].content = r.updated;
+              applied = true;
+              break;
+            }
+          }
+        }
+      }
+
+      // If inserting new drafted sentence(s) (or targetQuote wasn't found), insert into active section / draft
+      if (!applied) {
+        if (prev.stage === "revising" || prev.stage === "final") {
+          const base = (
+            nextFullOverride ?? assembleProWriteSectionsText(nextSections)
+          ).trimEnd();
+          nextFullOverride = base
+            ? `${base}\n\n${edit.replacement}`
+            : edit.replacement;
+          applied = true;
+        } else {
+          if (nextSections.length === 0) {
+            const createdId = makeProWriteId("sec");
+            nextSections.push({
+              id: createdId,
+              title: "Section 1",
+              goal: "",
+              beats: [],
+              content: edit.replacement,
+              status: "writing",
+            });
+          } else {
+            const targetIdx = Math.max(
+              0,
+              nextSections.findIndex((s) => s.id === prev.activeSectionId)
+            );
+            const cur = nextSections[targetIdx].content.trimEnd();
+            nextSections[targetIdx].content = cur
+              ? `${cur} ${edit.replacement}`
+              : edit.replacement;
+            nextSections[targetIdx].status = "writing";
+          }
+          applied = true;
+        }
+      }
+
+      const nextMessages = prev.coachMessages.map((m) =>
+        m.id === messageId && m.proposedEdits
+          ? {
+              ...m,
+              proposedEdits: m.proposedEdits.map((pe) =>
+                pe.id === edit.id ? { ...pe, applied: true } : pe
+              ),
+            }
+          : m
+      );
+
+      const nextAnnotations = (prev.annotations || []).map((a) =>
+        edit.targetQuote &&
+        a.quote.toLowerCase() === edit.targetQuote.toLowerCase()
+          ? { ...a, resolved: true }
+          : a
+      );
+
+      return {
+        ...prev,
+        sections: nextSections,
+        activeSectionId: prev.activeSectionId || nextSections[0]?.id || null,
+        fullDraftOverride: nextFullOverride,
+        coachMessages: nextMessages,
+        annotations: nextAnnotations,
+        updatedAt: new Date().toISOString(),
+      };
+    });
+
+    onShowToast?.(
+      edit.targetQuote
+        ? "Applied replacement to your draft"
+        : "Inserted drafted sentences into your draft"
+    );
+  };
+
   const handleUndoCoach = () => {
     if (!undoSnapshot || !activeDoc) return;
     const snap = undoSnapshot;
@@ -425,20 +613,15 @@ export const ProWriteView: React.FC<ProWriteViewProps> = ({
         d.id === snap.id
           ? {
               ...snap,
-              // Preserve any fresh prose the user typed after the coach action!
-              sections: snap.sections.map((oldSec) => {
-                const liveMatch = d.sections.find((s) => s.id === oldSec.id);
-                return liveMatch && liveMatch.content
-                  ? { ...oldSec, content: liveMatch.content }
-                  : oldSec;
-              }),
-              fullDraftOverride: d.fullDraftOverride ?? snap.fullDraftOverride,
-              coachMessages: d.coachMessages,
+              coachMessages:
+                d.coachMessages.length > snap.coachMessages.length
+                  ? d.coachMessages
+                  : snap.coachMessages,
             }
           : d
       ),
     }));
-    onShowToast?.("Reverted last coach workspace update");
+    onShowToast?.("Reverted last edit / workspace update");
   };
 
   const handleQuickObsidianExport = () => {
@@ -823,6 +1006,7 @@ export const ProWriteView: React.FC<ProWriteViewProps> = ({
             canUndo={Boolean(undoSnapshot)}
             hasApiKey={hasApiKey}
             onSendMessage={handleSendCoachMessage}
+            onApplyProposedEdit={handleApplyProposedEdit}
             onUndoLastCoachAction={handleUndoCoach}
             onOpenApiKeySetup={onOpenApiKeySetup}
             onClose={() => setCoachOpen(false)}

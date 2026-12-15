@@ -257,7 +257,7 @@ export const ProWriteAnnotatedEditor: React.FC<
     const start = el.selectionStart ?? 0;
     const end = el.selectionEnd ?? 0;
     const picked = value.slice(start, end).trim();
-    if (end - start >= 3 && picked.length >= 3 && picked.length <= 600) {
+    if (end - start >= 3 && picked.length >= 3 && picked.length <= 1800) {
       if (
         !selection ||
         selection.start !== start ||
@@ -356,7 +356,13 @@ export const ProWriteAnnotatedEditor: React.FC<
   // Run Cursor Selection Assist
   // ===========================================================================
   const handleRunSelectionAssist = async (
-    action: "tighten" | "punchier" | "show_dont_tell" | "flow" | "custom",
+    action:
+      | "rewrite"
+      | "tighten"
+      | "punchier"
+      | "show_dont_tell"
+      | "flow"
+      | "custom",
     customQuestion?: string
   ) => {
     if (!selection || selAssistLoading) return;
@@ -620,6 +626,7 @@ export const ProWriteAnnotatedEditor: React.FC<
           <div className="flex flex-wrap items-center gap-1.5">
             {(
               [
+                { id: "rewrite", label: "Rewrite Sentence" },
                 { id: "tighten", label: "Tighten" },
                 { id: "punchier", label: "Punchier" },
                 { id: "show_dont_tell", label: "Show, Don't Tell" },

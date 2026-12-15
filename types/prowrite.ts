@@ -203,12 +203,23 @@ export interface ProWriteAnnotation {
   createdAt: string;
 }
 
+export interface ProWriteProposedEdit {
+  id: string;
+  /** Existing verbatim text to replace; if empty/omitted, inserts/appends into active section or draft */
+  targetQuote?: string;
+  /** Newly drafted sentence(s) ready for 1-click insertion */
+  replacement: string;
+  reason?: string;
+  applied?: boolean;
+}
+
 export interface ProWriteCoachMessage {
   id: string;
   role: "user" | "assistant";
   content: string;
   timestamp: string;
   appliedActions?: string[];
+  proposedEdits?: ProWriteProposedEdit[];
   modelUsed?: string;
 }
 

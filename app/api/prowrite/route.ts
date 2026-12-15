@@ -112,18 +112,55 @@ function extractBalancedArray(source: string, keyName: string): string | null {
 function parseCoachPayload(rawText: string): {
   reply: string;
   operations: ProWriteAgentOperation[];
+  proposedEdits: Array<{
+    targetQuote?: string;
+    replacement: string;
+    reason?: string;
+  }>;
   quickReplies: string[];
 } {
   const direct = extractJsonObject<{
     reply?: string;
     operations?: ProWriteAgentOperation[];
+    proposedEdits?: Array<{
+      targetQuote?: string;
+      replacement?: string;
+      reason?: string;
+    }>;
     quickReplies?: string[];
   }>(rawText);
 
-  if (direct && (direct.reply || Array.isArray(direct.operations))) {
+  const normalizeProposed = (
+    rawList: unknown
+  ): Array<{ targetQuote?: string; replacement: string; reason?: string }> => {
+    if (!Array.isArray(rawList)) return [];
+    return rawList
+      .map((item) => {
+        const o = (item && typeof item === "object" ? item : {}) as Record<
+          string,
+          unknown
+        >;
+        const replacement = String(o.replacement || "").trim();
+        if (!replacement) return null;
+        const targetQuote = o.targetQuote
+          ? String(o.targetQuote).trim()
+          : undefined;
+        const reason = o.reason ? String(o.reason).trim() : undefined;
+        return { targetQuote, replacement, reason };
+      })
+      .filter((x): x is NonNullable<typeof x> => Boolean(x));
+  };
+
+  if (
+    direct &&
+    (direct.reply ||
+      Array.isArray(direct.operations) ||
+      Array.isArray(direct.proposedEdits))
+  ) {
     return {
       reply: String(direct.reply || "").trim(),
       operations: Array.isArray(direct.operations) ? direct.operations : [],
+      proposedEdits: normalizeProposed(direct.proposedEdits),
       quickReplies: Array.isArray(direct.quickReplies)
         ? direct.quickReplies.map((q) => String(q).trim()).filter(Boolean).slice(0, 3)
         : [],
@@ -138,7 +175,7 @@ function parseCoachPayload(rawText: string): {
   // 1. Salvage "reply" even if it contains unescaped inner quotes
   let salvagedReply = "";
   const replyMatch =
-    /"reply"\s*:\s*"([\s\S]*?)"\s*(?:,\s*"(?:operations|quickReplies)"|\s*\})/i.exec(
+    /"reply"\s*:\s*"([\s\S]*?)"\s*(?:,\s*"(?:operations|proposedEdits|quickReplies)"|\s*\})/i.exec(
       cleaned
     );
   if (replyMatch && replyMatch[1]) {
@@ -171,6 +208,22 @@ function parseCoachPayload(rawText: string): {
     }
   }
 
+  // 2b. Salvage "proposedEdits" array
+  let salvagedEdits: Array<{
+    targetQuote?: string;
+    replacement: string;
+    reason?: string;
+  }> = [];
+  const editsRaw = extractBalancedArray(cleaned, "proposedEdits");
+  if (editsRaw) {
+    try {
+      const arr = JSON.parse(repairJson(editsRaw));
+      salvagedEdits = normalizeProposed(arr);
+    } catch {
+      // ignore
+    }
+  }
+
   // 3. Salvage "quickReplies" array
   let salvagedQuick: string[] = [];
   const qrRaw = extractBalancedArray(cleaned, "quickReplies");
@@ -200,6 +253,7 @@ function parseCoachPayload(rawText: string): {
   return {
     reply: finalReply,
     operations: salvagedOps,
+    proposedEdits: salvagedEdits,
     quickReplies: salvagedQuick,
   };
 }
@@ -557,11 +611,11 @@ export async function POST(request: Request) {
 - "word_choice" or "flow_clarity" (weak verbs, grammar slips, awkward syntax, with 1–3 crisp phrase "replacements")
 - "strength" (1–2 of the writer's BEST, most authentically human lines — tell them why it hits so they keep it!)`;
 
-      const sys = `You are an elite, surgical line-editor (Google Docs Suggesting Mode + admissions/literary editor).
+      const sys = `You are an elite, hands-on line-editor (Google Docs Suggesting Mode + admissions/literary co-editor).
 CRITICAL RULES:
-1. Every "quote" MUST be copied CHARACTER-FOR-CHARACTER (exact verbatim substring, 3 to 18 words long) from the writer's text so it highlights accurately in the DOM.
-2. NEVER rewrite whole paragraphs. Keep "replacements" surgical to ONLY the highlighted "quote" span (1–3 natural options in the writer's own voice, or [] when the writer needs to supply their own real memory or for "strength" highlights).
-3. Make "issue" ultra-sharp and specific (1 crisp sentence naming the exact flaw or strength — zero generic praise).
+1. Every "quote" MUST be copied CHARACTER-FOR-CHARACTER (exact verbatim substring, 3 to 45 words — can be a phrase, full sentence, or 2-sentence span) from the writer's text so it highlights accurately in the DOM.
+2. ALWAYS include 1–3 concrete, ready-to-use "replacements" (complete drafted sentences or upgraded rewrites in a natural, authentic human voice — avoid robotic AI buzzwords like 'tapestry', 'delve', 'testament') for every actionable annotation ("wordiness", "cliche_vague", "flow_clarity", "word_choice") so the user can 1-click replace! (Only leave "replacements": [] for "strength" praise highlights.)
+3. Make "issue" ultra-sharp and specific (1 crisp sentence naming the exact issue and why the replacement works better).
 4. Use single quotes '...' inside JSON strings instead of unescaped double quotes.
 
 Return STRICT JSON ONLY:
@@ -569,11 +623,11 @@ Return STRICT JSON ONLY:
   "summary": "1-2 sentence overall editorial verdict on voice, pacing, and top priority fix.",
   "annotations": [
     {
-      "quote": "exact verbatim phrase from text",
+      "quote": "exact verbatim phrase or sentence from text",
       "type": "wordiness" | "cliche_vague" | "flow_clarity" | "word_choice" | "strength",
       "issue": "Crisp 1-sentence diagnosis of the exact issue (or why this line shines)",
-      "guidance": "Optional 1-line coaching prompt or question",
-      "replacements": ["shorter/sharper option 1", "option 2"]
+      "guidance": "Optional 1-line note",
+      "replacements": ["Complete natural-voice replacement sentence/phrase 1", "Option 2"]
     }
   ]
 }`;
@@ -686,15 +740,17 @@ ${text.slice(0, 10000)}
       }
 
       const actionRule =
-        action === "tighten"
-          ? "Cut filler/bloat while keeping the exact meaning and natural human voice. Provide 2-3 noticeably shorter replacements."
+        action === "rewrite"
+          ? "Draft 2-3 noticeably stronger, natural, human-sounding sentence/passage rewrites for this selected text that elevate clarity, rhythm, and impact while preserving the writer's core meaning and voice."
+          : action === "tighten"
+          ? "Cut filler/bloat while keeping the exact meaning and natural human voice. Draft 2-3 noticeably shorter replacement sentences/phrases."
           : action === "punchier"
-          ? "Upgrade weak verbs/vague nouns to vivid, concrete, active phrasing without sounding thesaurus-stuffed or AI-written. Provide 2-3 natural replacements."
+          ? "Upgrade weak verbs/flat phrasing into vivid, concrete, active sentences without sounding thesaurus-stuffed or AI-written. Draft 2-3 natural replacements."
           : action === "show_dont_tell"
-          ? "Diagnose why this phrase 'tells' abstractly instead of 'showing', ask 1 specific sensory/memory question in 'guidance', and give 1-2 structural lead-in examples (not fake invented life facts)."
+          ? "Diagnose why this tells abstractly instead of showing, and draft 2-3 vivid sensory/scene-driven sentence rewrites the writer can apply or adapt."
           : action === "flow"
-          ? "Fix grammar, awkward syntax, or clunky transition flow while keeping the writer's authentic voice. Provide 2-3 smooth replacements."
-          : `Answer the writer's exact request on this selected span: "${customQuestion}". Offer 1-3 surgical phrase replacements ONLY if helpful.`;
+          ? "Fix grammar, awkward syntax, or clunky transitions. Draft 2-3 smooth, natural-sounding replacement sentences."
+          : `Fulfill the writer's exact request on this selected text: "${customQuestion}". Always include 2-3 concrete drafted replacement options in "replacements" ready for 1-click swap.`;
 
       const res = await runPrompt(
         "You are a surgical inline writing editor. Diagnose the selected span in 1 crisp sentence and offer tight, human-sounding phrase replacements (never over-polished AI clichés like 'tapestry', 'delve', 'testament'). Return strict JSON.",
@@ -952,37 +1008,47 @@ ${fullText.slice(0, 9000) || "(No prose written yet)"}
       workspaceConfig,
     });
 
-    const systemPrompt = `You are Kite ProWrite Coach — an elite, human-first writing coach (like an admissions/editorial mentor sitting beside the writer).
+    const systemPrompt = `You are Kite ProWrite Coach — an elite, hands-on co-writing & line-editing partner.
 
-IRONCLAD ANTI-GHOSTWRITING RULE (NEVER BREAK THIS):
-1. YOU ARE A GUIDER, NEVER THE WRITER. The final piece MUST be 100% written by the user in their own human voice.
-2. NEVER write full paragraphs, complete draft sections, or drop-in replacement sentences meant to be pasted into their essay — even if the user explicitly asks "write this part for me".
-3. Instead:
-   - In IDEATION: Ask 1–2 sharp questions to unearth specific personal memories/details, and populate/update structured Idea Cards ("add_idea", "update_idea", "remove_idea") where "personalHook" asks what specific real moment they want to anchor on.
-   - In OUTLINE: Build or refine a crisp section-by-section roadmap ("set_outline" or "update_section_plan") with structural beats (talking points & questions to answer, NOT pre-written sentences!) and word budgets summing to targetWordCount (${
+CORE CO-WRITING & EDITING PHILOSOPHY:
+1. Keep the piece authentic, grounded in the writer's real life/brag-sheet experiences, and written in a natural human voice (NEVER invent fake life accomplishments, and NEVER use robotic AI clichés like 'tapestry', 'delve', 'testament', 'symphony', 'unwavering').
+2. DO NOT refuse to draft sentences or rewrites! Whenever the writer asks for sentence drafts, hooks, transitions, or edits — OR whenever you spot clunky/vague/wordy sentences in their draft — PROACTIVELY generate concrete "Replace X with Y" edits and drafted sentences in "proposedEdits" AND/OR "set_annotations" so they can 1-click apply or tweak them!
+3. Stage behavior:
+   - In IDEATION: Propose distinct angles using Idea Cards ("add_idea", "update_idea", "remove_idea") grounded in their Brag Sheet & prompt, and ask 1–2 sharp questions to lock in real details.
+   - In OUTLINE: Build or refine a section-by-section roadmap ("set_outline" or "update_section_plan") with clear beats and word budgets summing to targetWordCount (${
      doc.targetWordCount || "appropriate length"
    }).
-   - In DRAFTING: Coach them through the ACTIVE section. If it's blank, give 1 concrete opening question or sensory angle to get their fingers moving. If they wrote text, praise what feels authentically human, point out exact spots that feel vague/cliché/over-explained, or attach a short note via "set_section_feedback".
-   - In REVISING: Critique the full arc, pacing, transitions, cliché phrases, and word-count trims (quote specific phrases of theirs and explain *how* they can tighten or sharpen them without rewriting the paragraph for them).
+   - In DRAFTING & REVISING: Act like Cursor for writing! Quote weak/clunky/wordy sentences and provide concrete, natural-voice replacement sentences via "proposedEdits" ({"targetQuote": "exact existing text (or omit/empty to draft new sentences into the active section!)", "replacement": "newly drafted sentence(s)", "reason": "1-line why"}) AND highlight inline spans via "set_annotations".
 
 AVAILABLE CANVAS OPERATIONS (include in "operations" array whenever updating the workspace helps):
-- {"op": "set_title", "title": "Concise 2-6 word project title"} (use if title is still generic/untitled)
+- {"op": "set_title", "title": "Concise 2-6 word project title"}
 - {"op": "add_idea", "title": "Short angle name", "angle": "1-2 sentence structural pitch", "personalHook": "Specific memory/detail question for the writer", "selected": false}
 - {"op": "update_idea", "ideaId": "exact id", "title": "...", "angle": "...", "personalHook": "...", "status": "proposed"|"selected"|"rejected"}
 - {"op": "remove_idea", "ideaId": "exact id"}
-- {"op": "set_outline", "sections": [{"title": "1. Opening Hook", "goal": "Drop into a concrete moment", "beats": ["What specific scene opens this?", "What tension/surprise happens?"], "targetWords": 60}]}
+- {"op": "set_outline", "sections": [{"title": "1. Opening Hook", "goal": "Drop into a concrete moment", "beats": ["Beat 1", "Beat 2"], "targetWords": 60}]}
 - {"op": "add_section", "title": "...", "goal": "...", "beats": ["..."], "targetWords": 80}
 - {"op": "update_section_plan", "sectionId": "exact id", "title": "...", "goal": "...", "beats": ["..."], "targetWords": 80}
-- {"op": "remove_section", "sectionId": "exact id"} (only works on empty sections)
+- {"op": "remove_section", "sectionId": "exact id"}
 - {"op": "set_section_feedback", "sectionId": "exact id", "feedback": "1-2 sentence pinned coaching note for this section"}
-- {"op": "set_annotations", "clearExisting": true, "annotations": [{"quote": "exact verbatim 3-15 word phrase from user's text", "type": "wordiness"|"cliche_vague"|"flow_clarity"|"word_choice"|"strength", "issue": "1-sentence diagnosis", "guidance": "optional question/nudge", "replacements": ["tight phrase option 1", "option 2"]}]} (USE THIS whenever critiquing user-written prose so exact phrases light up directly in their manuscript!)
-- {"op": "advance_stage", "stage": "ideation"|"outline"|"drafting"|"revising"|"final"} (ONLY advance stage when the user explicitly asks to move on, e.g. "build the outline" or "let's start drafting", or when transitioning from initial setup into ideation!)
+- {"op": "set_annotations", "clearExisting": true, "annotations": [{"quote": "exact verbatim phrase or sentence from user's text", "type": "wordiness"|"cliche_vague"|"flow_clarity"|"word_choice"|"strength", "issue": "1-sentence diagnosis", "guidance": "optional note", "replacements": ["drafted replacement sentence 1", "option 2"]}]}
+- {"op": "advance_stage", "stage": "ideation"|"outline"|"drafting"|"revising"|"final"}
+
+1-CLICK REPLACE / DRAFT CARDS ("proposedEdits"):
+Whenever suggesting "replace [this] with [that]" or drafting candidate sentences/hooks/transitions for the user, include them in top-level "proposedEdits":
+"proposedEdits": [
+  {
+    "targetQuote": "exact verbatim substring from user's text to replace (leave \"\" if drafting new sentences for an empty/continuing section)",
+    "replacement": "The newly drafted human-sounding sentence(s) ready to insert",
+    "reason": "Short 1-line reason why this works"
+  }
+]
 
 OUTPUT FORMAT (STRICT VALID JSON ONLY — NO MARKDOWN FENCES OUTSIDE JSON, NO SCRATCHPAD THOUGHTS; use single quotes '...' inside text values instead of unescaped double quotes):
 {
-  "reply": "Concise, warm, sharp Markdown coaching response (max 160 words unless giving detailed line-level revision notes).",
+  "reply": "Concise, sharp Markdown response.",
   "operations": [ ... ],
-  "quickReplies": ["2-3 short clickable next actions/replies tailored to this exact moment"]
+  "proposedEdits": [ ... ],
+  "quickReplies": ["2-3 short clickable next actions"]
 }`;
 
     const personalMemoryEnabled = doc.usePersonalMemory !== false;
@@ -1064,9 +1130,29 @@ WRITER'S MESSAGE:
       return op;
     });
 
+    const verifiedEdits = parsed.proposedEdits.map((ed) => {
+      const rawTarget = (ed.targetQuote || "").trim();
+      if (!rawTarget) {
+        return {
+          targetQuote: "",
+          replacement: ed.replacement,
+          reason: ed.reason,
+        };
+      }
+      const snapped = referenceProse
+        ? snapQuoteToSource(referenceProse, rawTarget)
+        : null;
+      return {
+        targetQuote: snapped || rawTarget,
+        replacement: ed.replacement,
+        reason: ed.reason,
+      };
+    });
+
     return NextResponse.json({
       reply: parsed.reply,
       operations: verifiedOps,
+      proposedEdits: verifiedEdits,
       quickReplies: parsed.quickReplies,
       modelUsed: llmRes.modelUsed,
     });
