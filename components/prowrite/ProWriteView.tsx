@@ -797,6 +797,15 @@ export const ProWriteView: React.FC<ProWriteViewProps> = ({
           <ProWriteCanvas
             doc={activeDoc}
             isCoachLoading={isCoachLoading}
+            workspaceConfig={workspaceConfig}
+            effectiveApiKey={effectiveApiKey}
+            personalMemoryText={
+              activeDoc.usePersonalMemory !== false
+                ? pwState.personalMemory?.condensedBank ||
+                  pwState.personalMemory?.rawBragSheet ||
+                  ""
+                : ""
+            }
             onUpdateDoc={updateActiveDoc}
             onCoachAction={handleSendCoachMessage}
             onNavigateStage={handleNavigateStage}

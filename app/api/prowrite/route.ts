@@ -4,6 +4,7 @@ import {
   PROWRITE_CATEGORY_META,
   PROWRITE_STAGE_META,
   ProWriteAgentOperation,
+  ProWriteAnnotationType,
   ProWriteDocument,
   countWords,
   getEffectiveDocumentText,
@@ -203,11 +204,62 @@ function parseCoachPayload(rawText: string): {
   };
 }
 
+/**
+ * Snaps an LLM-quoted phrase to its exact character-for-character substring in `sourceText`
+ * (tolerating minor quote/whitespace/case drift) so inline highlights ALWAYS anchor cleanly.
+ */
+function snapQuoteToSource(sourceText: string, rawQuote: string): string | null {
+  const q = (rawQuote || "").trim();
+  if (!q || q.length < 3 || !sourceText) return null;
+
+  if (sourceText.includes(q)) return q;
+
+  // Strip outer quotation marks if LLM wrapped it
+  const unwrapped = q.replace(/^["'“”‘’]+|["'“”‘’]+$/g, "").trim();
+  if (unwrapped.length >= 3 && sourceText.includes(unwrapped)) {
+    return unwrapped;
+  }
+
+  // Case-insensitive exact match
+  const lowerSrc = sourceText.toLowerCase();
+  const lowerQ = unwrapped.toLowerCase();
+  const ciIdx = lowerSrc.indexOf(lowerQ);
+  if (ciIdx !== -1) {
+    return sourceText.slice(ciIdx, ciIdx + unwrapped.length);
+  }
+
+  // Flexible whitespace / curly-quote regex match
+  const escapedTokens = unwrapped
+    .split(/\s+/)
+    .filter(Boolean)
+    .map((tok) =>
+      tok
+        .replace(/[.*+?^${}()|[\]\\]/g, "\\$&")
+        .replace(/['’‘]/g, "['’‘]")
+        .replace(/["“”]/g, '["“”]')
+    );
+  if (escapedTokens.length >= 2) {
+    try {
+      const flexRe = new RegExp(escapedTokens.join("\\s+"), "i");
+      const m = flexRe.exec(sourceText);
+      if (m && m[0]) return m[0];
+    } catch {
+      // ignore regex edge case
+    }
+  }
+
+  return null;
+}
+
 export async function POST(request: Request) {
   try {
     const body = await request.json();
-    const mode: "coach_turn" | "compact_memory" | "condense_brag_sheet" =
-      body.mode || "coach_turn";
+    const mode:
+      | "coach_turn"
+      | "compact_memory"
+      | "condense_brag_sheet"
+      | "annotate_text"
+      | "selection_assist" = body.mode || "coach_turn";
     const workspaceConfig = (body.workspaceConfig || {}) as Partial<WorkspaceConfig>;
 
     const customApiKey: string = (
@@ -464,6 +516,231 @@ export async function POST(request: Request) {
     };
 
     // =========================================================================
+    // MODE: INLINE LINE-EDITOR ANNOTATIONS (Highlights + Issue + Replacements)
+    // =========================================================================
+    if (mode === "annotate_text") {
+      const text = String(body.text || "").trim();
+      const promptText = String(body.promptText || "").trim();
+      const targetWordCount = Number(body.targetWordCount) || null;
+      const focus: string = String(body.focus || "all");
+      const personalMemory = String(body.personalMemory || "")
+        .trim()
+        .slice(0, 1800);
+
+      if (text.length < 15) {
+        return NextResponse.json(
+          { error: "Write at least a sentence or two before running line annotations." },
+          { status: 400 }
+        );
+      }
+
+      const currentWords = countWords(text);
+      const overBy =
+        targetWordCount && currentWords > targetWordCount
+          ? currentWords - targetWordCount
+          : 0;
+
+      const focusDirective =
+        focus === "tighten" || overBy > 0
+          ? `PRIMARY FOCUS: WORD-COUNT TIGHTENING${
+              overBy > 0
+                ? ` (currently ${currentWords}/${targetWordCount}w — help cut at least ${overBy} words!)`
+                : ""
+            }. Flag bloated/redundant phrases ("wordiness") with crisp shorter "replacements" that keep the writer's exact voice.`
+          : focus === "cliches"
+          ? `PRIMARY FOCUS: SHOW-DON'T-TELL & CLICHÉ HUNT. Flag generic abstractions, admissions clichés, or summary statements ("cliche_vague") and explain what concrete scene/sensory detail should go there.`
+          : focus === "flow"
+          ? `PRIMARY FOCUS: CLARITY, GRAMMAR & TRANSITIONS ("flow_clarity" & "word_choice"). Flag awkward phrasing, weak verbs, or abrupt jumps.`
+          : `BALANCED EDITORIAL LINE-EDIT: Find 4–8 high-leverage inline spans across the text covering:
+- "wordiness" (bloated phrases with tighter surgical "replacements")
+- "cliche_vague" (vague claims or clichés that need concrete showing)
+- "word_choice" or "flow_clarity" (weak verbs, grammar slips, awkward syntax, with 1–3 crisp phrase "replacements")
+- "strength" (1–2 of the writer's BEST, most authentically human lines — tell them why it hits so they keep it!)`;
+
+      const sys = `You are an elite, surgical line-editor (Google Docs Suggesting Mode + admissions/literary editor).
+CRITICAL RULES:
+1. Every "quote" MUST be copied CHARACTER-FOR-CHARACTER (exact verbatim substring, 3 to 18 words long) from the writer's text so it highlights accurately in the DOM.
+2. NEVER rewrite whole paragraphs. Keep "replacements" surgical to ONLY the highlighted "quote" span (1–3 natural options in the writer's own voice, or [] when the writer needs to supply their own real memory or for "strength" highlights).
+3. Make "issue" ultra-sharp and specific (1 crisp sentence naming the exact flaw or strength — zero generic praise).
+4. Use single quotes '...' inside JSON strings instead of unescaped double quotes.
+
+Return STRICT JSON ONLY:
+{
+  "summary": "1-2 sentence overall editorial verdict on voice, pacing, and top priority fix.",
+  "annotations": [
+    {
+      "quote": "exact verbatim phrase from text",
+      "type": "wordiness" | "cliche_vague" | "flow_clarity" | "word_choice" | "strength",
+      "issue": "Crisp 1-sentence diagnosis of the exact issue (or why this line shines)",
+      "guidance": "Optional 1-line coaching prompt or question",
+      "replacements": ["shorter/sharper option 1", "option 2"]
+    }
+  ]
+}`;
+
+      const usr = `${
+        promptText ? `WRITING PROMPT:\n"${promptText}"\n\n` : ""
+      }${
+        personalMemory
+          ? `WRITER'S BRAG SHEET CONTEXT:\n${personalMemory}\n\n`
+          : ""
+      }WORD COUNT: ${currentWords}${
+        targetWordCount ? ` / ${targetWordCount} target` : ""
+      }
+${focusDirective}
+
+WRITER'S MANUSCRIPT TO ANNOTATE:
+"""
+${text.slice(0, 10000)}
+"""`;
+
+      const res = await runPrompt(sys, usr, 2000, 26000);
+      if (!res) {
+        return NextResponse.json(
+          {
+            error:
+              lastModelError ||
+              "Could not annotate draft right now. Check your API key.",
+          },
+          { status: 504 }
+        );
+      }
+
+      const parsed = extractJsonObject<{
+        summary?: string;
+        annotations?: Array<{
+          quote?: string;
+          type?: ProWriteAnnotationType;
+          issue?: string;
+          guidance?: string;
+          replacements?: string[];
+        }>;
+      }>(res.text);
+
+      const validTypes: ProWriteAnnotationType[] = [
+        "cliche_vague",
+        "wordiness",
+        "flow_clarity",
+        "word_choice",
+        "strength",
+      ];
+
+      const rawList = Array.isArray(parsed?.annotations)
+        ? parsed!.annotations!
+        : [];
+      const seenQuotes = new Set<string>();
+      const verified = rawList
+        .map((a) => {
+          const snapped = snapQuoteToSource(text, String(a?.quote || ""));
+          const issue = String(a?.issue || "").trim();
+          if (!snapped || !issue || seenQuotes.has(snapped)) return null;
+          seenQuotes.add(snapped);
+          const t: ProWriteAnnotationType =
+            a?.type && validTypes.includes(a.type) ? a.type : "flow_clarity";
+          const replacements =
+            t === "strength"
+              ? []
+              : Array.isArray(a?.replacements)
+              ? a!.replacements!
+                  .map((r) => String(r || "").trim())
+                  .filter((r) => r.length > 0 && r !== snapped)
+                  .slice(0, 3)
+              : [];
+          return {
+            quote: snapped,
+            type: t,
+            issue,
+            guidance: a?.guidance ? String(a.guidance).trim() : undefined,
+            replacements,
+          };
+        })
+        .filter(Boolean);
+
+      return NextResponse.json({
+        summary: String(
+          parsed?.summary ||
+            `Highlighted ${verified.length} spots directly in your manuscript.`
+        ).trim(),
+        annotations: verified,
+        modelUsed: res.modelUsed,
+      });
+    }
+
+    // =========================================================================
+    // MODE: SELECTION ASSIST (Floating Inline Popover on Highlighted Text)
+    // =========================================================================
+    if (mode === "selection_assist") {
+      const selectedText = String(body.selectedText || "").trim();
+      const surroundingContext = String(body.surroundingContext || "")
+        .trim()
+        .slice(0, 1200);
+      const action = String(body.action || "tighten");
+      const customQuestion = String(body.customQuestion || "").trim();
+      const promptText = String(body.promptText || "").trim().slice(0, 600);
+
+      if (!selectedText) {
+        return NextResponse.json(
+          { error: "Select a phrase or sentence first." },
+          { status: 400 }
+        );
+      }
+
+      const actionRule =
+        action === "tighten"
+          ? "Cut filler/bloat while keeping the exact meaning and natural human voice. Provide 2-3 noticeably shorter replacements."
+          : action === "punchier"
+          ? "Upgrade weak verbs/vague nouns to vivid, concrete, active phrasing without sounding thesaurus-stuffed or AI-written. Provide 2-3 natural replacements."
+          : action === "show_dont_tell"
+          ? "Diagnose why this phrase 'tells' abstractly instead of 'showing', ask 1 specific sensory/memory question in 'guidance', and give 1-2 structural lead-in examples (not fake invented life facts)."
+          : action === "flow"
+          ? "Fix grammar, awkward syntax, or clunky transition flow while keeping the writer's authentic voice. Provide 2-3 smooth replacements."
+          : `Answer the writer's exact request on this selected span: "${customQuestion}". Offer 1-3 surgical phrase replacements ONLY if helpful.`;
+
+      const res = await runPrompt(
+        "You are a surgical inline writing editor. Diagnose the selected span in 1 crisp sentence and offer tight, human-sounding phrase replacements (never over-polished AI clichés like 'tapestry', 'delve', 'testament'). Return strict JSON.",
+        `${promptText ? `ESSAY PROMPT: "${promptText}"\n` : ""}${
+          surroundingContext
+            ? `SURROUNDING PARAGRAPH:\n"""\n${surroundingContext}\n"""\n`
+            : ""
+        }SELECTED PHRASE (${countWords(selectedText)} words):\n"${selectedText}"\n\nTASK: ${actionRule}\n\nReturn STRICT JSON:\n{\n  "type": "wordiness" | "cliche_vague" | "flow_clarity" | "word_choice",\n  "issue": "1 crisp sentence diagnosing the issue or answering their question",\n  "guidance": "Optional 1-sentence coaching tip",\n  "replacements": ["option 1", "option 2", "option 3"]\n}`,
+        700,
+        18000
+      );
+
+      if (!res) {
+        return NextResponse.json(
+          {
+            error:
+              lastModelError || "Could not analyze selection right now.",
+          },
+          { status: 504 }
+        );
+      }
+
+      const parsed = extractJsonObject<{
+        type?: ProWriteAnnotationType;
+        issue?: string;
+        guidance?: string;
+        replacements?: string[];
+      }>(res.text);
+
+      return NextResponse.json({
+        type: parsed?.type || "word_choice",
+        issue:
+          String(parsed?.issue || "").trim() ||
+          "Here are tighter ways to phrase this span while keeping your voice:",
+        guidance: parsed?.guidance ? String(parsed.guidance).trim() : undefined,
+        replacements: Array.isArray(parsed?.replacements)
+          ? parsed!.replacements!
+              .map((r) => String(r || "").trim())
+              .filter((r) => r.length > 0 && r !== selectedText)
+              .slice(0, 3)
+          : [],
+        modelUsed: res.modelUsed,
+      });
+    }
+
+    // =========================================================================
     // MODE: CONDENSE BRAG SHEET INTO TOKEN-SMART PERSONAL MEMORY BANK
     // =========================================================================
     if (mode === "condense_brag_sheet") {
@@ -698,6 +975,7 @@ AVAILABLE CANVAS OPERATIONS (include in "operations" array whenever updating the
 - {"op": "update_section_plan", "sectionId": "exact id", "title": "...", "goal": "...", "beats": ["..."], "targetWords": 80}
 - {"op": "remove_section", "sectionId": "exact id"} (only works on empty sections)
 - {"op": "set_section_feedback", "sectionId": "exact id", "feedback": "1-2 sentence pinned coaching note for this section"}
+- {"op": "set_annotations", "clearExisting": true, "annotations": [{"quote": "exact verbatim 3-15 word phrase from user's text", "type": "wordiness"|"cliche_vague"|"flow_clarity"|"word_choice"|"strength", "issue": "1-sentence diagnosis", "guidance": "optional question/nudge", "replacements": ["tight phrase option 1", "option 2"]}]} (USE THIS whenever critiquing user-written prose so exact phrases light up directly in their manuscript!)
 - {"op": "advance_stage", "stage": "ideation"|"outline"|"drafting"|"revising"|"final"} (ONLY advance stage when the user explicitly asks to move on, e.g. "build the outline" or "let's start drafting", or when transitioning from initial setup into ideation!)
 
 OUTPUT FORMAT (STRICT VALID JSON ONLY — NO MARKDOWN FENCES OUTSIDE JSON, NO SCRATCHPAD THOUGHTS; use single quotes '...' inside text values instead of unescaped double quotes):
@@ -764,9 +1042,31 @@ WRITER'S MESSAGE:
 
     const parsed = parseCoachPayload(llmRes.text);
 
+    // Snap any set_annotations quotes to exact substrings in the writer's prose
+    const referenceProse =
+      doc.stage === "drafting"
+        ? activeSection?.content || ""
+        : getEffectiveDocumentText(doc);
+    const verifiedOps = parsed.operations.map((op) => {
+      if (op && op.op === "set_annotations" && Array.isArray(op.annotations)) {
+        return {
+          ...op,
+          annotations: op.annotations
+            .map((a) => {
+              const snapped = referenceProse
+                ? snapQuoteToSource(referenceProse, String(a?.quote || ""))
+                : String(a?.quote || "").trim();
+              return snapped ? { ...a, quote: snapped } : null;
+            })
+            .filter((x): x is NonNullable<typeof x> => Boolean(x)),
+        };
+      }
+      return op;
+    });
+
     return NextResponse.json({
       reply: parsed.reply,
-      operations: parsed.operations,
+      operations: verifiedOps,
       quickReplies: parsed.quickReplies,
       modelUsed: llmRes.modelUsed,
     });

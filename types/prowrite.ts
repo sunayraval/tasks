@@ -118,6 +118,91 @@ export interface ProWriteDraftSnapshot {
   createdAt: string;
 }
 
+export type ProWriteAnnotationType =
+  | "cliche_vague"
+  | "wordiness"
+  | "flow_clarity"
+  | "word_choice"
+  | "strength"
+  | "user_note";
+
+export const PROWRITE_ANNOTATION_META: Record<
+  ProWriteAnnotationType,
+  {
+    label: string;
+    bgRgba: string;
+    activeBgRgba: string;
+    borderRgba: string;
+    badgeClass: string;
+    dotHex: string;
+  }
+> = {
+  cliche_vague: {
+    label: "Show, Don't Tell / Cliché",
+    bgRgba: "rgba(251, 113, 133, 0.20)",
+    activeBgRgba: "rgba(251, 113, 133, 0.36)",
+    borderRgba: "rgba(253, 164, 175, 0.65)",
+    badgeClass: "border-rose-400/35 bg-rose-500/15 text-rose-200",
+    dotHex: "#fda4af",
+  },
+  wordiness: {
+    label: "Tighten / Trim Words",
+    bgRgba: "rgba(251, 191, 36, 0.20)",
+    activeBgRgba: "rgba(251, 191, 36, 0.36)",
+    borderRgba: "rgba(253, 224, 71, 0.65)",
+    badgeClass: "border-amber-400/35 bg-amber-500/15 text-amber-200",
+    dotHex: "#fde047",
+  },
+  flow_clarity: {
+    label: "Clarity & Flow",
+    bgRgba: "rgba(56, 189, 248, 0.20)",
+    activeBgRgba: "rgba(56, 189, 248, 0.36)",
+    borderRgba: "rgba(125, 211, 252, 0.65)",
+    badgeClass: "border-sky-400/35 bg-sky-500/15 text-sky-200",
+    dotHex: "#7dd3fc",
+  },
+  word_choice: {
+    label: "Sharper Word Choice",
+    bgRgba: "rgba(167, 139, 250, 0.22)",
+    activeBgRgba: "rgba(167, 139, 250, 0.38)",
+    borderRgba: "rgba(196, 181, 253, 0.65)",
+    badgeClass: "border-violet-400/35 bg-violet-500/15 text-violet-200",
+    dotHex: "#c4b5fd",
+  },
+  strength: {
+    label: "Keep · Strongest Line",
+    bgRgba: "rgba(52, 211, 153, 0.18)",
+    activeBgRgba: "rgba(52, 211, 153, 0.34)",
+    borderRgba: "rgba(110, 231, 183, 0.65)",
+    badgeClass: "border-emerald-400/35 bg-emerald-500/15 text-emerald-200",
+    dotHex: "#6ee7b7",
+  },
+  user_note: {
+    label: "Your Highlight",
+    bgRgba: "rgba(250, 204, 21, 0.20)",
+    activeBgRgba: "rgba(250, 204, 21, 0.35)",
+    borderRgba: "rgba(254, 240, 138, 0.65)",
+    badgeClass: "border-yellow-400/35 bg-yellow-500/15 text-yellow-100",
+    dotHex: "#fef08a",
+  },
+};
+
+export interface ProWriteAnnotation {
+  id: string;
+  /** Exact verbatim substring from the writer's prose */
+  quote: string;
+  type: ProWriteAnnotationType;
+  /** Crisp 1-sentence diagnosis of the issue (or why the line works so well) */
+  issue: string;
+  /** Optional coaching nudge / question to help the writer rethink it */
+  guidance?: string;
+  /** 1-3 surgical phrase/word replacement suggestions the writer can 1-click apply */
+  replacements?: string[];
+  sectionId?: string | null;
+  resolved?: boolean;
+  createdAt: string;
+}
+
 export interface ProWriteCoachMessage {
   id: string;
   role: "user" | "assistant";
@@ -141,6 +226,7 @@ export interface ProWriteDocument {
   /** Continuous document buffer used during Revising & Final stages */
   fullDraftOverride?: string;
   drafts: ProWriteDraftSnapshot[];
+  annotations?: ProWriteAnnotation[];
   coachMessages: ProWriteCoachMessage[];
   rollingSummary?: string;
   summarizedUpToIdx?: number;
@@ -223,6 +309,20 @@ export type ProWriteAgentOperation =
   | {
       op: "set_title";
       title: string;
+    }
+  | {
+      op: "set_annotations";
+      clearExisting?: boolean;
+      annotations: Array<{
+        quote: string;
+        type?: ProWriteAnnotationType;
+        issue: string;
+        guidance?: string;
+        replacements?: string[];
+      }>;
+    }
+  | {
+      op: "clear_annotations";
     };
 
 export interface ProWritePersonalMemory {
@@ -520,6 +620,68 @@ export function applyProWriteOperations(
           next.title = clean.slice(0, 90);
           appliedSummaries.push(`Titled project "${next.title}"`);
         }
+        break;
+      }
+
+      case "set_annotations": {
+        if (!Array.isArray(rawOp.annotations) || rawOp.annotations.length === 0)
+          break;
+        const validTypes: ProWriteAnnotationType[] = [
+          "cliche_vague",
+          "wordiness",
+          "flow_clarity",
+          "word_choice",
+          "strength",
+          "user_note",
+        ];
+        const created: ProWriteAnnotation[] = rawOp.annotations
+          .map((a) => {
+            const quote = String(a?.quote || "").trim();
+            const issue = String(a?.issue || "").trim();
+            if (!quote || quote.length < 3 || !issue) return null;
+            const t: ProWriteAnnotationType =
+              a.type && validTypes.includes(a.type) ? a.type : "flow_clarity";
+            const replacements = Array.isArray(a.replacements)
+              ? a.replacements
+                  .map((r) => String(r || "").trim())
+                  .filter((r) => r.length > 0 && r !== quote)
+                  .slice(0, 3)
+              : undefined;
+            return {
+              id: makeProWriteId("ann"),
+              quote,
+              type: t,
+              issue,
+              guidance: a.guidance ? String(a.guidance).trim() : undefined,
+              replacements:
+                replacements && replacements.length > 0
+                  ? replacements
+                  : undefined,
+              sectionId: next.activeSectionId,
+              createdAt: new Date().toISOString(),
+            } as ProWriteAnnotation;
+          })
+          .filter((x): x is ProWriteAnnotation => Boolean(x));
+
+        if (created.length > 0) {
+          const keptExisting = rawOp.clearExisting
+            ? (next.annotations || []).filter((a) => a.type === "user_note")
+            : next.annotations || [];
+          next.annotations = [...keptExisting, ...created];
+          appliedSummaries.push(
+            `Highlighted ${created.length} inline annotation${
+              created.length === 1 ? "" : "s"
+            } on your text`
+          );
+        }
+        break;
+      }
+
+      case "clear_annotations": {
+        next.annotations = (next.annotations || []).filter(
+          (a) => a.type === "user_note"
+        );
+        appliedSummaries.push("Cleared previous inline annotations");
         break;
       }
     }

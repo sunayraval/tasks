@@ -1,6 +1,8 @@
 "use client";
 
 import React, { useState } from "react";
+import { WorkspaceConfig } from "@/types/taskit";
+import { ProWriteAnnotatedEditor } from "@/components/prowrite/ProWriteAnnotatedEditor";
 import {
   PROWRITE_CATEGORY_META,
   ProWriteCategory,
@@ -41,6 +43,9 @@ import {
 interface ProWriteCanvasProps {
   doc: ProWriteDocument;
   isCoachLoading: boolean;
+  workspaceConfig: WorkspaceConfig;
+  effectiveApiKey: string;
+  personalMemoryText?: string;
   onUpdateDoc: (updater: (prev: ProWriteDocument) => ProWriteDocument) => void;
   onCoachAction: (prompt: string, intentHint?: string) => void;
   onNavigateStage: (stage: ProWriteStage) => void;
@@ -52,6 +57,9 @@ const WORD_PRESETS = [150, 250, 350, 500, 650, 1000];
 export const ProWriteCanvas: React.FC<ProWriteCanvasProps> = ({
   doc,
   isCoachLoading,
+  workspaceConfig,
+  effectiveApiKey,
+  personalMemoryText = "",
   onUpdateDoc,
   onCoachAction,
   onNavigateStage,
@@ -387,16 +395,28 @@ export const ProWriteCanvas: React.FC<ProWriteCanvasProps> = ({
 
         {/* Launch Actions */}
         <div className="pt-2 flex flex-wrap items-center justify-between gap-3 border-t border-white/[0.07]">
-          <button
-            type="button"
-            onClick={() => {
-              if (doc.sections.length === 0) addBlankSection();
-              onNavigateStage("drafting");
-            }}
-            className="text-xs text-white/45 hover:text-white transition-colors"
-          >
-            Skip planning &amp; start writing freehand →
-          </button>
+          <div className="flex flex-wrap items-center gap-3">
+            <button
+              type="button"
+              onClick={() => {
+                if (doc.sections.length === 0) addBlankSection();
+                onNavigateStage("drafting");
+              }}
+              className="text-xs text-white/50 hover:text-white transition-colors"
+            >
+              Start writing freehand →
+            </button>
+            <span className="text-white/20">·</span>
+            <button
+              type="button"
+              onClick={() => {
+                onNavigateStage("revising");
+              }}
+              className="text-xs text-primary hover:text-highlight font-medium transition-colors"
+            >
+              Paste existing draft to highlight &amp; line-edit →
+            </button>
+          </div>
 
           <button
             type="button"
@@ -1025,20 +1045,32 @@ export const ProWriteCanvas: React.FC<ProWriteCanvasProps> = ({
               )}
             </div>
 
-            {/* Clean Distraction-Free Human Writing Pad */}
-            <textarea
-              rows={11}
+            {/* Interactive Annotated Manuscript Pad (Highlights + Selection Toolbar + X-Ray) */}
+            <ProWriteAnnotatedEditor
               value={activeSection.content}
-              onChange={(e) =>
+              onChange={(nextVal) =>
                 updateSection(activeSection.id, {
-                  content: e.target.value,
-                  status: e.target.value.trim() ? "writing" : "todo",
+                  content: nextVal,
+                  status: nextVal.trim() ? "writing" : "todo",
                 })
               }
-              placeholder={`Write "${activeSection.title}" in your own words… (stuck? click "Get Unstuck" below or ask your coach on the right)`}
-              className={`w-full min-h-[260px] rounded-2xl border border-white/[0.09] bg-black/35 p-5 text-[15px] text-zinc-100 placeholder:text-white/25 focus:outline-none focus:border-white/25 leading-[1.8] resize-y ${
-                doc.serifFont ? "font-serif" : "font-sans"
-              }`}
+              annotations={doc.annotations || []}
+              onChangeAnnotations={(nextAnns) =>
+                onUpdateDoc((prev) => ({
+                  ...prev,
+                  annotations: nextAnns,
+                  updatedAt: new Date().toISOString(),
+                }))
+              }
+              placeholder={`Write "${activeSection.title}" in your own words… (highlight any phrase for instant tightening/replacements, or click "Annotate Draft")`}
+              serifFont={doc.serifFont}
+              promptText={doc.promptText}
+              targetWordCount={activeSection.targetWords || doc.targetWordCount}
+              personalMemoryText={personalMemoryText}
+              workspaceConfig={workspaceConfig}
+              effectiveApiKey={effectiveApiKey}
+              minHeightClass="min-h-[280px]"
+              onShowToast={onShowToast}
             />
 
             {/* Bottom Section Progression Controls */}
@@ -1249,20 +1281,32 @@ export const ProWriteCanvas: React.FC<ProWriteCanvasProps> = ({
             </div>
           )}
 
-          <textarea
-            rows={15}
+          <ProWriteAnnotatedEditor
             value={fullText}
-            onChange={(e) =>
+            onChange={(nextVal) =>
               onUpdateDoc((prev) => ({
                 ...prev,
-                fullDraftOverride: e.target.value,
+                fullDraftOverride: nextVal,
                 updatedAt: new Date().toISOString(),
               }))
             }
-            placeholder="Your assembled draft lives here — refine freely in your own voice…"
-            className={`w-full min-h-[360px] rounded-2xl border border-white/[0.10] bg-black/35 p-5 text-[15px] text-zinc-100 placeholder:text-white/25 focus:outline-none focus:border-white/25 leading-[1.85] resize-y ${
-              doc.serifFont ? "font-serif" : "font-sans"
-            }`}
+            annotations={doc.annotations || []}
+            onChangeAnnotations={(nextAnns) =>
+              onUpdateDoc((prev) => ({
+                ...prev,
+                annotations: nextAnns,
+                updatedAt: new Date().toISOString(),
+              }))
+            }
+            placeholder="Paste or refine your full draft here — click 'Annotate Draft' above or select any phrase for surgical tightening, diagnosis, and replacements…"
+            serifFont={doc.serifFont}
+            promptText={doc.promptText}
+            targetWordCount={doc.targetWordCount}
+            personalMemoryText={personalMemoryText}
+            workspaceConfig={workspaceConfig}
+            effectiveApiKey={effectiveApiKey}
+            minHeightClass="min-h-[380px]"
+            onShowToast={onShowToast}
           />
         </div>
 
