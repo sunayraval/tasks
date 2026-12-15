@@ -1,4 +1,5 @@
 import { WorkspaceConfig } from "@/types/taskit";
+import { computeProWriteWordCount } from "@/types/prowrite";
 import { resolveInstalledSkillsForPrompt } from "@/utils/skillsLibrary";
 
 export interface UnifiedContextResult {
@@ -91,6 +92,20 @@ export function buildUnifiedKiteContext(opts: {
       `- Active my journey: "${activeJ.title}"${
         activeMs ? ` (current milestone: "${activeMs.title}")` : ""
       }`
+    );
+  }
+
+  // 5b. Active ProWrite Writing Project
+  const activePw =
+    cfg.prowriteState?.documents?.find(
+      (d) => d.id === cfg.prowriteState?.activeDocId
+    ) || cfg.prowriteState?.documents?.[0];
+  if (activePw && (activePw.promptText.trim() || activePw.title !== "Untitled Writing")) {
+    const wc = computeProWriteWordCount(activePw);
+    lines.push(
+      `- Active ProWrite Project: "${activePw.title}" (stage: ${activePw.stage}, ${wc}${
+        activePw.targetWordCount ? `/${activePw.targetWordCount}` : ""
+      } words)`
     );
   }
 

@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import {
   THEME_OPTIONS,
   ThemeName,
@@ -16,10 +16,12 @@ import {
   Check,
   ChevronDown,
   Compass,
+  Feather,
   GraduationCap,
   LogIn,
   LogOut,
   Mail,
+  MoreHorizontal,
   Music,
   Palette,
   RefreshCw,
@@ -74,6 +76,29 @@ export const TopNavBar: React.FC<TopNavBarProps> = React.memo(({
   onSignOut,
 }) => {
   const [themeDropdownOpen, setThemeDropdownOpen] = useState(false);
+  const [otherDropdownOpen, setOtherDropdownOpen] = useState(false);
+  const otherMenuRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    if (!otherDropdownOpen) return;
+    const onPointerDown = (e: MouseEvent) => {
+      if (
+        otherMenuRef.current &&
+        !otherMenuRef.current.contains(e.target as Node)
+      ) {
+        setOtherDropdownOpen(false);
+      }
+    };
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setOtherDropdownOpen(false);
+    };
+    window.addEventListener("mousedown", onPointerDown);
+    window.addEventListener("keydown", onKeyDown);
+    return () => {
+      window.removeEventListener("mousedown", onPointerDown);
+      window.removeEventListener("keydown", onKeyDown);
+    };
+  }, [otherDropdownOpen]);
 
   const activeThemeMeta =
     THEME_OPTIONS.find((t) => t.id === profile.theme) || THEME_OPTIONS[0];
@@ -348,6 +373,72 @@ export const TopNavBar: React.FC<TopNavBarProps> = React.memo(({
                 </span>
               )}
             </button>
+
+            {/* "other" Dropdown -> prowrite */}
+            <div ref={otherMenuRef} className="relative">
+              <button
+                type="button"
+                aria-haspopup="menu"
+                aria-expanded={otherDropdownOpen}
+                onClick={() => setOtherDropdownOpen((v) => !v)}
+                className={`inline-flex items-center gap-1 sm:gap-1.5 rounded-full px-2.5 sm:px-3.5 py-1 text-xs font-semibold transition-colors ${
+                  activeTab === "prowrite"
+                    ? "bg-white/15 text-white shadow-sm border border-white/15"
+                    : "text-white/60 hover:text-white border border-transparent"
+                }`}
+              >
+                <MoreHorizontal
+                  className={`w-3.5 h-3.5 ${
+                    activeTab === "prowrite" ? "text-primary" : "text-white/50"
+                  }`}
+                />
+                <span className="whitespace-nowrap">
+                  {activeTab === "prowrite" ? "other · prowrite" : "other"}
+                </span>
+                <ChevronDown
+                  className={`w-3 h-3 text-white/45 transition-transform duration-200 ${
+                    otherDropdownOpen ? "rotate-180" : ""
+                  }`}
+                />
+              </button>
+
+              {otherDropdownOpen && (
+                <div
+                  role="menu"
+                  className="absolute right-0 mt-2 w-52 rounded-2xl border border-white/15 bg-[#0c0e14]/95 backdrop-blur-2xl p-1.5 shadow-2xl z-50"
+                >
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => {
+                      onSelectTab("prowrite");
+                      setOtherDropdownOpen(false);
+                    }}
+                    className={`w-full flex items-start gap-2.5 rounded-xl px-3 py-2 text-left transition-colors ${
+                      activeTab === "prowrite"
+                        ? "bg-white/[0.12] text-white"
+                        : "text-white/80 hover:text-white hover:bg-white/[0.07]"
+                    }`}
+                  >
+                    <Feather className="w-4 h-4 text-primary shrink-0 mt-0.5" />
+                    <div className="min-w-0 flex-1">
+                      <div className="flex items-center justify-between gap-1">
+                        <span className="text-xs font-semibold">prowrite</span>
+                        {(workspaceConfig.prowriteState?.documents?.length ||
+                          0) > 0 && (
+                          <span className="rounded-full bg-white/10 px-1.5 py-0.5 text-[10px] font-mono text-white/65">
+                            {workspaceConfig.prowriteState?.documents?.length}
+                          </span>
+                        )}
+                      </div>
+                      <p className="text-[10.5px] text-white/45 leading-snug">
+                        Guided human-first writing studio
+                      </p>
+                    </div>
+                  </button>
+                </div>
+              )}
+            </div>
           </div>
         )}
 

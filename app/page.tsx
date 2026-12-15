@@ -101,6 +101,12 @@ const StudyModeView = dynamic(
   { ssr: false, loading: TabLoader }
 );
 
+const ProWriteView = dynamic(
+  () =>
+    import("@/components/prowrite/ProWriteView").then((m) => m.ProWriteView),
+  { ssr: false, loading: TabLoader }
+);
+
 const MyViewOverlay = dynamic(
   () =>
     import("@/components/myview/MyViewOverlay").then((m) => m.MyViewOverlay),
@@ -2877,6 +2883,17 @@ export default function KiteWorkspacePage() {
                     onSyncCanvasTasks={handleSyncCanvasTasks}
                     onSyncCanvasApi={handleSyncCanvasApi}
                     onImportCalendarDeadlines={handleImportCalendarDeadlines}
+                    onShowToast={showToast}
+                  />
+                ) : effectiveTab === "prowrite" ? (
+                  /* prowrite: Milestone-Driven Guided Human Writing Studio + Editorial Coach */
+                  <ProWriteView
+                    profile={profile}
+                    workspaceConfig={workspaceConfig}
+                    hasApiKey={hasGeminiApiKey}
+                    effectiveApiKey={effectiveApiKey}
+                    onUpdateWorkspaceConfig={handleUpdateWorkspaceConfig}
+                    onOpenApiKeySetup={handleOpenApiKeySetup}
                     onShowToast={showToast}
                   />
                 ) : effectiveTab === "study" ? (

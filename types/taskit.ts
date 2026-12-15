@@ -1,3 +1,5 @@
+import type { ProWriteState } from "@/types/prowrite";
+
 export type ThemeName =
   | "monochrome"
   | "cyber_ocean"
@@ -406,6 +408,7 @@ export interface WorkspaceConfig {
   customExams?: ExamAutopilotItem[];
   personalSkillsMd?: string;
   installedSkillIds?: string[];
+  prowriteState?: ProWriteState | null;
 }
 
 export type NavPosition = "left" | "top";
@@ -419,6 +422,7 @@ export type WorkspaceTab =
   | "player"
   | "stats"
   | "study"
+  | "prowrite"
   | "settings";
 
 export type AIModelChoice = "lite" | "flash" | "pro";
@@ -1053,6 +1057,7 @@ export function getWorkspaceConfig(profile: UserProfile): WorkspaceConfig {
     memoryNotes: Array.isArray(raw.memoryNotes) ? raw.memoryNotes : [],
     studySession: raw.studySession || null,
     journeyState: raw.journeyState || null,
+    prowriteState: raw.prowriteState || null,
     cursingMode: Boolean(raw.cursingMode),
     navPosition: raw.navPosition === "top" ? "top" : "left",
     taskSnapshots:

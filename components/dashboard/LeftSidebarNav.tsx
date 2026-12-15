@@ -14,13 +14,16 @@ import {
   BarChart3,
   CalendarClock,
   Check,
+  ChevronDown,
   ChevronRight,
   Compass,
+  Feather,
   GraduationCap,
   LogIn,
   LogOut,
   Mail,
   Menu,
+  MoreHorizontal,
   Music,
   Palette,
   PanelLeftClose,
@@ -67,6 +70,7 @@ const TAB_LABELS: Record<WorkspaceTab, string> = {
   player: "my player",
   stats: "my stats",
   study: "my flo",
+  prowrite: "prowrite",
   settings: "settings",
 };
 
@@ -93,6 +97,13 @@ export const LeftSidebarNav: React.FC<LeftSidebarNavProps> = React.memo(
     const [collapsed, setCollapsed] = useState(false);
     const [mobileOpen, setMobileOpen] = useState(false);
     const [themeMenuOpen, setThemeMenuOpen] = useState(false);
+    const [otherOpen, setOtherOpen] = useState(activeTab === "prowrite");
+
+    useEffect(() => {
+      if (activeTab === "prowrite") {
+        setOtherOpen(true);
+      }
+    }, [activeTab]);
 
     useEffect(() => {
       if (!mobileOpen) return;
@@ -115,6 +126,7 @@ export const LeftSidebarNav: React.FC<LeftSidebarNavProps> = React.memo(
     const studyPct = workspaceConfig.studySession?.syllabus
       ? computeSyllabusProgress(workspaceConfig.studySession.syllabus).percentage
       : null;
+    const prowriteCount = workspaceConfig.prowriteState?.documents?.length || 0;
 
     const handleNavSelect = (tab: WorkspaceTab, resetChat = false) => {
       onSelectTab(tab);
@@ -542,6 +554,109 @@ export const LeftSidebarNav: React.FC<LeftSidebarNavProps> = React.memo(
                         </span>
                       )}
                     </button>
+                  )}
+                </div>
+
+                {/* Group 3: Other Dropdown -> ProWrite */}
+                <div className="space-y-1 relative">
+                  <button
+                    type="button"
+                    aria-expanded={otherOpen}
+                    onClick={() => setOtherOpen((v) => !v)}
+                    title={isCompact ? "other (prowrite)" : undefined}
+                    className={`w-full flex items-center ${
+                      isCompact
+                        ? "justify-center px-0 py-2.5"
+                        : "justify-between px-2.5 py-2"
+                    } rounded-xl text-[13px] font-medium transition-colors ${
+                      activeTab === "prowrite"
+                        ? "bg-white/[0.10] text-white border border-white/[0.12]"
+                        : "text-white/65 hover:text-white hover:bg-white/[0.06] border border-transparent"
+                    }`}
+                  >
+                    <span className="flex items-center gap-2.5 min-w-0">
+                      <MoreHorizontal
+                        className={`w-4 h-4 shrink-0 ${
+                          activeTab === "prowrite"
+                            ? "text-primary"
+                            : "text-white/50"
+                        }`}
+                      />
+                      {!isCompact && <span className="truncate">other</span>}
+                    </span>
+                    {!isCompact && (
+                      <ChevronDown
+                        className={`w-3.5 h-3.5 text-white/45 transition-transform duration-200 ${
+                          otherOpen ? "rotate-180" : ""
+                        }`}
+                      />
+                    )}
+                  </button>
+
+                  {otherOpen && !isCompact && (
+                    <div className="pl-3.5 pr-0.5 pt-0.5 space-y-1 border-l border-white/[0.08] ml-4">
+                      <button
+                        type="button"
+                        onClick={() => handleNavSelect("prowrite")}
+                        className={`w-full flex items-center justify-between px-2.5 py-2 rounded-xl text-[12.5px] font-medium transition-colors ${
+                          activeTab === "prowrite"
+                            ? "bg-white/[0.14] text-white font-semibold border border-white/[0.14]"
+                            : "text-white/70 hover:text-white hover:bg-white/[0.06] border border-transparent"
+                        }`}
+                      >
+                        <span className="flex items-center gap-2 min-w-0">
+                          <Feather
+                            className={`w-3.5 h-3.5 shrink-0 ${
+                              activeTab === "prowrite"
+                                ? "text-primary"
+                                : "text-white/50"
+                            }`}
+                          />
+                          <span className="truncate">prowrite</span>
+                        </span>
+                        {prowriteCount > 0 && (
+                          <span
+                            className={`rounded-full px-1.5 py-0.5 text-[10px] font-mono leading-none ${
+                              activeTab === "prowrite"
+                                ? "bg-primary/25 text-highlight"
+                                : "bg-white/10 text-white/60"
+                            }`}
+                          >
+                            {prowriteCount}
+                          </span>
+                        )}
+                      </button>
+                    </div>
+                  )}
+
+                  {otherOpen && isCompact && (
+                    <div className="absolute left-full top-0 ml-2 z-50 w-44 rounded-2xl border border-white/15 bg-[#0c0e14]/95 backdrop-blur-2xl p-1.5 shadow-2xl">
+                      <div className="px-2.5 py-1 text-[10px] font-mono uppercase tracking-wider text-white/40">
+                        other
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          handleNavSelect("prowrite");
+                          setOtherOpen(false);
+                        }}
+                        className={`w-full flex items-center justify-between rounded-xl px-2.5 py-2 text-xs font-medium transition-colors ${
+                          activeTab === "prowrite"
+                            ? "bg-white/[0.14] text-white font-semibold"
+                            : "text-white/75 hover:text-white hover:bg-white/[0.07]"
+                        }`}
+                      >
+                        <span className="flex items-center gap-2">
+                          <Feather className="w-3.5 h-3.5 text-primary" />
+                          <span>prowrite</span>
+                        </span>
+                        {prowriteCount > 0 && (
+                          <span className="rounded-full bg-white/10 px-1.5 py-0.5 text-[10px] font-mono text-white/65">
+                            {prowriteCount}
+                          </span>
+                        )}
+                      </button>
+                    </div>
                   )}
                 </div>
               </nav>
