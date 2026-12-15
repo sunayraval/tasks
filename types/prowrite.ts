@@ -147,6 +147,8 @@ export interface ProWriteDocument {
   obsidianVault?: string;
   pinned?: boolean;
   serifFont?: boolean;
+  /** Defaults to true; can be toggled off for impersonal academic papers */
+  usePersonalMemory?: boolean;
   createdAt: string;
   updatedAt: string;
 }
@@ -223,9 +225,17 @@ export type ProWriteAgentOperation =
       title: string;
     };
 
+export interface ProWritePersonalMemory {
+  rawBragSheet: string;
+  condensedBank?: string;
+  voiceNotes?: string;
+  updatedAt: string;
+}
+
 export interface ProWriteState {
   activeDocId: string | null;
   documents: ProWriteDocument[];
+  personalMemory?: ProWritePersonalMemory | null;
   updatedAt: string;
 }
 

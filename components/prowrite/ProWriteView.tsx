@@ -18,7 +18,9 @@ import {
 } from "@/types/prowrite";
 import { ProWriteCanvas } from "@/components/prowrite/ProWriteCanvas";
 import { ProWriteCoachPanel } from "@/components/prowrite/ProWriteCoachPanel";
+import { ProWriteMemoryModal } from "@/components/prowrite/ProWriteMemoryModal";
 import {
+  Brain,
   Check,
   ExternalLink,
   Feather,
@@ -104,6 +106,7 @@ export const ProWriteView: React.FC<ProWriteViewProps> = ({
 
   const [libraryOpen, setLibraryOpen] = useState(false);
   const [coachOpen, setCoachOpen] = useState(true);
+  const [memoryModalOpen, setMemoryModalOpen] = useState(false);
   const [searchQuery, setSearchQuery] = useState("");
   const [renamingId, setRenamingId] = useState<string | null>(null);
   const [renameDraft, setRenameDraft] = useState("");
@@ -330,6 +333,15 @@ export const ProWriteView: React.FC<ProWriteViewProps> = ({
           document: latestDoc,
           message: clean,
           intentHint,
+          personalMemory: pwState.personalMemory || null,
+          otherDocTitles: pwState.documents
+            .filter(
+              (d) =>
+                d.id !== latestDoc.id &&
+                d.title &&
+                d.title !== "Untitled Writing"
+            )
+            .map((d) => d.title),
           aiProvider: workspaceConfig.aiProvider,
           nvidiaModel: workspaceConfig.nvidiaModel,
           geminiModel: workspaceConfig.geminiModel,
@@ -536,6 +548,27 @@ export const ProWriteView: React.FC<ProWriteViewProps> = ({
             >
               <ExternalLink className="w-3 h-3" />
               <span>Obsidian</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setMemoryModalOpen(true)}
+              title="Personal Coach Memory & Brag Sheet"
+              className={`inline-flex items-center gap-1.5 rounded-full border px-3 py-1 text-xs font-medium transition-colors ${
+                (pwState.personalMemory?.condensedBank?.trim() ||
+                  pwState.personalMemory?.rawBragSheet?.trim()) &&
+                activeDoc.usePersonalMemory !== false
+                  ? "border-emerald-400/35 bg-emerald-500/[0.10] text-emerald-200 hover:bg-emerald-500/[0.18]"
+                  : "border-white/[0.10] bg-white/[0.04] text-white/70 hover:text-white"
+              }`}
+            >
+              <Brain className="w-3 h-3" />
+              <span>Memory</span>
+              {(pwState.personalMemory?.condensedBank?.trim() ||
+                pwState.personalMemory?.rawBragSheet?.trim()) &&
+                activeDoc.usePersonalMemory !== false && (
+                  <span className="h-1.5 w-1.5 rounded-full bg-emerald-400" />
+                )}
             </button>
 
             <button
@@ -787,6 +820,32 @@ export const ProWriteView: React.FC<ProWriteViewProps> = ({
           />
         )}
       </div>
+
+      {/* Global Personal Coach Memory & Brag Sheet Modal */}
+      <ProWriteMemoryModal
+        isOpen={memoryModalOpen}
+        memory={pwState.personalMemory}
+        activeDocTitle={activeDoc.title}
+        useMemoryInActiveDoc={activeDoc.usePersonalMemory !== false}
+        workspaceConfig={workspaceConfig}
+        effectiveApiKey={effectiveApiKey}
+        onSaveMemory={(nextMem) =>
+          commitState((prev) => ({
+            ...prev,
+            personalMemory: nextMem,
+            updatedAt: nextMem.updatedAt,
+          }))
+        }
+        onToggleUseInActiveDoc={(enabled) =>
+          updateActiveDoc((prev) => ({
+            ...prev,
+            usePersonalMemory: enabled,
+            updatedAt: new Date().toISOString(),
+          }))
+        }
+        onClose={() => setMemoryModalOpen(false)}
+        onShowToast={onShowToast}
+      />
     </div>
   );
 };

@@ -81,7 +81,8 @@ function extractJsonObject<T = Record<string, unknown>>(rawText: string): T | nu
 export async function POST(request: Request) {
   try {
     const body = await request.json();
-    const mode: "coach_turn" | "compact_memory" = body.mode || "coach_turn";
+    const mode: "coach_turn" | "compact_memory" | "condense_brag_sheet" =
+      body.mode || "coach_turn";
     const workspaceConfig = (body.workspaceConfig || {}) as Partial<WorkspaceConfig>;
 
     const customApiKey: string = (
@@ -338,6 +339,56 @@ export async function POST(request: Request) {
     };
 
     // =========================================================================
+    // MODE: CONDENSE BRAG SHEET INTO TOKEN-SMART PERSONAL MEMORY BANK
+    // =========================================================================
+    if (mode === "condense_brag_sheet") {
+      const rawBragSheet = String(body.rawBragSheet || "")
+        .trim()
+        .slice(0, 16000);
+      const voiceNotes = String(body.voiceNotes || "").trim().slice(0, 800);
+
+      if (!rawBragSheet) {
+        return NextResponse.json(
+          { error: "Paste your brag sheet or experiences first." },
+          { status: 400 }
+        );
+      }
+
+      const res = await runPrompt(
+        "You distill a writer's brag sheet, resume, and personal notes into a high-density, lossless ~260-word Personal Story & Experience Bank so a writing coach remembers every concrete detail without wasting tokens. Return strict JSON.",
+        `RAW BRAG SHEET / EXPERIENCES:\n"""\n${rawBragSheet}\n"""\n${
+          voiceNotes ? `\nVOICE NOTES:\n${voiceNotes}\n` : ""
+        }\nOrganize into ultra-dense bullets preserving ALL specific names, clubs, projects, metrics, awards, quirky interests, and defining personal moments/failures:\n- **Roles & Projects:** ...\n- **Specific Stories & Turning Points:** ...\n- **Quirks, Values & Intellectual Threads:** ...\n\nReturn strict JSON:\n{ "condensedBank": "..." }`,
+        750,
+        22000
+      );
+
+      if (!res) {
+        return NextResponse.json(
+          {
+            error:
+              lastModelError ||
+              "Could not condense brag sheet right now. Check your API key.",
+          },
+          { status: 504 }
+        );
+      }
+
+      const parsed = extractJsonObject<{ condensedBank?: string }>(res.text);
+      const cleanBank =
+        (parsed?.condensedBank || "").trim() ||
+        res.text
+          .replace(/<think>[\s\S]*?<\/think>/gi, "")
+          .replace(/^```(?:json)?\s*|\s*```$/gi, "")
+          .trim();
+
+      return NextResponse.json({
+        condensedBank: cleanBank.slice(0, 2600),
+        modelUsed: res.modelUsed,
+      });
+    }
+
+    // =========================================================================
     // MODE: COMPACT ROLLING COACH MEMORY (Token & Context Limit Saving)
     // =========================================================================
     if (mode === "compact_memory") {
@@ -385,6 +436,16 @@ export async function POST(request: Request) {
     const doc = body.document as ProWriteDocument | undefined;
     const userMessage = String(body.message || "").trim();
     const intentHint = String(body.intentHint || "").trim();
+    const personalMemory = body.personalMemory as
+      | { rawBragSheet?: string; condensedBank?: string; voiceNotes?: string }
+      | null
+      | undefined;
+    const otherDocTitles = Array.isArray(body.otherDocTitles)
+      ? (body.otherDocTitles as unknown[])
+          .map((t) => String(t || "").trim())
+          .filter(Boolean)
+          .slice(0, 10)
+      : [];
 
     if (!doc) {
       return NextResponse.json(
@@ -521,6 +582,30 @@ OUTPUT FORMAT (STRICT VALID JSON ONLY — NO MARKDOWN FENCES OUTSIDE JSON, NO SC
   "quickReplies": ["2-3 short clickable next actions/replies tailored to this exact moment"]
 }`;
 
+    const personalMemoryEnabled = doc.usePersonalMemory !== false;
+    const memoryBody = personalMemoryEnabled
+      ? (
+          personalMemory?.condensedBank?.trim() ||
+          personalMemory?.rawBragSheet?.trim() ||
+          ""
+        ).slice(0, 2800)
+      : "";
+    const voiceBody = personalMemoryEnabled
+      ? (personalMemory?.voiceNotes || "").trim().slice(0, 600)
+      : "";
+    const personalMemoryBlock =
+      memoryBody || voiceBody
+        ? `\nWRITER'S PERSONAL BRAG SHEET & MEMORY BANK (draw from these real experiences when suggesting angles, hooks, or connections — ask the writer to unpack specific scenes in their own words, NEVER write the prose for them!):\n${
+            memoryBody ? `${memoryBody}\n` : ""
+          }${voiceBody ? `Personal Voice Preferences: ${voiceBody}\n` : ""}${
+            otherDocTitles.length > 0
+              ? `Other Saved Writings by This User (avoid repeating the exact same centerpiece story unless asked): ${otherDocTitles.join(
+                  " · "
+                )}\n`
+              : ""
+          }`
+        : "";
+
     const userPrompt = `PROJECT METADATA:
 - Title: "${doc.title}"
 - Category: ${catMeta.label} (${doc.category})
@@ -532,7 +617,7 @@ OUTPUT FORMAT (STRICT VALID JSON ONLY — NO MARKDOWN FENCES OUTSIDE JSON, NO SC
 """
 ${doc.promptText || "(Not specified yet)"}
 """
-${doc.rollingSummary ? `\nEARLIER COACHING MEMORY:\n${doc.rollingSummary}\n` : ""}
+${personalMemoryBlock}${doc.rollingSummary ? `\nEARLIER COACHING MEMORY:\n${doc.rollingSummary}\n` : ""}
 ${stageSnapshot}
 ${unifiedCtx.contextBlock ? `${unifiedCtx.contextBlock}\n` : ""}
 ${recentMessages ? `\nRECENT CONVERSATION:\n${recentMessages}\n` : ""}
