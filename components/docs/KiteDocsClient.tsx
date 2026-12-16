@@ -578,7 +578,7 @@ export function KiteDocsClient() {
                       Go to <strong className="text-white">Settings → Sync &amp; Alerts → Kite MCP Server</strong> and click{" "}
                       <strong className="text-white">Generate Key</strong>. By default, the endpoint is strictly{" "}
                       <strong className="text-white">Read-Only</strong>; toggle{" "}
-                      <span className="font-mono text-white/85">Allow MCP Write Tools</span> if you want Gemini to also create or complete tasks directly.
+                      <span className="font-mono text-white/85">Allow Full Two-Way MCP Write Tools</span> to let Gemini edit tasks, schedule My Day, start Focus Flights, update Journeys, save ProWrite drafts, append my flo notes, and save Memory/`skills.md` rules.
                     </>
                   ),
                 },
@@ -587,13 +587,31 @@ export function KiteDocsClient() {
                   body: (
                     <>
                       Open <strong className="text-white">gemini.google.com → Settings → Connected Apps → Connect to an MCP server</strong>.
-                      Either paste{" "}
+                      Click <strong className="text-white">Copy URL w/ Key</strong> in Kite Settings and paste{" "}
                       <span className="font-mono text-white/90">https://kite.sunayraval.com/api/mcp?key=kt_mcp_YOUR_KEY</span>{" "}
-                      as the MCP Server URL, or enter{" "}
-                      <span className="font-mono text-white/90">https://kite.sunayraval.com/api/mcp</span> and pass{" "}
-                      <span className="font-mono text-white/90">Authorization: Bearer kt_mcp_YOUR_KEY</span> under <strong className="text-white">Additional settings</strong>.
+                      (or use the base URL with an <span className="font-mono text-white/90">Authorization: Bearer</span> header under <strong className="text-white">Additional settings</strong>).
                     </>
                   ),
+                },
+              ]}
+            />
+            <FeatureGrid
+              items={[
+                {
+                  title: "8 Read Tools (Auto-Approved)",
+                  desc: "get_kite_overview, list_tasks, get_my_day, get_academics (Canvas grades + exams), get_my_journey, get_my_flo, get_prowrite, and get_memory_and_skills.",
+                },
+                {
+                  title: "12 Two-Way Write Tools",
+                  desc: "create_task, complete_task, update_task, delete_task, manage_subtasks, schedule_my_day, start_focus_flight, manage_journey, save_prowrite_update, append_study_notes, log_mistake, and save_memory_note.",
+                },
+                {
+                  title: "4 Built-In MCP Prompts",
+                  desc: "morning_brief, plan_my_day, exam_triage, and essay_coach — ready to trigger directly from MCP-compatible clients.",
+                },
+                {
+                  title: "Live MCP Activity Audit Log",
+                  desc: "Every read and write call Gemini makes is logged in Settings → Sync & Alerts → Recent MCP Activity so you can verify everything touched.",
                 },
               ]}
             />

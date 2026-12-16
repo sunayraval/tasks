@@ -370,6 +370,14 @@ export interface ExamAutopilotItem {
   targetGrade?: number;
 }
 
+export interface McpActivityEntry {
+  id: string;
+  tool: string;
+  summary: string;
+  ok: boolean;
+  timestamp: string;
+}
+
 export interface WorkspaceConfig {
   workspaceTitle: string;
   workspaceSubtitle: string;
@@ -411,8 +419,10 @@ export interface WorkspaceConfig {
   prowriteState?: ProWriteState | null;
   /** Cryptographic Bearer key gating remote MCP clients (/api/mcp) */
   mcpToken?: string | null;
-  /** When false (default), /api/mcp is strictly read-only; when true, allows create_task / complete_task */
+  /** When false (default), /api/mcp is strictly read-only; when true, allows full two-way write tools */
   mcpAllowWrites?: boolean;
+  /** Recent MCP tool calls executed by external agents (capped at 15) */
+  mcpActivityLog?: McpActivityEntry[];
 }
 
 export type NavPosition = "left" | "top";
@@ -1107,6 +1117,9 @@ export function getWorkspaceConfig(profile: UserProfile): WorkspaceConfig {
     mcpToken:
       typeof raw.mcpToken === "string" ? raw.mcpToken : null,
     mcpAllowWrites: Boolean(raw.mcpAllowWrites),
+    mcpActivityLog: Array.isArray(raw.mcpActivityLog)
+      ? raw.mcpActivityLog.slice(0, 15)
+      : [],
     activeFlight:
       raw.activeFlight && typeof raw.activeFlight === "object"
         ? {

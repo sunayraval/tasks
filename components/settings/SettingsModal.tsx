@@ -3065,10 +3065,10 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                       <div className="flex items-center justify-between gap-3 rounded-xl border border-white/10 bg-black/45 px-3 py-2">
                         <div className="min-w-0">
                           <div className="text-[11.5px] font-medium text-white">
-                            Allow MCP Write Tools (`create_task`, `complete_task`)
+                            Allow Full Two-Way MCP Write Tools (12 tools across Kite)
                           </div>
                           <div className="text-[10.5px] text-white/45">
-                            Off by default so external agents can only read your Kite workspace.
+                            Tasks &amp; subtasks, My Day scheduling, Focus Flight, Journeys, ProWrite, my flo notes &amp; Mistake Vault, Memory &amp; skills.md.
                           </div>
                         </div>
                         <button
@@ -3100,7 +3100,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                         <div className="rounded-xl border border-white/10 bg-black/55 p-3 space-y-2">
                           <div className="flex flex-wrap items-center justify-between gap-2 text-[10.5px] text-white/50">
                             <span>
-                              MCP Client Config (Gemini CLI / Enterprise, Claude, Cursor, Antigravity):
+                              MCP Client Config (gemini.google.com Connected Apps, Claude, Cursor, CLI):
                             </span>
                             <div className="flex items-center gap-3">
                               <button
@@ -3134,6 +3134,58 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                           </pre>
                         </div>
                       )}
+
+                      {/* Recent MCP Activity Audit Feed */}
+                      {Array.isArray(workspaceConfig.mcpActivityLog) &&
+                        workspaceConfig.mcpActivityLog.length > 0 && (
+                          <div className="rounded-xl border border-white/10 bg-black/50 p-3 space-y-2">
+                            <div className="flex items-center justify-between">
+                              <span className="text-[10.5px] font-semibold uppercase tracking-wider text-white/45">
+                                Recent MCP Activity ({workspaceConfig.mcpActivityLog.length})
+                              </span>
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  onUpdateWorkspaceConfig({ mcpActivityLog: [] });
+                                  onShowToast?.("Cleared MCP activity log");
+                                }}
+                                className="text-[10.5px] text-white/45 hover:text-white transition-colors"
+                              >
+                                Clear
+                              </button>
+                            </div>
+                            <div className="space-y-1.5 max-h-40 overflow-y-auto pr-1">
+                              {workspaceConfig.mcpActivityLog.slice(0, 10).map((entry) => (
+                                <div
+                                  key={entry.id}
+                                  className="flex items-start justify-between gap-2 text-[11px]"
+                                >
+                                  <div className="flex items-start gap-2 min-w-0">
+                                    <span
+                                      className={`mt-1.5 h-1.5 w-1.5 rounded-full shrink-0 ${
+                                        entry.ok ? "bg-emerald-400" : "bg-rose-400"
+                                      }`}
+                                    />
+                                    <div className="min-w-0">
+                                      <span className="font-mono text-white/90 mr-1.5">
+                                        {entry.tool}
+                                      </span>
+                                      <span className="text-white/55 break-words">
+                                        {entry.summary}
+                                      </span>
+                                    </div>
+                                  </div>
+                                  <span className="text-[10px] font-mono text-white/35 shrink-0">
+                                    {new Date(entry.timestamp).toLocaleTimeString([], {
+                                      hour: "numeric",
+                                      minute: "2-digit",
+                                    })}
+                                  </span>
+                                </div>
+                              ))}
+                            </div>
+                          </div>
+                        )}
                     </div>
                   );
                 })()}
