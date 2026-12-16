@@ -179,6 +179,7 @@ final class GeminiCodeStore: ObservableObject {
     @Published var geminiBinaryPath: String = "/opt/homebrew/bin/gemini"
     @Published var cliVersion: String = "v0.74"
     @Published var customGeminiApiKey: String = ""
+    @Published var googleCloudProjectId: String = ""
     @Published var availableModels: [String] = [
         "",
         "gemini-2.5-pro",
@@ -236,7 +237,7 @@ final class GeminiCodeStore: ObservableObject {
 
         detectGeminiBinary()
         loadPrefs()
-        ensureDefaultAuthSettings()
+        syncAuthSettingsToCLI()
         loadThreads()
         loadMCPSettings()
 
@@ -276,6 +277,15 @@ final class GeminiCodeStore: ObservableObject {
         if let envKey = ProcessInfo.processInfo.environment["GEMINI_API_KEY"],
            !envKey.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
             authStatus = .authenticatedApiKey
+            return
+        }
+        if !googleCloudProjectId.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            authStatus = .authenticatedGoogle
+            return
+        }
+        if let envProj = ProcessInfo.processInfo.environment["GOOGLE_CLOUD_PROJECT"],
+           !envProj.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            authStatus = .authenticatedGoogle
             return
         }
 
@@ -335,9 +345,12 @@ final class GeminiCodeStore: ObservableObject {
         env["TERM"] = "xterm-256color"
         env["NO_COLOR"] = "1"
         let trimmedKey = customGeminiApiKey.trimmingCharacters(in: .whitespacesAndNewlines)
+        let trimmedProj = googleCloudProjectId.trimmingCharacters(in: .whitespacesAndNewlines)
         if !trimmedKey.isEmpty {
             env["GEMINI_API_KEY"] = trimmedKey
-        } else {
+            env.removeValue(forKey: "GOOGLE_GENAI_USE_GCA")
+        } else if !trimmedProj.isEmpty {
+            env["GOOGLE_CLOUD_PROJECT"] = trimmedProj
             env["GOOGLE_GENAI_USE_GCA"] = "true"
         }
         return env
@@ -421,6 +434,9 @@ final class GeminiCodeStore: ObservableObject {
         if let k = dict["geminiApiKey"] {
             customGeminiApiKey = k
         }
+        if let p = dict["googleCloudProjectId"] {
+            googleCloudProjectId = p
+        }
         if let bin = dict["geminiBinaryPath"], !bin.isEmpty,
            FileManager.default.isExecutableFile(atPath: bin) {
             geminiBinaryPath = bin
@@ -430,11 +446,13 @@ final class GeminiCodeStore: ObservableObject {
     func savePrefs() {
         let dict: [String: String] = [
             "geminiApiKey": customGeminiApiKey,
+            "googleCloudProjectId": googleCloudProjectId,
             "geminiBinaryPath": geminiBinaryPath
         ]
         if let data = try? JSONSerialization.data(withJSONObject: dict, options: [.prettyPrinted]) {
             try? data.write(to: prefsFileURL, options: .atomic)
         }
+        syncAuthSettingsToCLI()
         Task { await checkAuthStatus() }
     }
 
@@ -673,7 +691,9 @@ final class GeminiCodeStore: ObservableObject {
                 .joined(separator: "\n")
             guard !meaningful.isEmpty else { return }
             Task { @MainActor [weak self] in
-                if meaningful.contains("Please set an Auth method") || meaningful.contains("Opening authentication page") {
+                if meaningful.contains("Please set an Auth method") ||
+                   meaningful.contains("Opening authentication page") ||
+                   meaningful.contains("no longer supported for Gemini Code Assist for individuals") {
                     triggeredAuthPrompt = true
                     self?.authStatus = .unauthenticated
                 }
@@ -710,7 +730,7 @@ final class GeminiCodeStore: ObservableObject {
 
                 if triggeredAuthPrompt {
                     isErr = true
-                    finalContent = "Gemini CLI needs your Google Sign-In (or a `GEMINI_API_KEY`) in this CLI runtime before it can run."
+                    finalContent = "Gemini CLI requires a **Gemini API Key** (free from Google AI Studio at `https://aistudio.google.com/apikey`) or a **Google Cloud Project ID** for Enterprise/Workspace accounts — Google retired personal OAuth (`oauth-personal`) on this CLI client."
                 } else if let errMsg = capturedErrorMsg, !errMsg.isEmpty {
                     isErr = true
                     finalContent = finalContent.isEmpty ? "**CLI Error:** \(errMsg)" : "\(finalContent)\n\n**Error:** \(errMsg)"
@@ -938,14 +958,24 @@ final class GeminiCodeStore: ObservableObject {
         loadMCPSettings()
     }
 
-    func ensureDefaultAuthSettings() {
+    func syncAuthSettingsToCLI() {
         var root = readGeminiSettingsRoot()
         var security = (root["security"] as? [String: Any]) ?? [:]
         var auth = (security["auth"] as? [String: Any]) ?? [:]
-        if (auth["selectedType"] as? String)?.isEmpty ?? true {
-            auth["selectedType"] = "oauth-personal"
-            security["auth"] = auth
-            root["security"] = security
+        let trimmedKey = customGeminiApiKey.trimmingCharacters(in: .whitespacesAndNewlines)
+
+        if !trimmedKey.isEmpty {
+            if (auth["selectedType"] as? String) != "gemini-api-key" {
+                auth["selectedType"] = "gemini-api-key"
+                security["auth"] = auth
+                root["security"] = security
+                writeGeminiSettingsRoot(root)
+            }
+        } else if (auth["selectedType"] as? String) == "oauth-personal" {
+            // Google retired personal GCA OAuth on this CLI client; clear stale setting so env vars work.
+            auth.removeValue(forKey: "selectedType")
+            if auth.isEmpty { security.removeValue(forKey: "auth") } else { security["auth"] = auth }
+            if security.isEmpty { root.removeValue(forKey: "security") } else { root["security"] = security }
             writeGeminiSettingsRoot(root)
         }
     }
@@ -992,10 +1022,14 @@ final class GeminiCodeStore: ObservableObject {
     // MARK: Integrated Shell & One-Click Google OAuth Launcher
 
     func launchInteractiveGoogleLoginInTerminal() {
+        let proj = googleCloudProjectId.trimmingCharacters(in: .whitespacesAndNewlines)
+        let envPrefix = proj.isEmpty
+            ? "GOOGLE_GENAI_USE_GCA=true"
+            : "GOOGLE_CLOUD_PROJECT=\"\(proj)\" GOOGLE_GENAI_USE_GCA=true"
         let script = """
         tell application "Terminal"
             activate
-            do script "export PATH=/opt/homebrew/bin:/usr/local/bin:$PATH; GOOGLE_GENAI_USE_GCA=true \(geminiBinaryPath)"
+            do script "export PATH=/opt/homebrew/bin:/usr/local/bin:$PATH; \(envPrefix) \(geminiBinaryPath)"
         end tell
         """
         let proc = Process()
@@ -1778,60 +1812,80 @@ struct AgentChatStageView: View {
                 Divider().background(Color.white.opacity(0.07))
             }
 
-            // Instant Auth Onboarding Banner (shown immediately if CLI has no stored OAuth/Key)
+            // Instant Auth Onboarding Banner (shown immediately if CLI has no API key or Cloud Project)
             if store.authStatus == .unauthenticated {
                 HStack(spacing: 12) {
-                    Image(systemName: "person.badge.key.fill")
-                        .foregroundColor(.orange)
-                        .font(.system(size: 16))
+                    Image(systemName: "key.fill")
+                        .foregroundColor(.cyan)
+                        .font(.system(size: 15))
                     VStack(alignment: .leading, spacing: 2) {
-                        Text("One-time Gemini CLI Sign-In Needed")
+                        Text("Connect Gemini API Key")
                             .font(.system(size: 12.5, weight: .semibold))
                             .foregroundColor(.white)
-                        Text("Sign in with Google once in Terminal (auto-detected) OR paste a Gemini API key.")
+                        Text("Google retired personal CLI OAuth — paste a free AI Studio key or set a Cloud Project in Auth.")
                             .font(.system(size: 11))
-                            .foregroundColor(.white.opacity(0.6))
+                            .foregroundColor(.white.opacity(0.65))
                     }
                     Spacer()
+
+                    Button {
+                        if let url = URL(string: "https://aistudio.google.com/apikey") {
+                            NSWorkspace.shared.open(url)
+                        }
+                    } label: {
+                        Label("Get Free Key", systemImage: "arrow.up.right")
+                            .font(.system(size: 11, weight: .semibold))
+                            .foregroundColor(.cyan)
+                            .padding(.horizontal, 10)
+                            .padding(.vertical, 6)
+                            .background(Color.cyan.opacity(0.14))
+                            .clipShape(Capsule())
+                    }
+                    .buttonStyle(.plain)
+
                     SecureField("Paste AIza… key", text: $inlineApiKey)
                         .textFieldStyle(.plain)
                         .font(.system(size: 11.5, design: .monospaced))
-                        .padding(.horizontal, 9)
-                        .padding(.vertical, 5)
-                        .frame(width: 145)
-                        .background(Color.black.opacity(0.45))
-                        .clipShape(RoundedRectangle(cornerRadius: 7))
-
-                    if !inlineApiKey.trimmingCharacters(in: .whitespaces).isEmpty {
-                        Button("Use Key") {
-                            store.customGeminiApiKey = inlineApiKey
-                            store.savePrefs()
-                            inlineApiKey = ""
-                        }
-                        .buttonStyle(.plain)
-                        .font(.system(size: 11.5, weight: .semibold))
-                        .foregroundColor(.black)
                         .padding(.horizontal, 10)
                         .padding(.vertical, 6)
-                        .background(Color.white)
-                        .clipShape(Capsule())
-                    }
+                        .frame(width: 170)
+                        .background(Color.black.opacity(0.45))
+                        .clipShape(RoundedRectangle(cornerRadius: 8))
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 8)
+                                .stroke(Color.white.opacity(0.14), lineWidth: 1)
+                        )
+                        .onSubmit {
+                            let k = inlineApiKey.trimmingCharacters(in: .whitespacesAndNewlines)
+                            if !k.isEmpty {
+                                store.customGeminiApiKey = k
+                                store.savePrefs()
+                                inlineApiKey = ""
+                            }
+                        }
 
-                    Button("Sign in with Google") {
-                        store.launchInteractiveGoogleLoginInTerminal()
+                    Button("Connect") {
+                        let k = inlineApiKey.trimmingCharacters(in: .whitespacesAndNewlines)
+                        if !k.isEmpty {
+                            store.customGeminiApiKey = k
+                            store.savePrefs()
+                            inlineApiKey = ""
+                        } else {
+                            store.activeSection = .settings
+                        }
                     }
                     .buttonStyle(.plain)
                     .font(.system(size: 11.5, weight: .semibold))
                     .foregroundColor(.black)
                     .padding(.horizontal, 12)
                     .padding(.vertical, 6)
-                    .background(Color.orange)
+                    .background(Color.white)
                     .clipShape(Capsule())
                 }
                 .padding(.horizontal, 18)
                 .padding(.vertical, 10)
-                .background(Color.orange.opacity(0.10))
-                Divider().background(Color.orange.opacity(0.25))
+                .background(Color.cyan.opacity(0.08))
+                Divider().background(Color.cyan.opacity(0.22))
             }
 
             // Conversation Scroll Area
@@ -1854,7 +1908,7 @@ struct AgentChatStageView: View {
                                             store.runShellCommandInTab(cmd)
                                         },
                                         onTriggerSignIn: {
-                                            store.launchInteractiveGoogleLoginInTerminal()
+                                            store.activeSection = .settings
                                         }
                                     )
                                 }
@@ -2187,18 +2241,35 @@ struct MessageRowView: View {
                 MarkdownBlockView(content: msg.content, onRunInTerminal: onRunInTerminal)
 
                 if msg.needsAuthAction, let signIn = onTriggerSignIn {
-                    Button {
-                        signIn()
-                    } label: {
-                        Label("Sign in with Google in Terminal", systemImage: "person.badge.key.fill")
-                            .font(.system(size: 12, weight: .semibold))
-                            .foregroundColor(.black)
-                            .padding(.horizontal, 14)
-                            .padding(.vertical, 7)
-                            .background(Color.orange)
-                            .clipShape(Capsule())
+                    HStack(spacing: 10) {
+                        Button {
+                            signIn()
+                        } label: {
+                            Label("Open Auth & API Key Setup", systemImage: "key.fill")
+                                .font(.system(size: 12, weight: .semibold))
+                                .foregroundColor(.black)
+                                .padding(.horizontal, 14)
+                                .padding(.vertical, 7)
+                                .background(Color.cyan)
+                                .clipShape(Capsule())
+                        }
+                        .buttonStyle(.plain)
+
+                        Button {
+                            if let url = URL(string: "https://aistudio.google.com/apikey") {
+                                NSWorkspace.shared.open(url)
+                            }
+                        } label: {
+                            Label("Get Free API Key", systemImage: "arrow.up.right")
+                                .font(.system(size: 12, weight: .medium))
+                                .foregroundColor(.white)
+                                .padding(.horizontal, 12)
+                                .padding(.vertical, 7)
+                                .background(Color.white.opacity(0.10))
+                                .clipShape(Capsule())
+                        }
+                        .buttonStyle(.plain)
                     }
-                    .buttonStyle(.plain)
                 }
 
                 HStack(spacing: 12) {
@@ -2228,13 +2299,13 @@ struct MessageRowView: View {
                 }
                 .padding(.top, 2)
             }
-            .padding(14)
+            .padding(msg.isError ? 14 : 4)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .background(msg.isError ? Color.red.opacity(0.08) : Color.white.opacity(0.025))
+            .background(msg.isError ? Color.red.opacity(0.08) : Color.clear)
             .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
             .overlay(
                 RoundedRectangle(cornerRadius: 14, style: .continuous)
-                    .stroke(msg.isError ? Color.red.opacity(0.28) : Color.white.opacity(0.06), lineWidth: 1)
+                    .stroke(msg.isError ? Color.red.opacity(0.28) : Color.clear, lineWidth: 1)
             )
         }
     }
@@ -2670,46 +2741,103 @@ struct AuthSettingsView: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 18) {
+                // Card 1: Google AI Studio API Key (Recommended)
                 VStack(alignment: .leading, spacing: 12) {
                     HStack {
                         VStack(alignment: .leading, spacing: 3) {
-                            Text("Authentication & CLI Runtime")
-                                .font(.system(size: 18, weight: .semibold))
+                            Text("Google AI Studio API Key (Recommended)")
+                                .font(.system(size: 16, weight: .semibold))
                                 .foregroundColor(.white)
-                            Text("Sign in once with Google OAuth (stored in Keychain) OR set a GEMINI_API_KEY.")
-                                .font(.system(size: 12.5))
-                                .foregroundColor(.white.opacity(0.5))
+                            Text("Instant, free-tier compatible, and works directly with Gemini CLI without personal OAuth.")
+                                .font(.system(size: 12))
+                                .foregroundColor(.white.opacity(0.55))
                         }
                         Spacer()
                         Button {
-                            store.launchInteractiveGoogleLoginInTerminal()
+                            if let url = URL(string: "https://aistudio.google.com/apikey") {
+                                NSWorkspace.shared.open(url)
+                            }
                         } label: {
-                            Label("Sign in with Google", systemImage: "person.badge.key.fill")
+                            Label("Get Free API Key", systemImage: "arrow.up.right")
                                 .font(.system(size: 12, weight: .semibold))
                                 .foregroundColor(.black)
                                 .padding(.horizontal, 14)
                                 .padding(.vertical, 8)
-                                .background(Color.white)
+                                .background(Color.cyan)
                                 .clipShape(Capsule())
                         }
                         .buttonStyle(.plain)
                     }
 
                     HStack(spacing: 10) {
-                        SecureField("Optional GEMINI_API_KEY override (AIza…)", text: $store.customGeminiApiKey)
+                        SecureField("GEMINI_API_KEY (AIza…)", text: $store.customGeminiApiKey)
                             .textFieldStyle(.plain)
                             .font(.system(size: 12, design: .monospaced))
-                            .padding(9)
+                            .padding(10)
+                            .background(Color.black.opacity(0.45))
+                            .clipShape(RoundedRectangle(cornerRadius: 9))
+
+                        Button {
+                            store.savePrefs()
+                            Task { await store.probeCLIVersionAndModels() }
+                        } label: {
+                            Text("Save & Connect")
+                                .font(.system(size: 12, weight: .semibold))
+                                .foregroundColor(.black)
+                                .padding(.horizontal, 16)
+                                .padding(.vertical, 10)
+                                .background(Color.white)
+                                .clipShape(RoundedRectangle(cornerRadius: 9))
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+                .padding(18)
+                .background(Color.white.opacity(0.035))
+                .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+
+                // Card 2: Enterprise / Google Cloud Project
+                VStack(alignment: .leading, spacing: 12) {
+                    HStack {
+                        VStack(alignment: .leading, spacing: 3) {
+                            Text("Google Cloud / Enterprise Account")
+                                .font(.system(size: 16, weight: .semibold))
+                                .foregroundColor(.white)
+                            Text("Only for Workspace/Enterprise accounts — set your GOOGLE_CLOUD_PROJECT ID before signing in.")
+                                .font(.system(size: 12))
+                                .foregroundColor(.white.opacity(0.55))
+                        }
+                        Spacer()
+                        Button {
+                            store.savePrefs()
+                            store.launchInteractiveGoogleLoginInTerminal()
+                        } label: {
+                            Label("Sign in with Cloud Project", systemImage: "person.badge.key.fill")
+                                .font(.system(size: 12, weight: .semibold))
+                                .foregroundColor(.white)
+                                .padding(.horizontal, 14)
+                                .padding(.vertical, 8)
+                                .background(Color.white.opacity(0.14))
+                                .clipShape(Capsule())
+                        }
+                        .buttonStyle(.plain)
+                    }
+
+                    HStack(spacing: 10) {
+                        TextField("GOOGLE_CLOUD_PROJECT ID (optional)", text: $store.googleCloudProjectId)
+                            .textFieldStyle(.plain)
+                            .font(.system(size: 12, design: .monospaced))
+                            .padding(10)
                             .background(Color.black.opacity(0.45))
                             .clipShape(RoundedRectangle(cornerRadius: 9))
 
                         TextField("gemini binary path", text: $store.geminiBinaryPath)
                             .textFieldStyle(.plain)
                             .font(.system(size: 12, design: .monospaced))
-                            .padding(9)
+                            .padding(10)
                             .background(Color.black.opacity(0.45))
                             .clipShape(RoundedRectangle(cornerRadius: 9))
-                            .frame(width: 230)
+                            .frame(width: 220)
 
                         Button {
                             store.savePrefs()
@@ -2719,7 +2847,7 @@ struct AuthSettingsView: View {
                                 .font(.system(size: 12, weight: .semibold))
                                 .foregroundColor(.white)
                                 .padding(.horizontal, 14)
-                                .padding(.vertical, 9)
+                                .padding(.vertical, 10)
                                 .background(Color.white.opacity(0.14))
                                 .clipShape(RoundedRectangle(cornerRadius: 9))
                         }
