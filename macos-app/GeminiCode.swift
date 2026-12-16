@@ -25,11 +25,31 @@ struct VisualEffectView: NSViewRepresentable {
 }
 
 enum KitePalette {
-    static let canvas = Color(red: 0.035, green: 0.039, blue: 0.051)
-    static let surface = Color.white.opacity(0.035)
-    static let surfaceElevated = Color(red: 0.065, green: 0.072, blue: 0.092)
+    static let canvas = Color(red: 0.028, green: 0.031, blue: 0.042)
+    static let sidebar = Color(red: 0.052, green: 0.056, blue: 0.070)
+    static let surface = Color.white.opacity(0.038)
+    static let surfaceElevated = Color(red: 0.082, green: 0.088, blue: 0.106)
     static let hairline = Color.white.opacity(0.08)
+    static let hairlineSubtle = Color.white.opacity(0.055)
     static let accent = Color(red: 0.36, green: 0.76, blue: 0.98)
+}
+
+struct WindowChromeConfigurator: NSViewRepresentable {
+    func makeNSView(context: Context) -> NSView {
+        let view = NSView()
+        DispatchQueue.main.async {
+            if let window = view.window {
+                window.titlebarAppearsTransparent = true
+                window.titleVisibility = .hidden
+                window.styleMask.insert(.fullSizeContentView)
+                window.backgroundColor = NSColor(red: 0.028, green: 0.031, blue: 0.042, alpha: 1.0)
+                window.isOpaque = true
+            }
+        }
+        return view
+    }
+
+    func updateNSView(_ nsView: NSView, context: Context) {}
 }
 
 struct KiteShape: Shape {
@@ -1469,6 +1489,7 @@ struct MainWindowView: View {
     @State private var searchQuery: String = ""
     @State private var renamingThreadId: UUID? = nil
     @State private var renameText: String = ""
+    @State private var sidebarVisible: Bool = true
 
     var filteredThreads: [ChatThread] {
         let q = searchQuery.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
@@ -1481,236 +1502,298 @@ struct MainWindowView: View {
     }
 
     var body: some View {
-        NavigationSplitView {
-            // LIQUID GLASS SIDEBAR
-            ZStack {
-                VisualEffectView(material: .sidebar, blendingMode: .behindWindow)
-                    .ignoresSafeArea()
-
+        HStack(spacing: 0) {
+            if sidebarVisible {
+                // SEAMLESS KITE OBSIDIAN SIDEBAR
                 VStack(spacing: 0) {
-                    // Brand + New Session
-                    VStack(spacing: 10) {
-                        HStack(spacing: 10) {
-                            ZStack {
-                                RoundedRectangle(cornerRadius: 9, style: .continuous)
-                                    .fill(KitePalette.surface)
-                                    .frame(width: 28, height: 28)
-                                    .overlay(
-                                        RoundedRectangle(cornerRadius: 9, style: .continuous)
-                                            .stroke(KitePalette.hairline, lineWidth: 1)
-                                    )
-                                KiteEmblem(size: 14)
+                    // Top bar aligned with macOS traffic lights
+                    HStack(spacing: 8) {
+                        Spacer().frame(width: 68) // Clearance for traffic lights
+                        Spacer()
+                        Button {
+                            withAnimation(.easeInOut(duration: 0.18)) {
+                                sidebarVisible.toggle()
                             }
-                            VStack(alignment: .leading, spacing: 1) {
-                                Text("Gemini Code")
-                                    .font(.system(size: 13.5, weight: .semibold))
-                                    .foregroundColor(.white)
-                                HStack(spacing: 4) {
-                                    Circle()
-                                        .fill(
-                                            store.authStatus == .unauthenticated
-                                                ? Color.orange
-                                                : store.authStatus == .checking
-                                                ? Color.gray
-                                                : KitePalette.accent
-                                        )
-                                        .frame(width: 5.5, height: 5.5)
-                                    Text(
-                                        store.authStatus == .unauthenticated
-                                            ? "Auth needed"
-                                            : "CLI \(store.cliVersion)"
-                                    )
-                                    .font(.system(size: 10, design: .monospaced))
-                                    .foregroundColor(.white.opacity(0.45))
-                                }
-                            }
-                            Spacer()
-                            Button {
-                                store.createNewThread()
-                            } label: {
-                                Image(systemName: "square.and.pencil")
-                                    .font(.system(size: 12.5, weight: .medium))
-                                    .foregroundColor(.white.opacity(0.8))
-                                    .padding(6)
-                                    .background(KitePalette.surface)
-                                    .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
-                                    .overlay(
-                                        RoundedRectangle(cornerRadius: 8, style: .continuous)
-                                            .stroke(KitePalette.hairline, lineWidth: 1)
-                                    )
-                            }
-                            .buttonStyle(.plain)
-                            .help("New Agent Session (⌘N)")
+                        } label: {
+                            Image(systemName: "sidebar.left")
+                                .font(.system(size: 13, weight: .medium))
+                                .foregroundColor(.white.opacity(0.55))
+                                .frame(width: 28, height: 28)
+                                .contentShape(Rectangle())
                         }
+                        .buttonStyle(.plain)
+                        .help("Hide Sidebar")
 
-                        // Compact Horizontal Nav Pills
-                        HStack(spacing: 4) {
-                            ForEach(WorkspaceSection.allCases) { sec in
-                                let active = store.activeSection == sec
-                                Button {
-                                    store.activeSection = sec
-                                    if sec == .mcp {
-                                        store.loadMCPSettings()
-                                        Task { await store.refreshMCPStatusFromCLI() }
-                                    } else if sec == .skills {
-                                        Task { await store.refreshSkillsAndExtensions() }
-                                    }
-                                } label: {
-                                    VStack(spacing: 3) {
-                                        Image(systemName: sec.icon)
-                                            .font(.system(size: 11.5))
-                                        Text(sec.rawValue)
-                                            .font(.system(size: 9.5, weight: active ? .semibold : .medium))
-                                    }
-                                    .foregroundColor(active ? .white : .white.opacity(0.55))
-                                    .frame(maxWidth: .infinity)
-                                    .padding(.vertical, 6)
-                                    .background(active ? Color.white.opacity(0.14) : Color.white.opacity(0.03))
-                                    .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
-                                }
-                                .buttonStyle(.plain)
-                            }
+                        Button {
+                            store.createNewThread()
+                        } label: {
+                            Image(systemName: "square.and.pencil")
+                                .font(.system(size: 13, weight: .medium))
+                                .foregroundColor(.white.opacity(0.75))
+                                .frame(width: 28, height: 28)
+                                .background(Color.white.opacity(0.06))
+                                .clipShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
                         }
+                        .buttonStyle(.plain)
+                        .help("New Session (⌘N)")
                     }
-                    .padding(12)
+                    .padding(.horizontal, 12)
+                    .padding(.top, 10)
+                    .padding(.bottom, 10)
 
-                    Divider().background(Color.white.opacity(0.08))
-
-                    // Sessions Search + List
-                    VStack(alignment: .leading, spacing: 6) {
-                        HStack(spacing: 6) {
-                            Image(systemName: "magnifyingglass")
-                                .font(.system(size: 11))
-                                .foregroundColor(.white.opacity(0.35))
-                            TextField("Search sessions…", text: $searchQuery)
-                                .textFieldStyle(.plain)
-                                .font(.system(size: 12))
-                                .foregroundColor(.white)
+                    // Brand Identity Row
+                    HStack(spacing: 9) {
+                        KiteEmblem(size: 16)
+                        Text("Gemini Code")
+                            .font(.system(size: 13.5, weight: .semibold))
+                            .foregroundColor(.white.opacity(0.95))
+                        Spacer()
+                        HStack(spacing: 4) {
+                            Circle()
+                                .fill(
+                                    store.authStatus == .unauthenticated
+                                        ? Color.orange
+                                        : store.authStatus == .checking
+                                        ? Color.gray
+                                        : KitePalette.accent
+                                )
+                                .frame(width: 5, height: 5)
+                            Text(store.authStatus == .unauthenticated ? "Setup" : store.cliVersion)
+                                .font(.system(size: 10, design: .monospaced))
+                                .foregroundColor(.white.opacity(0.4))
                         }
-                        .padding(.horizontal, 9)
-                        .padding(.vertical, 6)
-                        .background(Color.white.opacity(0.06))
-                        .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
-                        .padding(.horizontal, 12)
-                        .padding(.top, 10)
+                        .padding(.horizontal, 7)
+                        .padding(.vertical, 3)
+                        .background(Color.white.opacity(0.04))
+                        .clipShape(Capsule())
+                    }
+                    .padding(.horizontal, 14)
+                    .padding(.bottom, 12)
 
-                        ScrollView {
-                            LazyVStack(spacing: 3) {
-                                ForEach(filteredThreads) { t in
-                                    let isSelected = store.activeThread?.id == t.id && store.activeSection == .chat
-                                    HStack(spacing: 6) {
-                                        if renamingThreadId == t.id {
-                                            TextField("Title", text: $renameText, onCommit: {
-                                                store.renameThread(t.id, newTitle: renameText)
-                                                renamingThreadId = nil
-                                            })
-                                            .textFieldStyle(.plain)
-                                            .font(.system(size: 12))
-                                            .foregroundColor(.white)
-                                        } else {
-                                            Button {
-                                                store.activeThreadId = t.id
-                                                store.activeSection = .chat
-                                            } label: {
-                                                VStack(alignment: .leading, spacing: 2) {
-                                                    HStack(spacing: 4) {
-                                                        if t.pinned {
-                                                            Image(systemName: "pin.fill")
-                                                                .font(.system(size: 9))
-                                                                .foregroundColor(.cyan)
-                                                        }
-                                                        Text(t.title)
-                                                            .font(.system(size: 12.5, weight: isSelected ? .semibold : .regular))
-                                                            .foregroundColor(isSelected ? .white : .white.opacity(0.78))
-                                                            .lineLimit(1)
+                    // Minimal Search Input
+                    HStack(spacing: 7) {
+                        Image(systemName: "magnifyingglass")
+                            .font(.system(size: 11))
+                            .foregroundColor(.white.opacity(0.32))
+                        TextField("Search…", text: $searchQuery)
+                            .textFieldStyle(.plain)
+                            .font(.system(size: 12))
+                            .foregroundColor(.white)
+                    }
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 7)
+                    .background(Color.white.opacity(0.04))
+                    .clipShape(RoundedRectangle(cornerRadius: 9, style: .continuous))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 9, style: .continuous)
+                            .stroke(KitePalette.hairlineSubtle, lineWidth: 1)
+                    )
+                    .padding(.horizontal, 12)
+                    .padding(.bottom, 10)
+
+                    // Sessions List
+                    ScrollView(showsIndicators: false) {
+                        LazyVStack(spacing: 2) {
+                            ForEach(filteredThreads) { t in
+                                let isSelected = store.activeThread?.id == t.id && store.activeSection == .chat
+                                HStack(spacing: 6) {
+                                    if renamingThreadId == t.id {
+                                        TextField("Title", text: $renameText, onCommit: {
+                                            store.renameThread(t.id, newTitle: renameText)
+                                            renamingThreadId = nil
+                                        })
+                                        .textFieldStyle(.plain)
+                                        .font(.system(size: 12.5))
+                                        .foregroundColor(.white)
+                                    } else {
+                                        Button {
+                                            store.activeThreadId = t.id
+                                            store.activeSection = .chat
+                                        } label: {
+                                            VStack(alignment: .leading, spacing: 2) {
+                                                HStack(spacing: 5) {
+                                                    if t.pinned {
+                                                        Image(systemName: "pin.fill")
+                                                            .font(.system(size: 8.5))
+                                                            .foregroundColor(KitePalette.accent)
                                                     }
-                                                    Text((t.workspacePath as NSString).abbreviatingWithTildeInPath)
-                                                        .font(.system(size: 10, design: .monospaced))
-                                                        .foregroundColor(.white.opacity(0.38))
+                                                    Text(t.title)
+                                                        .font(.system(size: 12.5, weight: isSelected ? .medium : .regular))
+                                                        .foregroundColor(isSelected ? .white : .white.opacity(0.68))
                                                         .lineLimit(1)
                                                 }
-                                                .frame(maxWidth: .infinity, alignment: .leading)
+                                                Text((t.workspacePath as NSString).abbreviatingWithTildeInPath)
+                                                    .font(.system(size: 10, design: .monospaced))
+                                                    .foregroundColor(.white.opacity(0.3))
+                                                    .lineLimit(1)
                                             }
-                                            .buttonStyle(.plain)
+                                            .frame(maxWidth: .infinity, alignment: .leading)
                                         }
-                                    }
-                                    .padding(.horizontal, 10)
-                                    .padding(.vertical, 7)
-                                    .background(isSelected ? Color.white.opacity(0.13) : Color.clear)
-                                    .clipShape(RoundedRectangle(cornerRadius: 9, style: .continuous))
-                                    .contextMenu {
-                                        Button(t.pinned ? "Unpin" : "Pin") { store.togglePinThread(t.id) }
-                                        Button("Rename") {
-                                            renameText = t.title
-                                            renamingThreadId = t.id
-                                        }
-                                        Divider()
-                                        Button("Delete", role: .destructive) { store.deleteThread(t.id) }
+                                        .buttonStyle(.plain)
                                     }
                                 }
+                                .padding(.horizontal, 10)
+                                .padding(.vertical, 8)
+                                .background(isSelected ? Color.white.opacity(0.08) : Color.clear)
+                                .clipShape(RoundedRectangle(cornerRadius: 9, style: .continuous))
+                                .overlay(
+                                    RoundedRectangle(cornerRadius: 9, style: .continuous)
+                                        .stroke(isSelected ? Color.white.opacity(0.08) : Color.clear, lineWidth: 1)
+                                )
+                                .contextMenu {
+                                    Button(t.pinned ? "Unpin" : "Pin") { store.togglePinThread(t.id) }
+                                    Button("Rename") {
+                                        renameText = t.title
+                                        renamingThreadId = t.id
+                                    }
+                                    Divider()
+                                    Button("Delete", role: .destructive) { store.deleteThread(t.id) }
+                                }
                             }
-                            .padding(.horizontal, 10)
-                            .padding(.top, 4)
-                            .padding(.bottom, 12)
                         }
+                        .padding(.horizontal, 10)
+                        .padding(.bottom, 12)
                     }
 
-                    // Bottom Terminal Drawer Toggle
-                    Divider().background(Color.white.opacity(0.08))
-                    Button {
-                        withAnimation(.easeInOut(duration: 0.18)) {
-                            store.showTerminalDrawer.toggle()
+                    // Clean Bottom Utility Dock (Linear / Kite style)
+                    Rectangle()
+                        .fill(KitePalette.hairlineSubtle)
+                        .frame(height: 1)
+
+                    VStack(spacing: 2) {
+                        sidebarDockRow(
+                            icon: "network",
+                            label: "MCP Servers",
+                            badge: store.mcpServers.isEmpty ? nil : "\(store.mcpServers.count)",
+                            isActive: store.activeSection == .mcp
+                        ) {
+                            store.activeSection = .mcp
+                            store.loadMCPSettings()
+                            Task { await store.refreshMCPStatusFromCLI() }
                         }
-                    } label: {
-                        HStack(spacing: 8) {
-                            Image(systemName: "terminal.fill")
-                                .font(.system(size: 11.5))
-                                .foregroundColor(store.showTerminalDrawer ? .cyan : .white.opacity(0.55))
-                            Text("Terminal Drawer")
-                                .font(.system(size: 12, weight: .medium))
-                                .foregroundColor(store.showTerminalDrawer ? .white : .white.opacity(0.65))
-                            Spacer()
-                            Text("⌘J")
-                                .font(.system(size: 10, design: .monospaced))
-                                .foregroundColor(.white.opacity(0.35))
+
+                        sidebarDockRow(
+                            icon: "puzzlepiece.extension",
+                            label: "Skills & CLI",
+                            badge: nil,
+                            isActive: store.activeSection == .skills
+                        ) {
+                            store.activeSection = .skills
+                            Task { await store.refreshSkillsAndExtensions() }
                         }
-                        .padding(.horizontal, 14)
-                        .padding(.vertical, 10)
+
+                        sidebarDockRow(
+                            icon: "terminal",
+                            label: "Terminal",
+                            badge: "⌘J",
+                            isActive: store.showTerminalDrawer
+                        ) {
+                            withAnimation(.easeInOut(duration: 0.18)) {
+                                store.showTerminalDrawer.toggle()
+                            }
+                        }
+
+                        sidebarDockRow(
+                            icon: "key",
+                            label: "Auth & Settings",
+                            badge: store.authStatus == .unauthenticated ? "!" : nil,
+                            badgeColor: .orange,
+                            isActive: store.activeSection == .settings
+                        ) {
+                            store.activeSection = .settings
+                        }
                     }
-                    .buttonStyle(.plain)
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 8)
                 }
+                .frame(width: 244)
+                .background(KitePalette.sidebar)
+
+                Rectangle()
+                    .fill(KitePalette.hairlineSubtle)
+                    .frame(width: 1)
             }
-            .frame(minWidth: 245, idealWidth: 265)
-        } detail: {
+
             // MAIN STAGE + COLLAPSIBLE TERMINAL DRAWER
             VStack(spacing: 0) {
                 ZStack {
-                    Color(red: 0.035, green: 0.039, blue: 0.051)
+                    // Deep Obsidian Canvas with ultra-subtle Kite top ambient glow
+                    KitePalette.canvas
+                        .overlay(
+                            RadialGradient(
+                                colors: [Color.white.opacity(0.028), Color.clear],
+                                center: UnitPoint(x: 0.5, y: 0.0),
+                                startRadius: 20,
+                                endRadius: 520
+                            )
+                        )
                         .ignoresSafeArea()
 
                     switch store.activeSection {
                     case .chat:
-                        AgentChatStageView(store: store)
+                        AgentChatStageView(
+                            store: store,
+                            sidebarVisible: $sidebarVisible
+                        )
                     case .mcp:
                         MCPManagerView(store: store)
+                            .padding(.top, 20)
                     case .skills:
                         SkillsExtensionsView(store: store)
+                            .padding(.top, 20)
                     case .settings:
                         AuthSettingsView(store: store)
+                            .padding(.top, 20)
                     }
                 }
 
                 if store.showTerminalDrawer {
-                    Divider().background(Color.white.opacity(0.12))
+                    Rectangle().fill(KitePalette.hairline).frame(height: 1)
                     BottomTerminalDrawer(store: store)
                         .frame(height: 210)
                 }
             }
         }
+        .background(WindowChromeConfigurator())
+        .ignoresSafeArea()
         .sheet(isPresented: $store.showChangesSheet) {
             WorkspaceDiffSheet(store: store)
         }
         .preferredColorScheme(.dark)
+    }
+
+    @ViewBuilder
+    private func sidebarDockRow(
+        icon: String,
+        label: String,
+        badge: String?,
+        badgeColor: Color = .white.opacity(0.35),
+        isActive: Bool,
+        action: @escaping () -> Void
+    ) -> some View {
+        Button(action: action) {
+            HStack(spacing: 9) {
+                Image(systemName: icon)
+                    .font(.system(size: 12, weight: .medium))
+                    .foregroundColor(isActive ? .white : .white.opacity(0.48))
+                    .frame(width: 16)
+                Text(label)
+                    .font(.system(size: 12, weight: isActive ? .medium : .regular))
+                    .foregroundColor(isActive ? .white : .white.opacity(0.65))
+                Spacer()
+                if let badge = badge {
+                    Text(badge)
+                        .font(.system(size: 10, weight: .medium, design: .monospaced))
+                        .foregroundColor(badgeColor)
+                }
+            }
+            .padding(.horizontal, 10)
+            .padding(.vertical, 7)
+            .background(isActive ? Color.white.opacity(0.08) : Color.clear)
+            .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
     }
 }
 
@@ -1720,6 +1803,7 @@ struct MainWindowView: View {
 
 struct AgentChatStageView: View {
     @ObservedObject var store: GeminiCodeStore
+    @Binding var sidebarVisible: Bool
     @State private var draft: String = ""
     @State private var attachedFiles: [String] = []
     @State private var showSlashMenu: Bool = false
@@ -1736,56 +1820,75 @@ struct AgentChatStageView: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            // Top CLI Controls Bar
+            // Single Unified Top Bar (replaces double macOS chrome)
             if let thread = store.activeThread {
                 HStack(spacing: 8) {
+                    if !sidebarVisible {
+                        Spacer().frame(width: 68)
+                        Button {
+                            withAnimation(.easeInOut(duration: 0.18)) { sidebarVisible = true }
+                        } label: {
+                            Image(systemName: "sidebar.left")
+                                .font(.system(size: 13, weight: .medium))
+                                .foregroundColor(.white.opacity(0.6))
+                                .frame(width: 28, height: 28)
+                                .background(KitePalette.surface)
+                                .clipShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
+                        }
+                        .buttonStyle(.plain)
+                        .help("Show Sidebar")
+                    }
+
                     Button { store.pickWorkspaceFolder() } label: {
-                        HStack(spacing: 5) {
-                            Image(systemName: "folder.fill")
+                        HStack(spacing: 6) {
+                            Image(systemName: "folder")
                                 .font(.system(size: 11))
-                                .foregroundColor(.cyan)
+                                .foregroundColor(.white.opacity(0.55))
                             Text((thread.workspacePath as NSString).abbreviatingWithTildeInPath)
                                 .font(.system(size: 11.5, weight: .medium, design: .monospaced))
+                                .foregroundColor(.white.opacity(0.82))
                                 .lineLimit(1)
                         }
                         .padding(.horizontal, 10)
                         .padding(.vertical, 5)
-                        .background(Color.white.opacity(0.06))
+                        .background(KitePalette.surface)
                         .clipShape(Capsule())
+                        .overlay(Capsule().stroke(KitePalette.hairlineSubtle, lineWidth: 1))
                     }
                     .buttonStyle(.plain)
 
                     Button { store.addIncludeDirectory() } label: {
                         HStack(spacing: 3) {
-                            Image(systemName: "plus.rectangle.on.folder")
-                                .font(.system(size: 11))
+                            Image(systemName: "plus")
+                                .font(.system(size: 10.5, weight: .medium))
                             if !thread.includeDirectories.isEmpty {
-                                Text("+\(thread.includeDirectories.count)")
+                                Text("\(thread.includeDirectories.count)")
                                     .font(.system(size: 10.5, design: .monospaced))
                             }
                         }
-                        .foregroundColor(.white.opacity(0.65))
+                        .foregroundColor(.white.opacity(0.55))
                         .padding(.horizontal, 8)
                         .padding(.vertical, 5)
-                        .background(Color.white.opacity(0.05))
+                        .background(KitePalette.surface)
                         .clipShape(Capsule())
+                        .overlay(Capsule().stroke(KitePalette.hairlineSubtle, lineWidth: 1))
                     }
                     .buttonStyle(.plain)
                     .help("Include additional directories (--include-directories)")
 
-                    // Git Diff Inspector Button (Antigravity-style)
                     Button { store.refreshWorkspaceChanges() } label: {
                         HStack(spacing: 4) {
                             Image(systemName: "arrow.triangle.branch")
-                                .font(.system(size: 10.5))
+                                .font(.system(size: 10))
                             Text("Changes")
                                 .font(.system(size: 11, weight: .medium))
                         }
-                        .foregroundColor(.white.opacity(0.7))
+                        .foregroundColor(.white.opacity(0.6))
                         .padding(.horizontal, 9)
                         .padding(.vertical, 5)
-                        .background(Color.white.opacity(0.05))
+                        .background(KitePalette.surface)
                         .clipShape(Capsule())
+                        .overlay(Capsule().stroke(KitePalette.hairlineSubtle, lineWidth: 1))
                     }
                     .buttonStyle(.plain)
                     .help("Inspect git status & live diff in this workspace")
@@ -1805,17 +1908,19 @@ struct AgentChatStageView: View {
                             }
                         }
                     } label: {
-                        HStack(spacing: 4) {
-                            Image(systemName: "cpu").font(.system(size: 10.5))
-                            Text(thread.model.isEmpty ? "Auto Model" : thread.model)
+                        HStack(spacing: 5) {
+                            Text(thread.model.isEmpty ? "Auto" : thread.model)
                                 .font(.system(size: 11.5, weight: .medium))
-                            Image(systemName: "chevron.down").font(.system(size: 8.5))
+                            Image(systemName: "chevron.down")
+                                .font(.system(size: 8.5, weight: .semibold))
+                                .foregroundColor(.white.opacity(0.45))
                         }
-                        .foregroundColor(.white.opacity(0.85))
+                        .foregroundColor(.white.opacity(0.8))
                         .padding(.horizontal, 10)
                         .padding(.vertical, 5)
-                        .background(Color.white.opacity(0.06))
+                        .background(KitePalette.surface)
                         .clipShape(Capsule())
+                        .overlay(Capsule().stroke(KitePalette.hairlineSubtle, lineWidth: 1))
                     }
                     .menuStyle(.borderlessButton)
                     .fixedSize()
@@ -1843,40 +1948,43 @@ struct AgentChatStageView: View {
                         ))
                     } label: {
                         HStack(spacing: 5) {
-                            Circle().fill(thread.approvalMode.badgeColor).frame(width: 6, height: 6)
+                            Circle().fill(thread.approvalMode.badgeColor).frame(width: 5.5, height: 5.5)
                             Text(thread.approvalMode.shortLabel)
-                                .font(.system(size: 11.5, weight: .semibold))
-                            Image(systemName: "chevron.down").font(.system(size: 8.5))
+                                .font(.system(size: 11.5, weight: .medium))
+                            Image(systemName: "chevron.down")
+                                .font(.system(size: 8.5, weight: .semibold))
+                                .foregroundColor(.white.opacity(0.45))
                         }
-                        .foregroundColor(.white)
+                        .foregroundColor(.white.opacity(0.85))
                         .padding(.horizontal, 10)
                         .padding(.vertical, 5)
-                        .background(Color.white.opacity(0.08))
+                        .background(KitePalette.surface)
                         .clipShape(Capsule())
+                        .overlay(Capsule().stroke(KitePalette.hairlineSubtle, lineWidth: 1))
                     }
                     .menuStyle(.borderlessButton)
                     .fixedSize()
                 }
                 .padding(.horizontal, 18)
-                .padding(.vertical, 9)
-                .background(Color.clear)
+                .padding(.top, 10)
+                .padding(.bottom, 10)
 
-                Divider().background(Color.white.opacity(0.06))
+                Rectangle().fill(KitePalette.hairlineSubtle).frame(height: 1)
             }
 
             // Instant Auth Onboarding Banner (shown immediately if CLI has no API key or Cloud Project)
             if store.authStatus == .unauthenticated {
                 HStack(spacing: 12) {
-                    Image(systemName: "key.fill")
-                        .foregroundColor(.cyan)
-                        .font(.system(size: 15))
-                    VStack(alignment: .leading, spacing: 2) {
+                    Image(systemName: "key")
+                        .foregroundColor(.white.opacity(0.75))
+                        .font(.system(size: 13.5))
+                    VStack(alignment: .leading, spacing: 1) {
                         Text("Connect Gemini API Key")
                             .font(.system(size: 12.5, weight: .semibold))
                             .foregroundColor(.white)
-                        Text("Google retired personal CLI OAuth — paste a free AI Studio key or set a Cloud Project in Auth.")
+                        Text("Paste a free AI Studio key or set a Cloud Project in Settings.")
                             .font(.system(size: 11))
-                            .foregroundColor(.white.opacity(0.65))
+                            .foregroundColor(.white.opacity(0.5))
                     }
                     Spacer()
 
@@ -1886,12 +1994,13 @@ struct AgentChatStageView: View {
                         }
                     } label: {
                         Label("Get Free Key", systemImage: "arrow.up.right")
-                            .font(.system(size: 11, weight: .semibold))
-                            .foregroundColor(.cyan)
+                            .font(.system(size: 11, weight: .medium))
+                            .foregroundColor(.white.opacity(0.85))
                             .padding(.horizontal, 10)
                             .padding(.vertical, 6)
-                            .background(Color.cyan.opacity(0.14))
+                            .background(Color.white.opacity(0.07))
                             .clipShape(Capsule())
+                            .overlay(Capsule().stroke(KitePalette.hairline, lineWidth: 1))
                     }
                     .buttonStyle(.plain)
 
@@ -1900,12 +2009,12 @@ struct AgentChatStageView: View {
                         .font(.system(size: 11.5, design: .monospaced))
                         .padding(.horizontal, 10)
                         .padding(.vertical, 6)
-                        .frame(width: 170)
-                        .background(Color.black.opacity(0.45))
+                        .frame(width: 165)
+                        .background(Color.black.opacity(0.4))
                         .clipShape(RoundedRectangle(cornerRadius: 8))
                         .overlay(
                             RoundedRectangle(cornerRadius: 8)
-                                .stroke(Color.white.opacity(0.14), lineWidth: 1)
+                                .stroke(KitePalette.hairline, lineWidth: 1)
                         )
                         .onSubmit {
                             let k = inlineApiKey.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -1936,8 +2045,8 @@ struct AgentChatStageView: View {
                 }
                 .padding(.horizontal, 18)
                 .padding(.vertical, 10)
-                .background(Color.cyan.opacity(0.08))
-                Divider().background(Color.cyan.opacity(0.22))
+                .background(Color.white.opacity(0.03))
+                Rectangle().fill(KitePalette.hairlineSubtle).frame(height: 1)
             }
 
             // Conversation Scroll Area
@@ -2000,8 +2109,8 @@ struct AgentChatStageView: View {
                         Color.clear.frame(height: 1).id("BOTTOM_ANCHOR")
                     }
                     .padding(.horizontal, 24)
-                    .padding(.vertical, 20)
-                    .frame(maxWidth: 780)
+                    .padding(.vertical, 24)
+                    .frame(maxWidth: 720)
                     .frame(maxWidth: .infinity)
                 }
                 .onChange(of: store.liveAssistantText) {
@@ -2071,90 +2180,120 @@ struct AgentChatStageView: View {
                     }
                 }
 
-                HStack(alignment: .bottom, spacing: 10) {
-                    Button {
-                        let panel = NSOpenPanel()
-                        panel.canChooseFiles = true
-                        panel.canChooseDirectories = true
-                        panel.allowsMultipleSelection = true
-                        panel.prompt = "Attach @Context"
-                        if panel.runModal() == .OK {
-                            for u in panel.urls where !attachedFiles.contains(u.path) {
-                                attachedFiles.append(u.path)
-                            }
-                        }
-                    } label: {
-                        Image(systemName: "paperclip")
-                            .font(.system(size: 13.5, weight: .medium))
-                            .foregroundColor(.white.opacity(0.65))
-                            .frame(width: 30, height: 30)
-                            .background(Color.white.opacity(0.06))
-                            .clipShape(Circle())
-                    }
-                    .buttonStyle(.plain)
-
-                    Button { showSlashMenu.toggle() } label: {
-                        Text("/")
-                            .font(.system(size: 13, weight: .bold, design: .monospaced))
-                            .foregroundColor(showSlashMenu ? .black : .white.opacity(0.65))
-                            .frame(width: 30, height: 30)
-                            .background(showSlashMenu ? Color.white : Color.white.opacity(0.06))
-                            .clipShape(Circle())
-                    }
-                    .buttonStyle(.plain)
-
-                    TextField("Ask Gemini Code anything — drop files, run commands, or query Kite MCP…", text: $draft, axis: .vertical)
+                // 2-Tier Floating Kite Composer
+                VStack(spacing: 10) {
+                    TextField("Message Gemini Code…", text: $draft, axis: .vertical)
                         .textFieldStyle(.plain)
-                        .font(.system(size: 13.5))
+                        .font(.system(size: 14))
                         .foregroundColor(.white)
-                        .lineLimit(1...7)
-                        .padding(.vertical, 6)
+                        .lineLimit(1...8)
+                        .padding(.horizontal, 16)
+                        .padding(.top, 14)
                         .onSubmit {
                             if !NSEvent.modifierFlags.contains(.shift) {
                                 submitPrompt()
                             }
                         }
 
-                    if store.isRunning {
-                        Button { store.stopActiveRun() } label: {
-                            Image(systemName: "stop.fill")
-                                .font(.system(size: 11.5, weight: .bold))
-                                .foregroundColor(.black)
-                                .frame(width: 32, height: 32)
-                                .background(Color.white)
+                    HStack(spacing: 8) {
+                        Button {
+                            let panel = NSOpenPanel()
+                            panel.canChooseFiles = true
+                            panel.canChooseDirectories = true
+                            panel.allowsMultipleSelection = true
+                            panel.prompt = "Attach @Context"
+                            if panel.runModal() == .OK {
+                                for u in panel.urls where !attachedFiles.contains(u.path) {
+                                    attachedFiles.append(u.path)
+                                }
+                            }
+                        } label: {
+                            Image(systemName: "paperclip")
+                                .font(.system(size: 12.5, weight: .medium))
+                                .foregroundColor(.white.opacity(0.55))
+                                .frame(width: 28, height: 28)
+                                .background(Color.white.opacity(0.05))
                                 .clipShape(Circle())
                         }
                         .buttonStyle(.plain)
-                    } else {
-                        Button { submitPrompt() } label: {
-                            Image(systemName: "arrow.up")
-                                .font(.system(size: 13, weight: .bold))
-                                .foregroundColor(.black)
-                                .frame(width: 32, height: 32)
-                                .background(
-                                    (draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && attachedFiles.isEmpty)
-                                        ? Color.white.opacity(0.25)
-                                        : Color.white
-                                )
+                        .help("Attach files or folders")
+
+                        Button { showSlashMenu.toggle() } label: {
+                            Text("/")
+                                .font(.system(size: 12.5, weight: .semibold, design: .monospaced))
+                                .foregroundColor(showSlashMenu ? .black : .white.opacity(0.55))
+                                .frame(width: 28, height: 28)
+                                .background(showSlashMenu ? Color.white : Color.white.opacity(0.05))
                                 .clipShape(Circle())
                         }
                         .buttonStyle(.plain)
-                        .disabled(draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && attachedFiles.isEmpty)
+                        .help("Slash commands")
+
+                        if !store.mcpServers.isEmpty {
+                            HStack(spacing: 4) {
+                                Circle().fill(Color.green.opacity(0.85)).frame(width: 5, height: 5)
+                                Text("\(store.mcpServers.count) MCP")
+                                    .font(.system(size: 10.5, design: .monospaced))
+                                    .foregroundColor(.white.opacity(0.4))
+                            }
+                            .padding(.horizontal, 8)
+                            .padding(.vertical, 4)
+                            .background(Color.white.opacity(0.035))
+                            .clipShape(Capsule())
+                        }
+
+                        Spacer()
+
+                        if store.isRunning {
+                            Button { store.stopActiveRun() } label: {
+                                Image(systemName: "stop.fill")
+                                    .font(.system(size: 10.5, weight: .bold))
+                                    .foregroundColor(.black)
+                                    .frame(width: 30, height: 30)
+                                    .background(Color.white)
+                                    .clipShape(Circle())
+                            }
+                            .buttonStyle(.plain)
+                        } else {
+                            let isEmpty = draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && attachedFiles.isEmpty
+                            Button { submitPrompt() } label: {
+                                Image(systemName: "arrow.up")
+                                    .font(.system(size: 12.5, weight: .bold))
+                                    .foregroundColor(isEmpty ? .white.opacity(0.35) : .black)
+                                    .frame(width: 30, height: 30)
+                                    .background(isEmpty ? Color.white.opacity(0.08) : Color.white)
+                                    .clipShape(Circle())
+                            }
+                            .buttonStyle(.plain)
+                            .disabled(isEmpty)
+                        }
                     }
+                    .padding(.horizontal, 12)
+                    .padding(.bottom, 10)
                 }
-                .padding(.horizontal, 14)
-                .padding(.vertical, 10)
                 .background(KitePalette.surfaceElevated)
                 .clipShape(RoundedRectangle(cornerRadius: 20, style: .continuous))
                 .overlay(
                     RoundedRectangle(cornerRadius: 20, style: .continuous)
-                        .stroke(isDropTargeted ? KitePalette.accent : KitePalette.hairline, lineWidth: isDropTargeted ? 1.5 : 1)
+                        .stroke(
+                            isDropTargeted
+                                ? AnyShapeStyle(KitePalette.accent)
+                                : AnyShapeStyle(
+                                    LinearGradient(
+                                        colors: [Color.white.opacity(0.14), Color.white.opacity(0.05)],
+                                        startPoint: .top,
+                                        endPoint: .bottom
+                                    )
+                                ),
+                            lineWidth: isDropTargeted ? 1.5 : 1
+                        )
                 )
+                .shadow(color: Color.black.opacity(0.45), radius: 22, x: 0, y: 8)
             }
             .padding(.horizontal, 24)
-            .padding(.bottom, 18)
-            .padding(.top, 6)
-            .frame(maxWidth: 780)
+            .padding(.bottom, 22)
+            .padding(.top, 4)
+            .frame(maxWidth: 720)
         }
         .onDrop(of: [.fileURL], isTargeted: $isDropTargeted) { providers in
             for provider in providers {
@@ -2314,7 +2453,7 @@ struct MessageRowView: View {
                                 .foregroundColor(.black)
                                 .padding(.horizontal, 14)
                                 .padding(.vertical, 7)
-                                .background(Color.cyan)
+                                .background(Color.white)
                                 .clipShape(Capsule())
                         }
                         .buttonStyle(.plain)
@@ -2326,11 +2465,12 @@ struct MessageRowView: View {
                         } label: {
                             Label("Get Free API Key", systemImage: "arrow.up.right")
                                 .font(.system(size: 12, weight: .medium))
-                                .foregroundColor(.white)
+                                .foregroundColor(.white.opacity(0.85))
                                 .padding(.horizontal, 12)
                                 .padding(.vertical, 7)
-                                .background(Color.white.opacity(0.10))
+                                .background(Color.white.opacity(0.08))
                                 .clipShape(Capsule())
+                                .overlay(Capsule().stroke(KitePalette.hairline, lineWidth: 1))
                         }
                         .buttonStyle(.plain)
                     }
@@ -2824,11 +2964,12 @@ struct AuthSettingsView: View {
                         } label: {
                             Label("Get Free API Key", systemImage: "arrow.up.right")
                                 .font(.system(size: 12, weight: .semibold))
-                                .foregroundColor(.black)
+                                .foregroundColor(.white)
                                 .padding(.horizontal, 14)
                                 .padding(.vertical, 8)
-                                .background(Color.cyan)
+                                .background(Color.white.opacity(0.10))
                                 .clipShape(Capsule())
+                                .overlay(Capsule().stroke(KitePalette.hairline, lineWidth: 1))
                         }
                         .buttonStyle(.plain)
                     }
@@ -2942,8 +3083,7 @@ struct GeminiCodeApp: App {
             MainWindowView(store: store)
                 .frame(minWidth: 960, minHeight: 640)
         }
-        .windowStyle(.titleBar)
-        .windowToolbarStyle(.unifiedCompact)
+        .windowStyle(.hiddenTitleBar)
         .commands {
             CommandGroup(replacing: .newItem) {
                 Button("New Agent Session") { store.createNewThread() }
