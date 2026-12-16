@@ -24,6 +24,58 @@ struct VisualEffectView: NSViewRepresentable {
     }
 }
 
+enum KitePalette {
+    static let canvas = Color(red: 0.035, green: 0.039, blue: 0.051)
+    static let surface = Color.white.opacity(0.035)
+    static let surfaceElevated = Color(red: 0.065, green: 0.072, blue: 0.092)
+    static let hairline = Color.white.opacity(0.08)
+    static let accent = Color(red: 0.36, green: 0.76, blue: 0.98)
+}
+
+struct KiteShape: Shape {
+    func path(in rect: CGRect) -> Path {
+        var path = Path()
+        let w = rect.width
+        let h = rect.height
+        path.move(to: CGPoint(x: w * 0.50, y: h * 0.04))
+        path.addLine(to: CGPoint(x: w * 0.92, y: h * 0.38))
+        path.addLine(to: CGPoint(x: w * 0.50, y: h * 0.96))
+        path.addLine(to: CGPoint(x: w * 0.08, y: h * 0.38))
+        path.closeSubpath()
+        return path
+    }
+}
+
+struct KiteEmblem: View {
+    var size: CGFloat = 18
+    var isAnimated: Bool = false
+    @State private var pulse: Bool = false
+
+    var body: some View {
+        ZStack {
+            KiteShape()
+                .stroke(Color.white.opacity(0.92), lineWidth: max(1.2, size * 0.085))
+                .frame(width: size, height: size)
+            Path { p in
+                p.move(to: CGPoint(x: size * 0.50, y: size * 0.06))
+                p.addLine(to: CGPoint(x: size * 0.50, y: size * 0.94))
+                p.move(to: CGPoint(x: size * 0.10, y: size * 0.38))
+                p.addLine(to: CGPoint(x: size * 0.90, y: size * 0.38))
+            }
+            .stroke(Color.white.opacity(0.35), lineWidth: max(0.8, size * 0.055))
+            .frame(width: size, height: size)
+        }
+        .scaleEffect(isAnimated && pulse ? 1.08 : 1.0)
+        .opacity(isAnimated && pulse ? 0.65 : 1.0)
+        .onAppear {
+            guard isAnimated else { return }
+            withAnimation(.easeInOut(duration: 1.1).repeatForever(autoreverses: true)) {
+                pulse = true
+            }
+        }
+    }
+}
+
 // ============================================================================
 // MARK: - Data Models
 // ============================================================================
@@ -1438,20 +1490,16 @@ struct MainWindowView: View {
                 VStack(spacing: 0) {
                     // Brand + New Session
                     VStack(spacing: 10) {
-                        HStack(spacing: 9) {
+                        HStack(spacing: 10) {
                             ZStack {
-                                RoundedRectangle(cornerRadius: 8, style: .continuous)
-                                    .fill(
-                                        LinearGradient(
-                                            colors: [Color(red: 0.30, green: 0.56, blue: 1.0), Color(red: 0.62, green: 0.38, blue: 1.0)],
-                                            startPoint: .topLeading,
-                                            endPoint: .bottomTrailing
-                                        )
+                                RoundedRectangle(cornerRadius: 9, style: .continuous)
+                                    .fill(KitePalette.surface)
+                                    .frame(width: 28, height: 28)
+                                    .overlay(
+                                        RoundedRectangle(cornerRadius: 9, style: .continuous)
+                                            .stroke(KitePalette.hairline, lineWidth: 1)
                                     )
-                                    .frame(width: 26, height: 26)
-                                Image(systemName: "sparkles")
-                                    .font(.system(size: 13, weight: .bold))
-                                    .foregroundColor(.white)
+                                KiteEmblem(size: 14)
                             }
                             VStack(alignment: .leading, spacing: 1) {
                                 Text("Gemini Code")
@@ -1464,7 +1512,7 @@ struct MainWindowView: View {
                                                 ? Color.orange
                                                 : store.authStatus == .checking
                                                 ? Color.gray
-                                                : Color.green
+                                                : KitePalette.accent
                                         )
                                         .frame(width: 5.5, height: 5.5)
                                     Text(
@@ -1473,7 +1521,7 @@ struct MainWindowView: View {
                                             : "CLI \(store.cliVersion)"
                                     )
                                     .font(.system(size: 10, design: .monospaced))
-                                    .foregroundColor(.white.opacity(0.5))
+                                    .foregroundColor(.white.opacity(0.45))
                                 }
                             }
                             Spacer()
@@ -1481,11 +1529,15 @@ struct MainWindowView: View {
                                 store.createNewThread()
                             } label: {
                                 Image(systemName: "square.and.pencil")
-                                    .font(.system(size: 13, weight: .medium))
-                                    .foregroundColor(.white.opacity(0.85))
+                                    .font(.system(size: 12.5, weight: .medium))
+                                    .foregroundColor(.white.opacity(0.8))
                                     .padding(6)
-                                    .background(Color.white.opacity(0.09))
+                                    .background(KitePalette.surface)
                                     .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+                                    .overlay(
+                                        RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                            .stroke(KitePalette.hairline, lineWidth: 1)
+                                    )
                             }
                             .buttonStyle(.plain)
                             .help("New Agent Session (⌘N)")
@@ -1633,7 +1685,7 @@ struct MainWindowView: View {
             // MAIN STAGE + COLLAPSIBLE TERMINAL DRAWER
             VStack(spacing: 0) {
                 ZStack {
-                    Color(red: 0.04, green: 0.045, blue: 0.06)
+                    Color(red: 0.035, green: 0.039, blue: 0.051)
                         .ignoresSafeArea()
 
                     switch store.activeSection {
@@ -1806,10 +1858,10 @@ struct AgentChatStageView: View {
                     .fixedSize()
                 }
                 .padding(.horizontal, 18)
-                .padding(.vertical, 10)
-                .background(Color.white.opacity(0.02))
+                .padding(.vertical, 9)
+                .background(Color.clear)
 
-                Divider().background(Color.white.opacity(0.07))
+                Divider().background(Color.white.opacity(0.06))
             }
 
             // Instant Auth Onboarding Banner (shown immediately if CLI has no API key or Cloud Project)
@@ -1918,14 +1970,15 @@ struct AgentChatStageView: View {
                         if store.isRunning {
                             VStack(alignment: .leading, spacing: 10) {
                                 HStack(spacing: 8) {
-                                    ProgressView().controlSize(.small)
+                                    KiteEmblem(size: 13, isAnimated: true)
                                     Text(store.liveStatusLine.isEmpty ? "Working…" : store.liveStatusLine)
                                         .font(.system(size: 11.5, design: .monospaced))
-                                        .foregroundColor(.cyan)
+                                        .foregroundColor(KitePalette.accent)
+                                        .lineLimit(1)
                                     Spacer()
                                     Text("\(store.runElapsedSeconds)s")
                                         .font(.system(size: 10.5, design: .monospaced))
-                                        .foregroundColor(.white.opacity(0.4))
+                                        .foregroundColor(.white.opacity(0.38))
                                 }
 
                                 if !store.liveToolCalls.isEmpty {
@@ -1940,21 +1993,15 @@ struct AgentChatStageView: View {
                                     MarkdownBlockView(content: store.liveAssistantText)
                                 }
                             }
-                            .padding(14)
+                            .padding(.vertical, 6)
                             .frame(maxWidth: .infinity, alignment: .leading)
-                            .background(Color.white.opacity(0.03))
-                            .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
-                            .overlay(
-                                RoundedRectangle(cornerRadius: 14, style: .continuous)
-                                    .stroke(Color.cyan.opacity(0.18), lineWidth: 1)
-                            )
                         }
 
                         Color.clear.frame(height: 1).id("BOTTOM_ANCHOR")
                     }
                     .padding(.horizontal, 24)
-                    .padding(.vertical, 18)
-                    .frame(maxWidth: 880)
+                    .padding(.vertical, 20)
+                    .frame(maxWidth: 780)
                     .frame(maxWidth: .infinity)
                 }
                 .onChange(of: store.liveAssistantText) {
@@ -2095,19 +2142,19 @@ struct AgentChatStageView: View {
                         .disabled(draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && attachedFiles.isEmpty)
                     }
                 }
-                .padding(.horizontal, 12)
-                .padding(.vertical, 9)
-                .background(Color(red: 0.08, green: 0.09, blue: 0.12))
+                .padding(.horizontal, 14)
+                .padding(.vertical, 10)
+                .background(KitePalette.surfaceElevated)
                 .clipShape(RoundedRectangle(cornerRadius: 20, style: .continuous))
                 .overlay(
                     RoundedRectangle(cornerRadius: 20, style: .continuous)
-                        .stroke(isDropTargeted ? Color.cyan : Color.white.opacity(0.12), lineWidth: isDropTargeted ? 2 : 1)
+                        .stroke(isDropTargeted ? KitePalette.accent : KitePalette.hairline, lineWidth: isDropTargeted ? 1.5 : 1)
                 )
             }
             .padding(.horizontal, 24)
-            .padding(.bottom, 16)
+            .padding(.bottom, 18)
             .padding(.top, 6)
-            .frame(maxWidth: 880)
+            .frame(maxWidth: 780)
         }
         .onDrop(of: [.fileURL], isTargeted: $isDropTargeted) { providers in
             for provider in providers {
@@ -2140,39 +2187,52 @@ struct EmptyAgentHeroView: View {
     let onOpenMCP: () -> Void
 
     private let starters: [(title: String, prompt: String, icon: String)] = [
-        ("Pull Kite Overview", "Use my Kite MCP server to get my full Kite overview, open tasks, and today's schedule.", "sparkles"),
-        ("Map This Workspace", "Explore the architecture, key files, and git status of this directory.", "folder.badge.gearshape"),
+        ("Pull Kite Overview", "Use my Kite MCP server to get my full Kite overview, open tasks, and today's schedule.", "rectangle.grid.2x2"),
+        ("Map This Workspace", "Explore the architecture, key files, and git status of this directory.", "folder"),
         ("Run & Verify Build", "Check git status and run the project build or type-check.", "terminal"),
-        ("Essays & Brag Sheet", "Pull my ProWrite writings and Personal Brag Sheet from Kite MCP and help me refine.", "doc.text.magnifyingglass")
+        ("Essays & Brag Sheet", "Pull my ProWrite writings and Personal Brag Sheet from Kite MCP and help me refine.", "doc.text")
     ]
 
     var body: some View {
-        VStack(spacing: 22) {
-            VStack(spacing: 8) {
+        VStack(spacing: 28) {
+            VStack(spacing: 12) {
                 ZStack {
-                    Circle().fill(Color.white.opacity(0.06)).frame(width: 50, height: 50)
-                    Image(systemName: "sparkles").font(.system(size: 21, weight: .semibold)).foregroundColor(.white)
+                    RoundedRectangle(cornerRadius: 16, style: .continuous)
+                        .fill(KitePalette.surface)
+                        .frame(width: 54, height: 54)
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 16, style: .continuous)
+                                .stroke(KitePalette.hairline, lineWidth: 1)
+                        )
+                    KiteEmblem(size: 26)
                 }
-                Text("Gemini Code")
-                    .font(.system(size: 24, weight: .semibold))
-                    .foregroundColor(.white)
-                Text("Full native studio for Gemini CLI — live diffs, tool calls, terminal drawer, and Kite MCP.")
-                    .font(.system(size: 13))
-                    .foregroundColor(.white.opacity(0.5))
-                    .multilineTextAlignment(.center)
-                    .frame(maxWidth: 480)
+
+                VStack(spacing: 6) {
+                    Text("Gemini Code")
+                        .font(.system(size: 26, weight: .medium))
+                        .tracking(-0.4)
+                        .foregroundColor(.white)
+                    Text("Minimalist native workspace for Gemini CLI, local files, terminal, and Kite MCP.")
+                        .font(.system(size: 13))
+                        .foregroundColor(.white.opacity(0.48))
+                        .multilineTextAlignment(.center)
+                        .frame(maxWidth: 460)
+                }
 
                 Button(action: onOpenMCP) {
                     HStack(spacing: 6) {
-                        Circle().fill(mcpCount > 0 ? Color.green : Color.orange).frame(width: 6, height: 6)
+                        Circle()
+                            .fill(mcpCount > 0 ? Color.green : Color.orange)
+                            .frame(width: 5.5, height: 5.5)
                         Text(mcpCount > 0 ? "\(mcpCount) MCP Server\(mcpCount == 1 ? "" : "s") Connected" : "Connect Kite MCP Key →")
                             .font(.system(size: 11.5, weight: .medium))
-                            .foregroundColor(.white.opacity(0.8))
+                            .foregroundColor(.white.opacity(0.75))
                     }
                     .padding(.horizontal, 12)
                     .padding(.vertical, 5)
-                    .background(Color.white.opacity(0.06))
+                    .background(KitePalette.surface)
                     .clipShape(Capsule())
+                    .overlay(Capsule().stroke(KitePalette.hairline, lineWidth: 1))
                 }
                 .buttonStyle(.plain)
             }
@@ -2182,28 +2242,32 @@ struct EmptyAgentHeroView: View {
                     Button { onQuickPrompt(item.prompt) } label: {
                         VStack(alignment: .leading, spacing: 6) {
                             HStack(spacing: 6) {
-                                Image(systemName: item.icon).font(.system(size: 12)).foregroundColor(.cyan)
-                                Text(item.title).font(.system(size: 12.5, weight: .semibold)).foregroundColor(.white)
+                                Image(systemName: item.icon)
+                                    .font(.system(size: 11.5))
+                                    .foregroundColor(KitePalette.accent)
+                                Text(item.title)
+                                    .font(.system(size: 12.5, weight: .semibold))
+                                    .foregroundColor(.white.opacity(0.92))
                             }
                             Text(item.prompt)
                                 .font(.system(size: 11.5))
-                                .foregroundColor(.white.opacity(0.45))
+                                .foregroundColor(.white.opacity(0.42))
                                 .lineLimit(2)
                                 .multilineTextAlignment(.leading)
                         }
-                        .padding(13)
+                        .padding(14)
                         .frame(maxWidth: .infinity, alignment: .leading)
-                        .background(Color.white.opacity(0.035))
-                        .clipShape(RoundedRectangle(cornerRadius: 13, style: .continuous))
+                        .background(KitePalette.surface)
+                        .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
                         .overlay(
-                            RoundedRectangle(cornerRadius: 13, style: .continuous)
-                                .stroke(Color.white.opacity(0.08), lineWidth: 1)
+                            RoundedRectangle(cornerRadius: 14, style: .continuous)
+                                .stroke(KitePalette.hairline, lineWidth: 1)
                         )
                     }
                     .buttonStyle(.plain)
                 }
             }
-            .frame(maxWidth: 640)
+            .frame(maxWidth: 620)
         }
         .frame(maxWidth: .infinity)
     }
@@ -2879,6 +2943,7 @@ struct GeminiCodeApp: App {
                 .frame(minWidth: 960, minHeight: 640)
         }
         .windowStyle(.titleBar)
+        .windowToolbarStyle(.unifiedCompact)
         .commands {
             CommandGroup(replacing: .newItem) {
                 Button("New Agent Session") { store.createNewThread() }
