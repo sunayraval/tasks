@@ -409,6 +409,10 @@ export interface WorkspaceConfig {
   personalSkillsMd?: string;
   installedSkillIds?: string[];
   prowriteState?: ProWriteState | null;
+  /** Cryptographic Bearer key gating remote MCP clients (/api/mcp) */
+  mcpToken?: string | null;
+  /** When false (default), /api/mcp is strictly read-only; when true, allows create_task / complete_task */
+  mcpAllowWrites?: boolean;
 }
 
 export type NavPosition = "left" | "top";
@@ -1100,6 +1104,9 @@ export function getWorkspaceConfig(profile: UserProfile): WorkspaceConfig {
         : undefined,
     widgetToken:
       typeof raw.widgetToken === "string" ? raw.widgetToken : null,
+    mcpToken:
+      typeof raw.mcpToken === "string" ? raw.mcpToken : null,
+    mcpAllowWrites: Boolean(raw.mcpAllowWrites),
     activeFlight:
       raw.activeFlight && typeof raw.activeFlight === "object"
         ? {

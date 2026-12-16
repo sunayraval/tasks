@@ -613,6 +613,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
     { label: "Canvas LMS & Live Grades", hint: "Sync & Alerts", tab: "connections", keywords: "canvas lms token grades assignments sync" },
     { label: "Google & Apple Calendar", hint: "Sync & Alerts", tab: "connections", keywords: "calendar google apple ics feed sync" },
     { label: "Desktop Widget Token", hint: "Sync & Alerts", tab: "connections", keywords: "widget mac desktop token" },
+    { label: "Kite MCP Server & Access Key", hint: "Sync & Alerts", tab: "connections", keywords: "mcp gemini agent claude duet connector api key bearer" },
     { label: "ntfy Daily Briefs & Alerts", hint: "Sync & Alerts", tab: "connections", keywords: "ntfy alerts push notifications brief schedule" },
     { label: "Tags, Statuses & Priorities", hint: "Board & Labels", tab: "customize", keywords: "tags statuses priorities types categories columns headers" },
   ];
@@ -2937,6 +2938,195 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                           {nativeAppCmd}
                         </code>
                       </div>
+                    </div>
+                  );
+                })()}
+              </div>
+
+              {/* Secure Kite MCP Server (/api/mcp) for Gemini Agent / Claude Duet / CLI */}
+              <div className="rounded-2xl border border-white/10 bg-black/40 p-4 space-y-3">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <h4 className="text-xs font-bold text-white">
+                      Kite MCP Server (`/api/mcp` · Gemini Agent &amp; Claude Connector)
+                    </h4>
+                    <p className="text-[11px] text-white/55">
+                      Secure StreamableHTTP MCP endpoint gated by a 256-bit Bearer key before any tasks, schedule, study, or ProWrite data is fetched.
+                    </p>
+                  </div>
+                  <span
+                    className={`inline-flex items-center gap-1 rounded-full border px-2.5 py-0.5 text-[10px] font-semibold ${
+                      workspaceConfig.mcpToken
+                        ? workspaceConfig.mcpAllowWrites
+                          ? "border-amber-400/35 bg-amber-500/15 text-amber-200"
+                          : "border-emerald-400/35 bg-emerald-500/15 text-emerald-200"
+                        : "border-white/15 bg-white/5 text-white/45"
+                    }`}
+                  >
+                    {workspaceConfig.mcpToken
+                      ? workspaceConfig.mcpAllowWrites
+                        ? "Protected · Read + Write"
+                        : "Protected · Read-Only"
+                      : "Disabled (no key)"}
+                  </span>
+                </div>
+
+                {(() => {
+                  const mcpKey = workspaceConfig.mcpToken || "";
+                  const origin =
+                    typeof window !== "undefined"
+                      ? window.location.origin
+                      : "https://kite.sunayraval.com";
+                  const mcpUrl = `${origin}/api/mcp`;
+                  const mcpConfigJson = JSON.stringify(
+                    {
+                      mcpServers: {
+                        kite: {
+                          url: mcpUrl,
+                          headers: {
+                            Authorization: `Bearer ${mcpKey || "kt_mcp_GENERATE_KEY_FIRST"}`,
+                          },
+                        },
+                      },
+                    },
+                    null,
+                    2
+                  );
+
+                  const handleGenerateMcpKey = () => {
+                    const bytes = new Uint8Array(24);
+                    if (
+                      typeof crypto !== "undefined" &&
+                      crypto.getRandomValues
+                    ) {
+                      crypto.getRandomValues(bytes);
+                    }
+                    const nextKey =
+                      "kt_mcp_" +
+                      Array.from(bytes, (b) =>
+                        b.toString(16).padStart(2, "0")
+                      ).join("");
+                    onUpdateWorkspaceConfig({ mcpToken: nextKey });
+                    onShowToast?.("Generated new 256-bit Kite MCP key");
+                  };
+
+                  return (
+                    <div className="space-y-3">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <input
+                          type="password"
+                          readOnly
+                          value={mcpKey}
+                          placeholder="Click Generate Key to enable /api/mcp…"
+                          className="flex-1 min-w-[200px] rounded-xl border border-white/15 bg-black/60 px-3 py-2 text-xs text-white/85 font-mono placeholder:text-white/30 focus:outline-none"
+                        />
+                        {mcpKey && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              navigator.clipboard?.writeText(mcpKey);
+                              onShowToast?.("Copied Kite MCP key!");
+                            }}
+                            className="inline-flex items-center gap-1.5 rounded-xl border border-white/15 bg-white/10 px-3 py-2 text-xs font-semibold text-white hover:bg-white/20 transition-colors shrink-0"
+                          >
+                            <Copy className="w-3.5 h-3.5" />
+                            <span>Copy Key</span>
+                          </button>
+                        )}
+                        <button
+                          type="button"
+                          onClick={handleGenerateMcpKey}
+                          className="rounded-xl bg-primary px-3.5 py-2 text-xs font-bold text-black hover:brightness-110 transition-all shrink-0"
+                        >
+                          {mcpKey ? "Rotate Key" : "Generate Key"}
+                        </button>
+                        {mcpKey && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              onUpdateWorkspaceConfig({ mcpToken: null });
+                              onShowToast?.("Revoked Kite MCP key — endpoint locked");
+                            }}
+                            className="rounded-xl border border-rose-400/30 bg-rose-500/10 hover:bg-rose-500/20 px-3 py-2 text-xs font-semibold text-rose-200 transition-colors shrink-0"
+                          >
+                            Revoke
+                          </button>
+                        )}
+                      </div>
+
+                      {/* Read-Only vs Read+Write Permission Toggle */}
+                      <div className="flex items-center justify-between gap-3 rounded-xl border border-white/10 bg-black/45 px-3 py-2">
+                        <div className="min-w-0">
+                          <div className="text-[11.5px] font-medium text-white">
+                            Allow MCP Write Tools (`create_task`, `complete_task`)
+                          </div>
+                          <div className="text-[10.5px] text-white/45">
+                            Off by default so external agents can only read your Kite workspace.
+                          </div>
+                        </div>
+                        <button
+                          type="button"
+                          role="switch"
+                          aria-checked={Boolean(workspaceConfig.mcpAllowWrites)}
+                          onClick={() =>
+                            onUpdateWorkspaceConfig({
+                              mcpAllowWrites: !workspaceConfig.mcpAllowWrites,
+                            })
+                          }
+                          className={`relative inline-flex h-5 w-9 shrink-0 items-center rounded-full transition-colors ${
+                            workspaceConfig.mcpAllowWrites
+                              ? "bg-amber-400"
+                              : "bg-white/15"
+                          }`}
+                        >
+                          <span
+                            className={`inline-block h-3.5 w-3.5 rounded-full bg-black transition-transform ${
+                              workspaceConfig.mcpAllowWrites
+                                ? "translate-x-4"
+                                : "translate-x-1"
+                            }`}
+                          />
+                        </button>
+                      </div>
+
+                      {mcpKey && (
+                        <div className="rounded-xl border border-white/10 bg-black/55 p-3 space-y-2">
+                          <div className="flex flex-wrap items-center justify-between gap-2 text-[10.5px] text-white/50">
+                            <span>
+                              MCP Client Config (Gemini CLI / Enterprise, Claude, Cursor, Antigravity):
+                            </span>
+                            <div className="flex items-center gap-3">
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  navigator.clipboard?.writeText(
+                                    `${mcpUrl}?key=${encodeURIComponent(mcpKey)}`
+                                  );
+                                  onShowToast?.("Copied MCP URL with key!");
+                                }}
+                                className="inline-flex items-center gap-1 text-white/70 hover:text-white font-medium"
+                              >
+                                <Copy className="w-3 h-3" />
+                                <span>Copy URL w/ Key</span>
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  navigator.clipboard?.writeText(mcpConfigJson);
+                                  onShowToast?.("Copied MCP JSON config!");
+                                }}
+                                className="inline-flex items-center gap-1 text-primary hover:underline font-medium"
+                              >
+                                <Copy className="w-3 h-3" />
+                                <span>Copy JSON</span>
+                              </button>
+                            </div>
+                          </div>
+                          <pre className="text-[10.5px] font-mono text-white/75 overflow-x-auto leading-relaxed">
+                            {`{\n  "mcpServers": {\n    "kite": {\n      "url": "${mcpUrl}",\n      "headers": { "Authorization": "Bearer kt_mcp_••••••••" }\n    }\n  }\n}`}
+                          </pre>
+                        </div>
+                      )}
                     </div>
                   );
                 })()}
