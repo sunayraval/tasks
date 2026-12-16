@@ -174,6 +174,7 @@ final class GeminiCodeStore: ObservableObject {
 
         detectGeminiBinary()
         loadPrefs()
+        ensureDefaultAuthSettings()
         loadThreads()
         loadMCPSettings()
 
@@ -230,8 +231,12 @@ final class GeminiCodeStore: ObservableObject {
         env["HOME"] = home
         env["TERM"] = "xterm-256color"
         env["NO_COLOR"] = "1"
-        if !customGeminiApiKey.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-            env["GEMINI_API_KEY"] = customGeminiApiKey.trimmingCharacters(in: .whitespacesAndNewlines)
+        let trimmedKey = customGeminiApiKey.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !trimmedKey.isEmpty {
+            env["GEMINI_API_KEY"] = trimmedKey
+        } else {
+            // Tell headless Gemini CLI (-p) to use the signed-in Google OAuth (GCA) credentials!
+            env["GOOGLE_GENAI_USE_GCA"] = "true"
         }
         return env
     }
@@ -502,10 +507,18 @@ final class GeminiCodeStore: ObservableObject {
         errPipe.fileHandleForReading.readabilityHandler = { [weak self] handle in
             let data = handle.availableData
             guard !data.isEmpty, let chunk = String(data: data, encoding: .utf8) else { return }
-            let trimmed = chunk.trimmingCharacters(in: .whitespacesAndNewlines)
-            guard !trimmed.isEmpty else { return }
+            let meaningfulLines = chunk
+                .components(separatedBy: .newlines)
+                .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+                .filter { line in
+                    !line.isEmpty &&
+                    !line.hasPrefix("YOLO mode is enabled") &&
+                    !line.hasPrefix("Loaded cached credentials")
+                }
+            let filtered = meaningfulLines.joined(separator: "\n")
+            guard !filtered.isEmpty else { return }
             Task { @MainActor [weak self] in
-                self?.liveStderrWarning = String(trimmed.suffix(360))
+                self?.liveStderrWarning = String(filtered.suffix(360))
             }
         }
 
@@ -787,6 +800,18 @@ final class GeminiCodeStore: ObservableObject {
         root["mcpServers"] = servers
         writeGeminiSettingsRoot(root)
         loadMCPSettings()
+    }
+
+    func ensureDefaultAuthSettings() {
+        var root = readGeminiSettingsRoot()
+        var security = (root["security"] as? [String: Any]) ?? [:]
+        var auth = (security["auth"] as? [String: Any]) ?? [:]
+        if (auth["selectedType"] as? String)?.isEmpty ?? true {
+            auth["selectedType"] = "oauth-personal"
+            security["auth"] = auth
+            root["security"] = security
+            writeGeminiSettingsRoot(root)
+        }
     }
 
     private func readGeminiSettingsRoot() -> [String: Any] {

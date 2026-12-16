@@ -151,6 +151,7 @@ rm -rf "$ICON_TMP"
 
 codesign --force --deep --sign - "$APP_DIR" >/dev/null 2>&1 || true
 killall "GeminiCode" 2>/dev/null || true
+sleep 0.5
 open "$APP_DIR"
 
 echo "✅ Installed & launched: $APP_DIR"
