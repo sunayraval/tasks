@@ -658,7 +658,14 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
               <h2 className="text-[13px] font-semibold tracking-tight text-white/90">
                 Settings
               </h2>
-              <span className="text-[10px] text-white/35">Auto-saved</span>
+              <a
+                href="/docs"
+                target="_blank"
+                rel="noreferrer"
+                className="text-[10.5px] font-medium text-white/45 hover:text-white transition-colors"
+              >
+                Docs ↗
+              </a>
             </div>
 
             {/* Instant Search */}
