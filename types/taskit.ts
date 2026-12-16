@@ -413,6 +413,15 @@ export interface WorkspaceConfig {
   mcpToken?: string | null;
   /** When false (default), /api/mcp is strictly read-only; when true, allows create_task / complete_task */
   mcpAllowWrites?: boolean;
+  /** Auto-sync live Kite context to a Google Doc for native @Google Drive / Gem access in gemini.google.com */
+  geminiDocSync?: {
+    enabled: boolean;
+    webhookUrl: string;
+    secret: string;
+    lastSyncedAt?: string | null;
+    lastSyncChars?: number;
+    lastDocTitle?: string | null;
+  } | null;
 }
 
 export type NavPosition = "left" | "top";
@@ -1107,6 +1116,32 @@ export function getWorkspaceConfig(profile: UserProfile): WorkspaceConfig {
     mcpToken:
       typeof raw.mcpToken === "string" ? raw.mcpToken : null,
     mcpAllowWrites: Boolean(raw.mcpAllowWrites),
+    geminiDocSync:
+      raw.geminiDocSync && typeof raw.geminiDocSync === "object"
+        ? {
+            enabled: Boolean(raw.geminiDocSync.enabled),
+            webhookUrl:
+              typeof raw.geminiDocSync.webhookUrl === "string"
+                ? raw.geminiDocSync.webhookUrl
+                : "",
+            secret:
+              typeof raw.geminiDocSync.secret === "string"
+                ? raw.geminiDocSync.secret
+                : "",
+            lastSyncedAt:
+              typeof raw.geminiDocSync.lastSyncedAt === "string"
+                ? raw.geminiDocSync.lastSyncedAt
+                : null,
+            lastSyncChars:
+              typeof raw.geminiDocSync.lastSyncChars === "number"
+                ? raw.geminiDocSync.lastSyncChars
+                : undefined,
+            lastDocTitle:
+              typeof raw.geminiDocSync.lastDocTitle === "string"
+                ? raw.geminiDocSync.lastDocTitle
+                : null,
+          }
+        : null,
     activeFlight:
       raw.activeFlight && typeof raw.activeFlight === "object"
         ? {

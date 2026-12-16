@@ -32,6 +32,12 @@ import { SakuraIcon } from "@/components/ui/SakuraIcon";
 import { NotificationsView } from "@/components/notifications/NotificationsView";
 import { SkillsLibraryPanel } from "@/components/settings/SkillsLibraryPanel";
 import {
+  buildKiteLiveContextDocument,
+  generateGeminiDocSyncSecret,
+  generateGoogleAppsScript,
+  pushKiteContextToGoogleDoc,
+} from "@/utils/geminiDocSync";
+import {
   AlertCircle,
   Bell,
   Bot,
@@ -309,6 +315,9 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   const [selectedGradeCourseId, setSelectedGradeCourseId] = useState<number | null>(null);
   const [gcalSyncLoading, setGcalSyncLoading] = useState(false);
   const [gcalMessage, setGcalMessage] = useState<string>("");
+  const [geminiDocSyncLoading, setGeminiDocSyncLoading] = useState(false);
+  const [geminiDocSyncStatus, setGeminiDocSyncStatus] = useState<string>("");
+  const [showGeminiDocGuide, setShowGeminiDocGuide] = useState(false);
   const [copiedIcs, setCopiedIcs] = useState(false);
   const [newSectionTitle, setNewSectionTitle] = useState("");
   const [aiProvider, setAiProvider] = useState<AIProvider>(
@@ -613,6 +622,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
     { label: "Canvas LMS & Live Grades", hint: "Sync & Alerts", tab: "connections", keywords: "canvas lms token grades assignments sync" },
     { label: "Google & Apple Calendar", hint: "Sync & Alerts", tab: "connections", keywords: "calendar google apple ics feed sync" },
     { label: "Desktop Widget Token", hint: "Sync & Alerts", tab: "connections", keywords: "widget mac desktop token" },
+    { label: "Gemini Web Live Sync (Google Doc)", hint: "Sync & Alerts", tab: "connections", keywords: "gemini web google drive doc gem sync apps script live context" },
     { label: "Kite MCP Server & Access Key", hint: "Sync & Alerts", tab: "connections", keywords: "mcp gemini agent claude duet connector api key bearer" },
     { label: "ntfy Daily Briefs & Alerts", hint: "Sync & Alerts", tab: "connections", keywords: "ntfy alerts push notifications brief schedule" },
     { label: "Tags, Statuses & Priorities", hint: "Board & Labels", tab: "customize", keywords: "tags statuses priorities types categories columns headers" },
@@ -2939,6 +2949,237 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                         </code>
                       </div>
                     </div>
+                  );
+                })()}
+              </div>
+
+              {/* Gemini Web Live Sync (Google Doc → @Google Drive / Gem in gemini.google.com) */}
+              <div className="rounded-2xl border border-white/10 bg-black/40 p-4 space-y-3">
+                {(() => {
+                  const gdoc = workspaceConfig.geminiDocSync;
+                  const webhookUrl = gdoc?.webhookUrl || "";
+                  const secret = gdoc?.secret || "";
+                  const enabled = Boolean(gdoc?.enabled);
+
+                  const ensureSecret = () => {
+                    if (secret) return secret;
+                    const nextSecret = generateGeminiDocSyncSecret();
+                    onUpdateWorkspaceConfig({
+                      geminiDocSync: {
+                        enabled: gdoc?.enabled ?? true,
+                        webhookUrl,
+                        secret: nextSecret,
+                        lastSyncedAt: gdoc?.lastSyncedAt || null,
+                        lastSyncChars: gdoc?.lastSyncChars,
+                        lastDocTitle: gdoc?.lastDocTitle || null,
+                      },
+                    });
+                    return nextSecret;
+                  };
+
+                  const handleCopyAppsScript = () => {
+                    const activeSecret = ensureSecret();
+                    const script = generateGoogleAppsScript(activeSecret);
+                    navigator.clipboard?.writeText(script);
+                    onShowToast?.("Copied Google Apps Script (with your private secret embedded)!");
+                  };
+
+                  const handleManualSync = async () => {
+                    const url = webhookUrl.trim();
+                    if (!url) {
+                      setGeminiDocSyncStatus("Paste your Apps Script Web App URL first.");
+                      return;
+                    }
+                    const activeSecret = ensureSecret();
+                    setGeminiDocSyncLoading(true);
+                    setGeminiDocSyncStatus("");
+                    const docText = buildKiteLiveContextDocument({
+                      tasks,
+                      workspaceConfig,
+                      userName: profile.full_name || null,
+                    });
+                    const res = await pushKiteContextToGoogleDoc({
+                      webhookUrl: url,
+                      secret: activeSecret,
+                      content: docText,
+                    });
+                    setGeminiDocSyncLoading(false);
+                    if (res.ok) {
+                      onUpdateWorkspaceConfig({
+                        geminiDocSync: {
+                          enabled: true,
+                          webhookUrl: url,
+                          secret: activeSecret,
+                          lastSyncedAt: res.updatedAt || new Date().toISOString(),
+                          lastSyncChars: res.charCount ?? docText.length,
+                          lastDocTitle: res.docTitle || "Kite Live Context",
+                        },
+                      });
+                      setGeminiDocSyncStatus(
+                        `Synced ${(res.charCount ?? docText.length).toLocaleString()} chars to "${res.docTitle || "Kite Live Context"}"`
+                      );
+                      onShowToast?.("Synced live Kite context to Google Doc!");
+                    } else {
+                      setGeminiDocSyncStatus(res.error || "Sync failed.");
+                    }
+                  };
+
+                  return (
+                    <>
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div>
+                          <h4 className="text-xs font-bold text-white">
+                            Gemini Web Live Sync (`gemini.google.com` via `@Google Drive`)
+                          </h4>
+                          <p className="text-[11px] text-white/55">
+                            Auto-updates a live Google Doc with your tasks, My Day, grades, ProWrite essays, brag sheet &amp; study notes so Gemini Web and Gemini mobile always stay in sync.
+                          </p>
+                        </div>
+                        <span
+                          className={`inline-flex items-center gap-1 rounded-full border px-2.5 py-0.5 text-[10px] font-semibold ${
+                            enabled && webhookUrl
+                              ? "border-emerald-400/35 bg-emerald-500/15 text-emerald-200"
+                              : "border-white/15 bg-white/5 text-white/45"
+                          }`}
+                        >
+                          {enabled && webhookUrl ? "Auto-Sync On" : "Not Connected"}
+                        </span>
+                      </div>
+
+                      <div className="flex flex-wrap items-center gap-2">
+                        <input
+                          type="url"
+                          value={webhookUrl}
+                          onChange={(e) =>
+                            onUpdateWorkspaceConfig({
+                              geminiDocSync: {
+                                enabled: gdoc?.enabled ?? true,
+                                webhookUrl: e.target.value,
+                                secret: secret || generateGeminiDocSyncSecret(),
+                                lastSyncedAt: gdoc?.lastSyncedAt || null,
+                                lastSyncChars: gdoc?.lastSyncChars,
+                                lastDocTitle: gdoc?.lastDocTitle || null,
+                              },
+                            })
+                          }
+                          placeholder="https://script.google.com/macros/s/.../exec"
+                          className="flex-1 min-w-[220px] rounded-xl border border-white/15 bg-black/60 px-3 py-2 text-xs text-white/85 font-mono placeholder:text-white/30 focus:outline-none focus:border-white/35"
+                        />
+                        <button
+                          type="button"
+                          onClick={handleCopyAppsScript}
+                          className="inline-flex items-center gap-1.5 rounded-xl border border-white/15 bg-white/10 px-3 py-2 text-xs font-semibold text-white hover:bg-white/20 transition-colors shrink-0"
+                        >
+                          <Copy className="w-3.5 h-3.5" />
+                          <span>Copy Apps Script</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={handleManualSync}
+                          disabled={geminiDocSyncLoading || !webhookUrl.trim()}
+                          className="rounded-xl bg-white px-3.5 py-2 text-xs font-bold text-black hover:bg-white/90 disabled:opacity-40 transition-all shrink-0"
+                        >
+                          {geminiDocSyncLoading ? "Syncing…" : "Sync Now"}
+                        </button>
+                      </div>
+
+                      <div className="flex items-center justify-between gap-3 rounded-xl border border-white/10 bg-black/45 px-3 py-2">
+                        <div className="min-w-0">
+                          <div className="text-[11.5px] font-medium text-white">
+                            Auto-sync on changes (debounced 15s)
+                          </div>
+                          <div className="text-[10.5px] text-white/45">
+                            {gdoc?.lastSyncedAt
+                              ? `Last synced ${new Date(gdoc.lastSyncedAt).toLocaleTimeString([], {
+                                  hour: "numeric",
+                                  minute: "2-digit",
+                                })}${gdoc.lastSyncChars ? ` · ${gdoc.lastSyncChars.toLocaleString()} chars` : ""}${
+                                  gdoc.lastDocTitle ? ` · ${gdoc.lastDocTitle}` : ""
+                                }`
+                              : "Silently refreshes your Google Doc whenever tasks, schedule, essays, or grades change."}
+                          </div>
+                        </div>
+                        <button
+                          type="button"
+                          role="switch"
+                          aria-checked={enabled}
+                          onClick={() =>
+                            onUpdateWorkspaceConfig({
+                              geminiDocSync: {
+                                enabled: !enabled,
+                                webhookUrl,
+                                secret: secret || generateGeminiDocSyncSecret(),
+                                lastSyncedAt: gdoc?.lastSyncedAt || null,
+                                lastSyncChars: gdoc?.lastSyncChars,
+                                lastDocTitle: gdoc?.lastDocTitle || null,
+                              },
+                            })
+                          }
+                          className={`relative inline-flex h-5 w-9 shrink-0 cursor-pointer items-center rounded-full border transition-colors ${
+                            enabled
+                              ? "border-emerald-400/50 bg-emerald-500/80"
+                              : "border-white/15 bg-white/10"
+                          }`}
+                        >
+                          <span
+                            className={`inline-block h-3.5 w-3.5 transform rounded-full bg-white transition-transform ${
+                              enabled ? "translate-x-4" : "translate-x-0.5"
+                            }`}
+                          />
+                        </button>
+                      </div>
+
+                      {geminiDocSyncStatus && (
+                        <div
+                          className={`text-[11px] px-3 py-2 rounded-xl border ${
+                            geminiDocSyncStatus.startsWith("Synced")
+                              ? "border-emerald-400/25 bg-emerald-500/10 text-emerald-200"
+                              : "border-rose-400/25 bg-rose-500/10 text-rose-200"
+                          }`}
+                        >
+                          {geminiDocSyncStatus}
+                        </div>
+                      )}
+
+                      <div className="pt-0.5">
+                        <button
+                          type="button"
+                          onClick={() => setShowGeminiDocGuide((v) => !v)}
+                          className="text-[11px] font-medium text-white/60 hover:text-white transition-colors"
+                        >
+                          {showGeminiDocGuide
+                            ? "Hide 2-minute setup steps ▴"
+                            : "How to set up in 2 minutes (100% free, works on gemini.google.com) ▾"}
+                        </button>
+                        {showGeminiDocGuide && (
+                          <ol className="mt-2 space-y-1.5 rounded-xl border border-white/10 bg-black/50 p-3 text-[11px] text-white/70 list-decimal list-inside">
+                            <li>
+                              Create a blank Google Doc in Google Drive named{" "}
+                              <span className="font-semibold text-white">Kite Live Context</span>.
+                            </li>
+                            <li>
+                              Click <span className="font-semibold text-white">Extensions → Apps Script</span>, delete the default code, click{" "}
+                              <span className="font-semibold text-white">Copy Apps Script</span> above, and paste it in.
+                            </li>
+                            <li>
+                              Click <span className="font-semibold text-white">Deploy → New deployment → Web app</span>, set{" "}
+                              <span className="font-semibold text-white">Execute as: Me</span> and{" "}
+                              <span className="font-semibold text-white">Who has access: Anyone</span> (your embedded secret blocks unauthorized writes), authorize once, and copy the{" "}
+                              <span className="font-mono text-white/90">/exec</span> URL.
+                            </li>
+                            <li>
+                              Paste that URL above and click <span className="font-semibold text-white">Sync Now</span>.
+                            </li>
+                            <li>
+                              In <span className="font-semibold text-white">gemini.google.com</span>, enable{" "}
+                              <span className="font-semibold text-white">Google Workspace</span> in Settings → Apps, then either type{" "}
+                              <span className="font-mono text-white/90">@Google Drive Kite Live Context</span> or attach the live Doc to a custom{" "}
+                              <span className="font-semibold text-white">Kite Gem / Skill</span>!
+                            </li>
+                          </ol>
+                        )}
+                      </div>
+                    </>
                   );
                 })()}
               </div>
