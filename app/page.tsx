@@ -42,10 +42,6 @@ import {
   getMinutesInTimezone,
   getTodayYmdInTimezone,
 } from "@/utils/dailyBrief";
-import {
-  buildKiteLiveContextDocument,
-  pushKiteContextToGoogleDoc,
-} from "@/utils/geminiDocSync";
 import { KiteFlyingLoader } from "@/components/ui/KiteBrand";
 import { SpotifyProvider } from "@/components/player/SpotifyProvider";
 import { MiniPlayerBar } from "@/components/player/MiniPlayerBar";
@@ -1077,64 +1073,6 @@ export default function KiteWorkspacePage() {
     },
     [isAuthenticated]
   );
-
-  // Debounced auto-sync to Google Doc ("Kite Live Context") for native gemini.google.com @Google Drive access
-  const lastGeminiDocPayloadRef = useRef<string>("");
-  const geminiDocSyncTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-
-  useEffect(() => {
-    const cfg = workspaceConfig.geminiDocSync;
-    if (!cfg?.enabled || !cfg.webhookUrl?.trim() || !cfg.secret?.trim()) return;
-
-    const fullDoc = buildKiteLiveContextDocument({
-      tasks: syncedTasks,
-      workspaceConfig,
-      userName: profile.full_name || null,
-    });
-    // Strip the header timestamp line before comparing so we only sync on real data changes
-    const sepIdx = fullDoc.indexOf("\n\n---\n\n");
-    const fingerprint = sepIdx >= 0 ? fullDoc.slice(sepIdx) : fullDoc;
-    if (fingerprint === lastGeminiDocPayloadRef.current) return;
-
-    if (geminiDocSyncTimerRef.current) {
-      clearTimeout(geminiDocSyncTimerRef.current);
-    }
-
-    geminiDocSyncTimerRef.current = setTimeout(async () => {
-      const latestDoc = buildKiteLiveContextDocument({
-        tasks: syncedTasks,
-        workspaceConfig,
-        userName: profile.full_name || null,
-      });
-      const res = await pushKiteContextToGoogleDoc({
-        webhookUrl: cfg.webhookUrl.trim(),
-        secret: cfg.secret.trim(),
-        content: latestDoc,
-      });
-      if (res.ok) {
-        lastGeminiDocPayloadRef.current = fingerprint;
-        handleUpdateWorkspaceConfig({
-          geminiDocSync: {
-            ...cfg,
-            lastSyncedAt: res.updatedAt || new Date().toISOString(),
-            lastSyncChars: res.charCount ?? latestDoc.length,
-            lastDocTitle: res.docTitle || cfg.lastDocTitle || "Kite Live Context",
-          },
-        });
-      }
-    }, 15000);
-
-    return () => {
-      if (geminiDocSyncTimerRef.current) {
-        clearTimeout(geminiDocSyncTimerRef.current);
-      }
-    };
-  }, [
-    syncedTasks,
-    workspaceConfig,
-    profile.full_name,
-    handleUpdateWorkspaceConfig,
-  ]);
 
   // Atomic, race-free Supabase persistence helper for any created or edited task/header row.
   // Uses upsert(onConflict: "id") so rapid inline edits right after "+ New Task" NEVER race and hit 0 rows,

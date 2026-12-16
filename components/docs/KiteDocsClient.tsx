@@ -29,7 +29,6 @@ import {
   TrendingUp,
   Wand2,
 } from "lucide-react";
-import { KITE_GEM_INSTRUCTIONS } from "@/utils/geminiDocSync";
 
 interface DocSection {
   id: string;
@@ -463,90 +462,6 @@ export function KiteDocsClient() {
         ),
       },
       {
-        id: "gemini-web-sync",
-        group: "Integrations & Setup",
-        title: "Gemini Web Live Sync & Two-Way Bridge",
-        shortTitle: "Gemini Web Sync",
-        icon: <Sparkles className="w-3.5 h-3.5" />,
-        keywords: "gemini web google drive doc apps script two way tasks bridge gem skill sync",
-        summary:
-          "Connect Kite directly to personal gemini.google.com (and the Gemini mobile app!) with zero paid servers or CLI. Gemini reads your live Kite context from Google Drive and sends two-way actions back via Google Tasks.",
-        content: (
-          <div className="space-y-5">
-            <Callout title="How the Two-Way Loop Works" tone="important">
-              <strong>Kite → Gemini (Read):</strong> Kite auto-syncs your tasks, My Day, grades, exams, Journeys, ProWrite essays, Brag Sheet, and study notes into a single live Google Doc (<span className="font-mono">Kite Live Context</span>) every time your data changes (15s debounce).<br />
-              <strong>Gemini → Kite (Write + Verify):</strong> When you ask Gemini Web or Mobile to add/complete tasks or update My Day, Gemini drops the command into your <span className="font-mono">Kite Commands</span> Google Tasks list. Your Apps Script forwards it to Kite within ~60s, Kite executes it in Supabase, marks the Google Task done with a verified summary, and refreshes your live Google Doc!
-            </Callout>
-
-            <StepList
-              steps={[
-                {
-                  title: "Create a blank Google Doc",
-                  body: (
-                    <>
-                      In Google Drive, create a new blank Google Doc and title it{" "}
-                      <strong className="text-white">Kite Live Context</strong>.
-                    </>
-                  ),
-                },
-                {
-                  title: "Copy & paste the Apps Script from Kite",
-                  body: (
-                    <>
-                      In Kite, open <strong className="text-white">Settings → Sync &amp; Alerts → Gemini Web Live Sync</strong> and click{" "}
-                      <strong className="text-white">Copy Apps Script</strong> (this automatically embeds your private{" "}
-                      <span className="font-mono text-white/90">kt_gdoc_…</span> secret and live Kite URL). In your Google Doc, open{" "}
-                      <strong className="text-white">Extensions → Apps Script</strong>, replace the default code, and save.
-                    </>
-                  ),
-                },
-                {
-                  title: "Deploy as a Web App (for Kite → Doc sync)",
-                  body: (
-                    <>
-                      In Apps Script, click <strong className="text-white">Deploy → New deployment → Web app</strong>. Set{" "}
-                      <strong className="text-white">Execute as: Me</strong> and{" "}
-                      <strong className="text-white">Who has access: Anyone</strong> (your embedded secret blocks unauthorized writes). Authorize once, copy the{" "}
-                      <span className="font-mono text-white/90">https://script.google.com/macros/s/…/exec</span> URL, paste it into Kite, and click{" "}
-                      <strong className="text-white">Sync Now</strong>.
-                    </>
-                  ),
-                },
-                {
-                  title: "Enable Two-Way Commands (30 seconds)",
-                  body: (
-                    <>
-                      Still in Apps Script: click <strong className="text-white">Services → + → Google Tasks API → Add</strong>. Then click{" "}
-                      <strong className="text-white">Triggers (clock icon on left) → Add Trigger</strong> → Function:{" "}
-                      <span className="font-mono text-white/90">checkKiteCommands</span> → Event source:{" "}
-                      <strong className="text-white">Time-driven</strong> → Type:{" "}
-                      <strong className="text-white">Minutes timer</strong> → Interval:{" "}
-                      <strong className="text-white">Every minute</strong> → Save.
-                    </>
-                  ),
-                },
-                {
-                  title: "Connect inside gemini.google.com",
-                  body: (
-                    <>
-                      Make sure <strong className="text-white">Google Workspace</strong> is toggled on in{" "}
-                      <span className="font-mono text-white/90">gemini.google.com</span> → Settings → Apps. Create a custom{" "}
-                      <strong className="text-white">Kite Gem</strong>, attach your{" "}
-                      <strong className="text-white">Kite Live Context</strong> Google Doc, and paste the Gem Instructions below.
-                    </>
-                  ),
-                },
-              ]}
-            />
-
-            <CopySnippet
-              label="Kite Gem Instructions (paste into gemini.google.com → Gems)"
-              code={KITE_GEM_INSTRUCTIONS}
-            />
-          </div>
-        ),
-      },
-      {
         id: "canvas-calendar",
         group: "Integrations & Setup",
         title: "Canvas LMS & Calendar Sync",
@@ -873,8 +788,7 @@ export function KiteDocsClient() {
               Kite Documentation
             </h1>
             <p className="max-w-2xl text-[14.5px] leading-relaxed text-white/55">
-              Everything Kite can do — from AI workspace scheduling, Focus Flights, my flo study studio, and ProWrite, to two-way{" "}
-              <span className="text-white/85">gemini.google.com</span> sync, Canvas LMS, Obsidian, macOS desktop widgets, and MCP.
+              Everything Kite can do — from AI workspace scheduling, Focus Flights, my flo study studio, and ProWrite, to direct <span className="text-white/85">gemini.google.com</span> MCP, Canvas LMS, Obsidian, macOS desktop widgets, and MCP.
             </p>
 
             {/* Mobile search */}
@@ -893,7 +807,7 @@ export function KiteDocsClient() {
             <div className="flex flex-wrap gap-2 pt-1">
               {[
                 { id: "getting-started", label: "Quick Start" },
-                { id: "gemini-web-sync", label: "Gemini Web Two-Way Sync" },
+                { id: "kite-mcp", label: "Gemini Web MCP" },
                 { id: "my-flo", label: "my flo Study Studio" },
                 { id: "prowrite", label: "ProWrite" },
                 { id: "canvas-calendar", label: "Canvas LMS" },
