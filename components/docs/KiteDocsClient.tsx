@@ -651,7 +651,7 @@ export function KiteDocsClient() {
         icon: <Network className="w-3.5 h-3.5" />,
         keywords: "mcp model context protocol bearer key claude desktop cursor gemini cli enterprise",
         summary:
-          "For developers using Claude Desktop, Cursor, Gemini CLI, or Gemini Enterprise: connect directly to Kite's StreamableHTTP MCP server gated by a 256-bit Bearer key.",
+          "Connect Kite directly to gemini.google.com (Connected Apps → Connect to an MCP server), Claude Desktop, Cursor, or Gemini CLI via Kite's StreamableHTTP MCP server gated by a 256-bit Bearer key.",
         content: (
           <div className="space-y-4">
             <StepList
@@ -663,17 +663,20 @@ export function KiteDocsClient() {
                       Go to <strong className="text-white">Settings → Sync &amp; Alerts → Kite MCP Server</strong> and click{" "}
                       <strong className="text-white">Generate Key</strong>. By default, the endpoint is strictly{" "}
                       <strong className="text-white">Read-Only</strong>; toggle{" "}
-                      <span className="font-mono text-white/85">Allow MCP Write Tools</span> if you want external agents to create or complete tasks.
+                      <span className="font-mono text-white/85">Allow MCP Write Tools</span> if you want Gemini to also create or complete tasks directly.
                     </>
                   ),
                 },
                 {
-                  title: "Add to your MCP client config",
+                  title: "Connect in gemini.google.com (Connected Apps)",
                   body: (
                     <>
-                      Use the StreamableHTTP endpoint{" "}
-                      <span className="font-mono text-white/90">https://kite.sunayraval.com/api/mcp</span> with header{" "}
-                      <span className="font-mono text-white/90">Authorization: Bearer kt_mcp_…</span>.
+                      Open <strong className="text-white">gemini.google.com → Settings → Connected Apps → Connect to an MCP server</strong>.
+                      Either paste{" "}
+                      <span className="font-mono text-white/90">https://kite.sunayraval.com/api/mcp?key=kt_mcp_YOUR_KEY</span>{" "}
+                      as the MCP Server URL, or enter{" "}
+                      <span className="font-mono text-white/90">https://kite.sunayraval.com/api/mcp</span> and pass{" "}
+                      <span className="font-mono text-white/90">Authorization: Bearer kt_mcp_YOUR_KEY</span> under <strong className="text-white">Additional settings</strong>.
                     </>
                   ),
                 },
