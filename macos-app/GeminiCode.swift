@@ -3,6 +3,28 @@ import SwiftUI
 import UniformTypeIdentifiers
 
 // ============================================================================
+// MARK: - Native macOS Vibrancy & Design System
+// ============================================================================
+
+struct VisualEffectView: NSViewRepresentable {
+    var material: NSVisualEffectView.Material
+    var blendingMode: NSVisualEffectView.BlendingMode
+
+    func makeNSView(context: Context) -> NSVisualEffectView {
+        let view = NSVisualEffectView()
+        view.material = material
+        view.blendingMode = blendingMode
+        view.state = .active
+        return view
+    }
+
+    func updateNSView(_ nsView: NSVisualEffectView, context: Context) {
+        nsView.material = material
+        nsView.blendingMode = blendingMode
+    }
+}
+
+// ============================================================================
 // MARK: - Data Models
 // ============================================================================
 
@@ -16,19 +38,19 @@ enum ApprovalMode: String, CaseIterable, Codable, Identifiable {
 
     var label: String {
         switch self {
-        case .plan: return "Plan (Read-Only)"
-        case .safeDefault: return "Default"
-        case .autoEdit: return "Auto-Edit"
-        case .yolo: return "YOLO (Full Agent)"
+        case .plan: return "Plan (Read-Only Architect)"
+        case .safeDefault: return "Default (Ask Approval)"
+        case .autoEdit: return "Auto-Edit Files"
+        case .yolo: return "YOLO (Full Autonomous Agent)"
         }
     }
 
     var shortLabel: String {
         switch self {
         case .plan: return "Plan"
-        case .safeDefault: return "Default"
+        case .safeDefault: return "Ask"
         case .autoEdit: return "Auto-Edit"
-        case .yolo: return "YOLO"
+        case .yolo: return "Autonomous"
         }
     }
 
@@ -37,9 +59,16 @@ enum ApprovalMode: String, CaseIterable, Codable, Identifiable {
         case .plan: return .cyan
         case .safeDefault: return .gray
         case .autoEdit: return .blue
-        case .yolo: return .orange
+        case .yolo: return .green
         }
     }
+}
+
+enum AuthStatus: Equatable {
+    case checking
+    case authenticatedGoogle
+    case authenticatedApiKey
+    case unauthenticated
 }
 
 struct ToolCallRecord: Identifiable, Codable, Equatable {
@@ -49,6 +78,28 @@ struct ToolCallRecord: Identifiable, Codable, Equatable {
     var status: String // "running" | "success" | "error"
     var output: String
     var timestamp: Date
+
+    var iconName: String {
+        let n = name.lowercased()
+        if n.contains("shell") || n.contains("run") || n.contains("bash") { return "terminal" }
+        if n.contains("write") || n.contains("edit") || n.contains("replace") { return "pencil.line" }
+        if n.contains("read") || n.contains("list") || n.contains("glob") || n.contains("grep") { return "doc.text.magnifyingglass" }
+        if n.contains("web") || n.contains("search") || n.contains("fetch") { return "globe" }
+        return "puzzlepiece.extension"
+    }
+
+    var targetSummary: String {
+        guard let data = parametersJSON.data(using: .utf8),
+              let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
+            return ""
+        }
+        for key in ["file_path", "path", "TargetFile", "command", "CommandLine", "query", "url", "pattern"] {
+            if let val = obj[key] as? String, !val.isEmpty {
+                return String(val.prefix(64))
+            }
+        }
+        return ""
+    }
 }
 
 struct TurnStatsRecord: Codable, Equatable {
@@ -69,6 +120,7 @@ struct ChatMessageRecord: Identifiable, Codable, Equatable {
     var stats: TurnStatsRecord? = nil
     var modelUsed: String? = nil
     var isError: Bool = false
+    var needsAuthAction: Bool = false
 }
 
 struct ChatThread: Identifiable, Codable, Equatable {
@@ -96,9 +148,9 @@ struct MCPServerItem: Identifiable, Equatable {
 
 enum WorkspaceSection: String, CaseIterable, Identifiable {
     case chat = "Agent"
-    case mcp = "MCP Servers"
-    case skills = "Skills & Extensions"
-    case terminal = "Terminal & Auth"
+    case mcp = "MCP"
+    case skills = "Skills"
+    case settings = "Auth & CLI"
 
     var id: String { rawValue }
 
@@ -107,7 +159,7 @@ enum WorkspaceSection: String, CaseIterable, Identifiable {
         case .chat: return "sparkles"
         case .mcp: return "network"
         case .skills: return "puzzlepiece.extension"
-        case .terminal: return "terminal"
+        case .settings: return "key.fill"
         }
     }
 }
@@ -122,16 +174,10 @@ final class GeminiCodeStore: ObservableObject {
     @Published var activeThreadId: UUID? = nil
     @Published var activeSection: WorkspaceSection = .chat
 
-    // Streaming turn state
-    @Published var isRunning: Bool = false
-    @Published var liveAssistantText: String = ""
-    @Published var liveToolCalls: [ToolCallRecord] = []
-    @Published var liveStatusLine: String = ""
-    @Published var liveStderrWarning: String = ""
-
-    // Settings & Auth
+    // Auth & Runtime State
+    @Published var authStatus: AuthStatus = .checking
     @Published var geminiBinaryPath: String = "/opt/homebrew/bin/gemini"
-    @Published var cliVersion: String = "Checking…"
+    @Published var cliVersion: String = "v0.74"
     @Published var customGeminiApiKey: String = ""
     @Published var availableModels: [String] = [
         "",
@@ -145,21 +191,32 @@ final class GeminiCodeStore: ObservableObject {
         "gemini-2.5-flash"
     ]
 
-    // MCP State
+    // Streaming turn state
+    @Published var isRunning: Bool = false
+    @Published var liveAssistantText: String = ""
+    @Published var liveToolCalls: [ToolCallRecord] = []
+    @Published var liveStatusLine: String = ""
+    @Published var liveStderrWarning: String = ""
+    @Published var runElapsedSeconds: Int = 0
+
+    // Antigravity-style Workspace Inspector & Bottom Terminal Drawer
+    @Published var showTerminalDrawer: Bool = false
+    @Published var showChangesSheet: Bool = false
+    @Published var gitStatusOutput: String = ""
+    @Published var gitDiffOutput: String = ""
+    @Published var terminalLog: String = "Gemini Code Integrated Shell — runs in your active workspace directory.\n"
+    @Published var isTerminalBusy: Bool = false
+
+    // MCP & Skills
     @Published var mcpServers: [MCPServerItem] = []
     @Published var mcpCliListOutput: String = ""
-
-    // Skills & Extensions State
     @Published var skillsOutput: String = ""
     @Published var extensionsOutput: String = ""
     @Published var cliSessionsOutput: String = ""
 
-    // Built-in Shell / Raw CLI Output
-    @Published var terminalLog: String = "Gemini Code Integrated Shell Ready.\nType any `gemini ...` or shell command below.\n"
-    @Published var isTerminalBusy: Bool = false
-
     private var runningProcess: Process? = nil
     private var stdoutRemainder: String = ""
+    private var elapsedTimer: Timer? = nil
 
     private let appSupportDir: URL
     private let threadsFileURL: URL
@@ -190,7 +247,8 @@ final class GeminiCodeStore: ObservableObject {
         }
 
         Task {
-            await probeCLIVersion()
+            await checkAuthStatus()
+            await probeCLIVersionAndModels()
         }
     }
 
@@ -205,6 +263,47 @@ final class GeminiCodeStore: ObservableObject {
         block(&threads[idx])
         threads[idx].updatedAt = Date()
         saveThreads()
+    }
+
+    // MARK: Fast Auth Status Check (< 15ms, never hangs)
+
+    func checkAuthStatus() async {
+        let trimmedKey = customGeminiApiKey.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !trimmedKey.isEmpty {
+            authStatus = .authenticatedApiKey
+            return
+        }
+        if let envKey = ProcessInfo.processInfo.environment["GEMINI_API_KEY"],
+           !envKey.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            authStatus = .authenticatedApiKey
+            return
+        }
+
+        let oauthFile = FileManager.default.homeDirectoryForCurrentUser
+            .appendingPathComponent(".gemini/oauth_creds.json").path
+        if FileManager.default.fileExists(atPath: oauthFile) {
+            authStatus = .authenticatedGoogle
+            return
+        }
+
+        // Check macOS Keychain for gemini-cli-oauth without blocking UI
+        let kcStatus = await withCheckedContinuation { continuation in
+            DispatchQueue.global(qos: .userInitiated).async {
+                let proc = Process()
+                proc.executableURL = URL(fileURLWithPath: "/usr/bin/security")
+                proc.arguments = ["find-generic-password", "-s", "gemini-cli-oauth"]
+                proc.standardOutput = Pipe()
+                proc.standardError = Pipe()
+                do {
+                    try proc.run()
+                    proc.waitUntilExit()
+                    continuation.resume(returning: proc.terminationStatus == 0)
+                } catch {
+                    continuation.resume(returning: false)
+                }
+            }
+        }
+        authStatus = kcStatus ? .authenticatedGoogle : .unauthenticated
     }
 
     // MARK: Environment & Binary Discovery
@@ -223,7 +322,6 @@ final class GeminiCodeStore: ObservableObject {
             "/usr/sbin",
             "/sbin"
         ]
-        // Include NVM node bin if present
         let nvmDir = "\(home)/.nvm/versions/node"
         if let versions = try? FileManager.default.contentsOfDirectory(atPath: nvmDir),
            let latest = versions.sorted().last {
@@ -240,7 +338,6 @@ final class GeminiCodeStore: ObservableObject {
         if !trimmedKey.isEmpty {
             env["GEMINI_API_KEY"] = trimmedKey
         } else {
-            // Tell headless Gemini CLI (-p) to use the signed-in Google OAuth (GCA) credentials!
             env["GOOGLE_GENAI_USE_GCA"] = "true"
         }
         return env
@@ -256,7 +353,7 @@ final class GeminiCodeStore: ObservableObject {
             "\(home)/.local/bin/gemini"
         ]
         let nvmDir = "\(home)/.nvm/versions/node"
-        if let versions = try? fm.contentsOfDirectory(atPath: nvmDir),
+        if let versions = try? FileManager.default.contentsOfDirectory(atPath: nvmDir),
            let latest = versions.sorted().last {
             candidates.insert("\(nvmDir)/\(latest)/bin/gemini", at: 0)
         }
@@ -266,7 +363,7 @@ final class GeminiCodeStore: ObservableObject {
         }
     }
 
-    func probeCLIVersion() async {
+    func probeCLIVersionAndModels() async {
         async let verOut = runQuickCommand([geminiBinaryPath, "--version"], cwd: nil)
         async let modelsOut = runQuickCommand([geminiBinaryPath, "--list-models"], cwd: nil)
         let clean = (await verOut).trimmingCharacters(in: .whitespacesAndNewlines)
@@ -276,7 +373,6 @@ final class GeminiCodeStore: ObservableObject {
         var parsed: [String] = [""]
         for line in rawModels.components(separatedBy: .newlines) {
             let trimmed = line.trimmingCharacters(in: .whitespaces)
-            // Matches lines like `gemini-3.5-flash (gemini-3.5-flash)`
             if trimmed.hasPrefix("gemini-"),
                let spaceIdx = trimmed.firstIndex(of: " ") {
                 let modelId = String(trimmed[..<spaceIdx])
@@ -339,6 +435,7 @@ final class GeminiCodeStore: ObservableObject {
         if let data = try? JSONSerialization.data(withJSONObject: dict, options: [.prettyPrinted]) {
             try? data.write(to: prefsFileURL, options: .atomic)
         }
+        Task { await checkAuthStatus() }
     }
 
     // MARK: Thread Management
@@ -362,9 +459,7 @@ final class GeminiCodeStore: ObservableObject {
     }
 
     func deleteThread(_ id: UUID) {
-        if activeThreadId == id {
-            stopActiveRun()
-        }
+        if activeThreadId == id { stopActiveRun() }
         threads.removeAll(where: { $0.id == id })
         if threads.isEmpty {
             createNewThread()
@@ -397,7 +492,6 @@ final class GeminiCodeStore: ObservableObject {
         if panel.runModal() == .OK, let url = panel.url {
             updateActiveThread { t in
                 t.workspacePath = url.path
-                // Changing workspace resets CLI session UUID since Gemini CLI scopes sessions per project directory
                 t.cliSessionId = nil
             }
         }
@@ -419,12 +513,27 @@ final class GeminiCodeStore: ObservableObject {
         }
     }
 
+    // MARK: Antigravity Git Changes & Checkpoints Inspector
+
+    func refreshWorkspaceChanges() {
+        guard let cwd = activeThread?.workspacePath else { return }
+        showChangesSheet = true
+        Task {
+            async let st = runQuickCommand(["/usr/bin/git", "status", "--short"], cwd: cwd)
+            async let df = runQuickCommand(["/usr/bin/git", "diff", "--no-color"], cwd: cwd)
+            gitStatusOutput = await st
+            gitDiffOutput = await df
+        }
+    }
+
     // MARK: Streaming Gemini CLI Execution (`--output-format stream-json`)
 
     func stopActiveRun() {
+        elapsedTimer?.invalidate()
+        elapsedTimer = nil
         if let proc = runningProcess, proc.isRunning {
             proc.interrupt()
-            DispatchQueue.global().asyncAfter(deadline: .now() + 0.4) {
+            DispatchQueue.global().asyncAfter(deadline: .now() + 0.35) {
                 if proc.isRunning { proc.terminate() }
             }
         }
@@ -433,17 +542,16 @@ final class GeminiCodeStore: ObservableObject {
             if !liveAssistantText.isEmpty || !liveToolCalls.isEmpty {
                 let partial = ChatMessageRecord(
                     role: "assistant",
-                    content: liveAssistantText.isEmpty ? "_Stopped by user._" : liveAssistantText + "\n\n_(Stopped)_",
+                    content: liveAssistantText.isEmpty ? "_Stopped._" : liveAssistantText + "\n\n_(Stopped)_",
                     toolCalls: liveToolCalls
                 )
-                updateActiveThread { t in
-                    t.messages.append(partial)
-                }
+                updateActiveThread { t in t.messages.append(partial) }
             }
             isRunning = false
             liveAssistantText = ""
             liveToolCalls = []
             liveStatusLine = ""
+            runElapsedSeconds = 0
         }
     }
 
@@ -460,9 +568,7 @@ final class GeminiCodeStore: ObservableObject {
 
         updateActiveThread { t in
             if t.messages.isEmpty && t.title == "New Session" {
-                let cleanTitle = promptText
-                    .replacingOccurrences(of: "\n", with: " ")
-                    .prefix(46)
+                let cleanTitle = promptText.replacingOccurrences(of: "\n", with: " ").prefix(46)
                 t.title = String(cleanTitle)
             }
             t.messages.append(userMsg)
@@ -471,11 +577,18 @@ final class GeminiCodeStore: ObservableObject {
         isRunning = true
         liveAssistantText = ""
         liveToolCalls = []
-        liveStatusLine = "Starting Gemini CLI…"
+        liveStatusLine = "Starting agent…"
         liveStderrWarning = ""
         stdoutRemainder = ""
+        runElapsedSeconds = 0
 
-        // Build exact Gemini CLI arguments
+        elapsedTimer?.invalidate()
+        elapsedTimer = Timer.scheduledTimer(withTimeInterval: 1.0, repeats: true) { [weak self] _ in
+            Task { @MainActor in
+                self?.runElapsedSeconds += 1
+            }
+        }
+
         var args: [String] = [
             "-o", "stream-json",
             "--skip-trust",
@@ -514,7 +627,6 @@ final class GeminiCodeStore: ObservableObject {
         let errPipe = Pipe()
         proc.standardOutput = outPipe
         proc.standardError = errPipe
-        // Provide non-TTY closed stdin so CLI never blocks waiting for interactive stdin
         let inPipe = Pipe()
         try? inPipe.fileHandleForWriting.close()
         proc.standardInput = inPipe
@@ -522,12 +634,21 @@ final class GeminiCodeStore: ObservableObject {
         var capturedModel: String? = thread.model.isEmpty ? nil : thread.model
         var capturedStats: TurnStatsRecord? = nil
         var capturedErrorMsg: String? = nil
+        var triggeredAuthPrompt = false
 
         outPipe.fileHandleForReading.readabilityHandler = { [weak self] handle in
             let data = handle.availableData
             guard !data.isEmpty, let chunk = String(data: data, encoding: .utf8) else { return }
             Task { @MainActor [weak self] in
                 guard let self = self else { return }
+                // CRITICAL: Detect interactive Google OAuth consent prompt immediately so CLI never hangs!
+                if chunk.contains("Opening authentication page in your browser") ||
+                   chunk.contains("Do you want to continue? [Y/n]") {
+                    triggeredAuthPrompt = true
+                    self.authStatus = .unauthenticated
+                    if proc.isRunning { proc.terminate() }
+                    return
+                }
                 self.consumeStreamJsonChunk(
                     chunk,
                     threadId: threadId,
@@ -541,7 +662,7 @@ final class GeminiCodeStore: ObservableObject {
         errPipe.fileHandleForReading.readabilityHandler = { [weak self] handle in
             let data = handle.availableData
             guard !data.isEmpty, let chunk = String(data: data, encoding: .utf8) else { return }
-            let meaningfulLines = chunk
+            let meaningful = chunk
                 .components(separatedBy: .newlines)
                 .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
                 .filter { line in
@@ -549,10 +670,14 @@ final class GeminiCodeStore: ObservableObject {
                     !line.hasPrefix("YOLO mode is enabled") &&
                     !line.hasPrefix("Loaded cached credentials")
                 }
-            let filtered = meaningfulLines.joined(separator: "\n")
-            guard !filtered.isEmpty else { return }
+                .joined(separator: "\n")
+            guard !meaningful.isEmpty else { return }
             Task { @MainActor [weak self] in
-                self?.liveStderrWarning = String(filtered.suffix(360))
+                if meaningful.contains("Please set an Auth method") || meaningful.contains("Opening authentication page") {
+                    triggeredAuthPrompt = true
+                    self?.authStatus = .unauthenticated
+                }
+                self?.liveStderrWarning = String(meaningful.suffix(420))
             }
         }
 
@@ -564,7 +689,10 @@ final class GeminiCodeStore: ObservableObject {
 
             Task { @MainActor [weak self] in
                 guard let self = self else { return }
-                if !remainingStr.isEmpty {
+                self.elapsedTimer?.invalidate()
+                self.elapsedTimer = nil
+
+                if !remainingStr.isEmpty && !triggeredAuthPrompt {
                     self.consumeStreamJsonChunk(
                         remainingStr + "\n",
                         threadId: threadId,
@@ -578,20 +706,21 @@ final class GeminiCodeStore: ObservableObject {
 
                 var finalContent = self.liveAssistantText.trimmingCharacters(in: .whitespacesAndNewlines)
                 var isErr = false
+                var needsAuth = triggeredAuthPrompt
 
-                if let errMsg = capturedErrorMsg, !errMsg.isEmpty {
+                if triggeredAuthPrompt {
                     isErr = true
-                    if finalContent.isEmpty {
-                        finalContent = "**CLI Error:** \(errMsg)"
-                    } else {
-                        finalContent += "\n\n**Error:** \(errMsg)"
-                    }
+                    finalContent = "Gemini CLI needs your Google Sign-In (or a `GEMINI_API_KEY`) in this CLI runtime before it can run."
+                } else if let errMsg = capturedErrorMsg, !errMsg.isEmpty {
+                    isErr = true
+                    finalContent = finalContent.isEmpty ? "**CLI Error:** \(errMsg)" : "\(finalContent)\n\n**Error:** \(errMsg)"
+                    if errMsg.lowercased().contains("auth") { needsAuth = true }
                 } else if finishedProc.terminationStatus != 0 && finalContent.isEmpty {
                     isErr = true
-                    let stderrFallback = self.liveStderrWarning.isEmpty
-                        ? "Gemini CLI exited with code \(finishedProc.terminationStatus). If you haven't authenticated yet, open the **Terminal & Auth** tab to sign in with Google or set a GEMINI_API_KEY."
+                    finalContent = self.liveStderrWarning.isEmpty
+                        ? "Gemini CLI exited with code \(finishedProc.terminationStatus)."
                         : self.liveStderrWarning
-                    finalContent = stderrFallback
+                    if finalContent.lowercased().contains("auth") { needsAuth = true }
                 }
 
                 if !finalContent.isEmpty || !self.liveToolCalls.isEmpty {
@@ -601,7 +730,8 @@ final class GeminiCodeStore: ObservableObject {
                         toolCalls: self.liveToolCalls,
                         stats: capturedStats,
                         modelUsed: capturedModel,
-                        isError: isErr
+                        isError: isErr,
+                        needsAuthAction: needsAuth
                     )
                     if let idx = self.threads.firstIndex(where: { $0.id == threadId }) {
                         self.threads[idx].messages.append(msg)
@@ -614,6 +744,7 @@ final class GeminiCodeStore: ObservableObject {
                 self.liveAssistantText = ""
                 self.liveToolCalls = []
                 self.liveStatusLine = ""
+                self.runElapsedSeconds = 0
                 self.runningProcess = nil
             }
         }
@@ -622,6 +753,8 @@ final class GeminiCodeStore: ObservableObject {
             try proc.run()
             runningProcess = proc
         } catch {
+            elapsedTimer?.invalidate()
+            elapsedTimer = nil
             isRunning = false
             liveStatusLine = ""
             let errRecord = ChatMessageRecord(
@@ -629,9 +762,7 @@ final class GeminiCodeStore: ObservableObject {
                 content: "Failed to launch `\(geminiBinaryPath)`: \(error.localizedDescription)",
                 isError: true
             )
-            updateActiveThread { t in
-                t.messages.append(errRecord)
-            }
+            updateActiveThread { t in t.messages.append(errRecord) }
         }
     }
 
@@ -658,25 +789,20 @@ final class GeminiCodeStore: ObservableObject {
             case "init":
                 if let sid = obj["session_id"] as? String, !sid.isEmpty,
                    let idx = threads.firstIndex(where: { $0.id == threadId }) {
-                    // Save session_id ONLY if this wasn't already a failed resume; keep synced
                     threads[idx].cliSessionId = sid
                     saveThreads()
                 }
                 if let m = obj["model"] as? String, !m.isEmpty {
                     onModel(m)
-                    liveStatusLine = "Connected · \(m)"
+                    liveStatusLine = "\(m) · ready"
                 }
 
             case "message":
                 let role = (obj["role"] as? String) ?? ""
                 if role == "assistant", let content = obj["content"] as? String {
                     let isDelta = (obj["delta"] as? Bool) ?? true
-                    if isDelta {
-                        liveAssistantText += content
-                    } else {
-                        liveAssistantText = content
-                    }
-                    liveStatusLine = "Streaming response…"
+                    if isDelta { liveAssistantText += content } else { liveAssistantText = content }
+                    liveStatusLine = "Writing response…"
                 }
 
             case "tool_use":
@@ -711,7 +837,7 @@ final class GeminiCodeStore: ObservableObject {
                     liveToolCalls[idx].status = status
                     liveToolCalls[idx].output = output
                 }
-                liveStatusLine = "Thinking…"
+                liveStatusLine = "Reasoning…"
 
             case "error":
                 if let msg = obj["message"] as? String {
@@ -726,7 +852,6 @@ final class GeminiCodeStore: ObservableObject {
                    let errDict = obj["error"] as? [String: Any],
                    let msg = errDict["message"] as? String {
                     onError(msg)
-                    // If resume session failed because session expired, clear cliSessionId so retry works cleanly
                     if msg.lowercased().contains("session"),
                        let idx = threads.firstIndex(where: { $0.id == threadId }) {
                         threads[idx].cliSessionId = nil
@@ -734,15 +859,14 @@ final class GeminiCodeStore: ObservableObject {
                     }
                 }
                 if let statsObj = obj["stats"] as? [String: Any] {
-                    let st = TurnStatsRecord(
+                    onStats(TurnStatsRecord(
                         totalTokens: (statsObj["total_tokens"] as? Int) ?? 0,
                         inputTokens: (statsObj["input_tokens"] as? Int) ?? 0,
                         outputTokens: (statsObj["output_tokens"] as? Int) ?? 0,
                         cachedTokens: (statsObj["cached"] as? Int) ?? 0,
                         durationMs: (statsObj["duration_ms"] as? Int) ?? 0,
                         toolCalls: (statsObj["tool_calls"] as? Int) ?? liveToolCalls.count
-                    )
-                    onStats(st)
+                    ))
                 }
 
             default:
@@ -751,7 +875,7 @@ final class GeminiCodeStore: ObservableObject {
         }
     }
 
-    // MARK: MCP Servers (`~/.gemini/settings.json` + `gemini mcp`)
+    // MARK: MCP Servers (`~/.gemini/settings.json`)
 
     func loadMCPSettings() {
         var items: [MCPServerItem] = []
@@ -760,24 +884,12 @@ final class GeminiCodeStore: ObservableObject {
            let servers = root["mcpServers"] as? [String: [String: Any]] {
             for (name, cfg) in servers.sorted(by: { $0.key < $1.key }) {
                 if let httpUrl = (cfg["httpUrl"] as? String) ?? (cfg["url"] as? String) {
-                    items.append(MCPServerItem(
-                        name: name,
-                        transportSummary: "StreamableHTTP",
-                        detail: httpUrl
-                    ))
+                    items.append(MCPServerItem(name: name, transportSummary: "StreamableHTTP", detail: httpUrl))
                 } else if let cmd = cfg["command"] as? String {
                     let args = (cfg["args"] as? [String])?.joined(separator: " ") ?? ""
-                    items.append(MCPServerItem(
-                        name: name,
-                        transportSummary: "stdio",
-                        detail: "\(cmd) \(args)".trimmingCharacters(in: .whitespaces)
-                    ))
+                    items.append(MCPServerItem(name: name, transportSummary: "stdio", detail: "\(cmd) \(args)".trimmingCharacters(in: .whitespaces)))
                 } else {
-                    items.append(MCPServerItem(
-                        name: name,
-                        transportSummary: "custom",
-                        detail: "Configured in ~/.gemini/settings.json"
-                    ))
+                    items.append(MCPServerItem(name: name, transportSummary: "custom", detail: "Configured"))
                 }
             }
         }
@@ -791,14 +903,10 @@ final class GeminiCodeStore: ObservableObject {
 
         var root = readGeminiSettingsRoot()
         var servers = (root["mcpServers"] as? [String: Any]) ?? [:]
-        var entry: [String: Any] = [
-            "httpUrl": cleanUrl
-        ]
+        var entry: [String: Any] = ["httpUrl": cleanUrl]
         let trimmedToken = bearerToken.trimmingCharacters(in: .whitespacesAndNewlines)
         if !trimmedToken.isEmpty {
-            let authVal = trimmedToken.lowercased().hasPrefix("bearer ")
-                ? trimmedToken
-                : "Bearer \(trimmedToken)"
+            let authVal = trimmedToken.lowercased().hasPrefix("bearer ") ? trimmedToken : "Bearer \(trimmedToken)"
             entry["headers"] = ["Authorization": authVal]
         }
         servers[cleanName] = entry
@@ -812,16 +920,10 @@ final class GeminiCodeStore: ObservableObject {
         let cleanCmd = command.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !cleanName.isEmpty, !cleanCmd.isEmpty else { return }
 
-        let parsedArgs = argsText
-            .split(whereSeparator: { $0.isWhitespace })
-            .map(String.init)
-
+        let parsedArgs = argsText.split(whereSeparator: { $0.isWhitespace }).map(String.init)
         var root = readGeminiSettingsRoot()
         var servers = (root["mcpServers"] as? [String: Any]) ?? [:]
-        servers[cleanName] = [
-            "command": cleanCmd,
-            "args": parsedArgs
-        ]
+        servers[cleanName] = ["command": cleanCmd, "args": parsedArgs]
         root["mcpServers"] = servers
         writeGeminiSettingsRoot(root)
         loadMCPSettings()
@@ -869,7 +971,7 @@ final class GeminiCodeStore: ObservableObject {
         mcpCliListOutput = await runQuickCommand([geminiBinaryPath, "mcp", "list"], cwd: activeThread?.workspacePath)
     }
 
-    // MARK: Skills, Extensions & Sessions Subcommands
+    // MARK: Skills & Extensions
 
     func refreshSkillsAndExtensions() async {
         async let sk = runQuickCommand([geminiBinaryPath, "skills", "list", "--all"], cwd: activeThread?.workspacePath)
@@ -887,31 +989,41 @@ final class GeminiCodeStore: ObservableObject {
         await refreshSkillsAndExtensions()
     }
 
-    // MARK: Integrated Shell & Interactive Google OAuth Launcher
+    // MARK: Integrated Shell & One-Click Google OAuth Launcher
 
     func launchInteractiveGoogleLoginInTerminal() {
         let script = """
         tell application "Terminal"
             activate
-            do script "export PATH=/opt/homebrew/bin:/usr/local/bin:$PATH; \(geminiBinaryPath)"
+            do script "export PATH=/opt/homebrew/bin:/usr/local/bin:$PATH; GOOGLE_GENAI_USE_GCA=true \(geminiBinaryPath)"
         end tell
         """
         let proc = Process()
         proc.executableURL = URL(fileURLWithPath: "/usr/bin/osascript")
         proc.arguments = ["-e", script]
         try? proc.run()
+
+        // Poll briefly so Gemini Code updates to "Connected" as soon as OAuth completes!
+        Task {
+            for _ in 0..<24 {
+                try? await Task.sleep(nanoseconds: 2_500_000_000)
+                await checkAuthStatus()
+                if authStatus != .unauthenticated { break }
+            }
+        }
     }
 
     func runShellCommandInTab(_ commandLine: String) {
         let cmd = commandLine.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !cmd.isEmpty, !isTerminalBusy else { return }
         isTerminalBusy = true
+        showTerminalDrawer = true
         let cwd = activeThread?.workspacePath ?? FileManager.default.homeDirectoryForCurrentUser.path
         terminalLog += "\n$ \(cmd)\n"
 
         Task {
             let out = await runQuickCommand(["/bin/zsh", "-c", cmd], cwd: cwd)
-            terminalLog += out.isEmpty ? "(completed with no output)\n" : "\(out)\n"
+            terminalLog += out.isEmpty ? "(done)\n" : "\(out)\n"
             isTerminalBusy = false
         }
     }
@@ -950,7 +1062,7 @@ final class GeminiCodeStore: ObservableObject {
 }
 
 // ============================================================================
-// MARK: - Rich Markdown + Code Block Renderer
+// MARK: - Rich Markdown, Diff & Code Block Renderer
 // ============================================================================
 
 enum RichSegment: Identifiable {
@@ -1021,8 +1133,8 @@ struct MarkdownBlockView: View {
                     VStack(alignment: .leading, spacing: 0) {
                         HStack {
                             Text(lang.isEmpty ? "code" : lang.lowercased())
-                                .font(.system(size: 11, weight: .semibold, design: .monospaced))
-                                .foregroundColor(.white.opacity(0.55))
+                                .font(.system(size: 10.5, weight: .semibold, design: .monospaced))
+                                .foregroundColor(.white.opacity(0.5))
                             Spacer()
                             if let runner = onRunInTerminal,
                                ["sh", "bash", "zsh", "shell", ""].contains(lang.lowercased()) &&
@@ -1034,7 +1146,7 @@ struct MarkdownBlockView: View {
                                         .font(.system(size: 10.5, weight: .medium))
                                 }
                                 .buttonStyle(.plain)
-                                .foregroundColor(.cyan.opacity(0.85))
+                                .foregroundColor(.cyan)
                                 .padding(.trailing, 8)
                             }
                             Button {
@@ -1055,18 +1167,23 @@ struct MarkdownBlockView: View {
                             .foregroundColor(.white.opacity(0.65))
                         }
                         .padding(.horizontal, 12)
-                        .padding(.vertical, 7)
+                        .padding(.vertical, 6)
                         .background(Color.white.opacity(0.05))
 
                         ScrollView(.horizontal, showsIndicators: false) {
-                            Text(code)
-                                .font(.system(size: 12.5, design: .monospaced))
-                                .foregroundColor(Color(white: 0.93))
-                                .textSelection(.enabled)
-                                .padding(12)
+                            if lang.lowercased() == "diff" {
+                                DiffLinesView(diff: code)
+                                    .padding(10)
+                            } else {
+                                Text(code)
+                                    .font(.system(size: 12.5, design: .monospaced))
+                                    .foregroundColor(Color(white: 0.93))
+                                    .textSelection(.enabled)
+                                    .padding(12)
+                            }
                         }
                     }
-                    .background(Color.black.opacity(0.55))
+                    .background(Color.black.opacity(0.5))
                     .clipShape(RoundedRectangle(cornerRadius: 11, style: .continuous))
                     .overlay(
                         RoundedRectangle(cornerRadius: 11, style: .continuous)
@@ -1075,6 +1192,37 @@ struct MarkdownBlockView: View {
                 }
             }
         }
+    }
+}
+
+struct DiffLinesView: View {
+    let diff: String
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 1) {
+            ForEach(Array(diff.components(separatedBy: "\n").enumerated()), id: \.offset) { _, line in
+                let bg: Color = line.hasPrefix("+") && !line.hasPrefix("+++")
+                    ? Color.green.opacity(0.16)
+                    : line.hasPrefix("-") && !line.hasPrefix("---")
+                    ? Color.red.opacity(0.16)
+                    : Color.clear
+                let fg: Color = line.hasPrefix("+") && !line.hasPrefix("+++")
+                    ? Color.green.opacity(0.95)
+                    : line.hasPrefix("-") && !line.hasPrefix("---")
+                    ? Color.red.opacity(0.95)
+                    : line.hasPrefix("@@")
+                    ? Color.cyan.opacity(0.85)
+                    : Color(white: 0.78)
+                Text(line.isEmpty ? " " : line)
+                    .font(.system(size: 11.5, design: .monospaced))
+                    .foregroundColor(fg)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.horizontal, 6)
+                    .padding(.vertical, 1)
+                    .background(bg)
+            }
+        }
+        .textSelection(.enabled)
     }
 }
 
@@ -1107,7 +1255,7 @@ struct ProseLinesView: View {
                     let leadingSpaces = rawLine.prefix(while: { $0 == " " }).count
                     HStack(alignment: .firstTextBaseline, spacing: 7) {
                         Text(leadingSpaces >= 2 ? "◦" : "•")
-                            .foregroundColor(.white.opacity(0.55))
+                            .foregroundColor(.white.opacity(0.5))
                         inlineMarkdownText(String(trimmed.dropFirst(2)))
                             .font(.system(size: 13.5))
                             .foregroundColor(Color(white: 0.90))
@@ -1136,7 +1284,7 @@ struct ProseLinesView: View {
 }
 
 // ============================================================================
-// MARK: - Tool Call Disclosure Card
+// MARK: - Antigravity-Style Tool Call Card
 // ============================================================================
 
 struct ToolCallCardView: View {
@@ -1146,38 +1294,41 @@ struct ToolCallCardView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             Button {
-                withAnimation(.easeInOut(duration: 0.15)) {
-                    expanded.toggle()
-                }
+                withAnimation(.easeInOut(duration: 0.15)) { expanded.toggle() }
             } label: {
                 HStack(spacing: 8) {
                     if tool.status == "running" {
-                        ProgressView()
-                            .controlSize(.mini)
-                            .scaleEffect(0.8)
+                        ProgressView().controlSize(.mini).scaleEffect(0.75)
                     } else if tool.status == "error" {
                         Image(systemName: "xmark.circle.fill")
                             .foregroundColor(.red)
-                            .font(.system(size: 12))
+                            .font(.system(size: 11.5))
                     } else {
                         Image(systemName: "checkmark.circle.fill")
                             .foregroundColor(.green)
-                            .font(.system(size: 12))
+                            .font(.system(size: 11.5))
                     }
 
+                    Image(systemName: tool.iconName)
+                        .font(.system(size: 11))
+                        .foregroundColor(.cyan.opacity(0.85))
+
                     Text(tool.name)
-                        .font(.system(size: 12, weight: .medium, design: .monospaced))
-                        .foregroundColor(.white.opacity(0.9))
+                        .font(.system(size: 11.5, weight: .semibold, design: .monospaced))
+                        .foregroundColor(.white.opacity(0.92))
+
+                    if !tool.targetSummary.isEmpty {
+                        Text(tool.targetSummary)
+                            .font(.system(size: 11, design: .monospaced))
+                            .foregroundColor(.white.opacity(0.45))
+                            .lineLimit(1)
+                    }
 
                     Spacer()
 
-                    Text(tool.status == "running" ? "running" : tool.status)
-                        .font(.system(size: 10.5, design: .monospaced))
-                        .foregroundColor(.white.opacity(0.45))
-
                     Image(systemName: expanded ? "chevron.up" : "chevron.down")
-                        .font(.system(size: 10))
-                        .foregroundColor(.white.opacity(0.4))
+                        .font(.system(size: 9.5))
+                        .foregroundColor(.white.opacity(0.35))
                 }
                 .padding(.horizontal, 11)
                 .padding(.vertical, 7)
@@ -1188,45 +1339,43 @@ struct ToolCallCardView: View {
             if expanded {
                 Divider().background(Color.white.opacity(0.08))
                 VStack(alignment: .leading, spacing: 6) {
-                    Text("ARGUMENTS")
-                        .font(.system(size: 9.5, weight: .semibold, design: .monospaced))
-                        .foregroundColor(.white.opacity(0.4))
                     Text(tool.parametersJSON)
                         .font(.system(size: 11, design: .monospaced))
-                        .foregroundColor(.white.opacity(0.75))
+                        .foregroundColor(.white.opacity(0.72))
                         .textSelection(.enabled)
-                        .lineLimit(10)
+                        .lineLimit(8)
 
                     if !tool.output.isEmpty {
-                        Text("OUTPUT")
-                            .font(.system(size: 9.5, weight: .semibold, design: .monospaced))
-                            .foregroundColor(.white.opacity(0.4))
-                            .padding(.top, 2)
+                        Divider().background(Color.white.opacity(0.06))
                         ScrollView {
-                            Text(tool.output.prefix(3000))
-                                .font(.system(size: 11, design: .monospaced))
-                                .foregroundColor(tool.status == "error" ? .red.opacity(0.9) : .green.opacity(0.85))
-                                .frame(maxWidth: .infinity, alignment: .leading)
-                                .textSelection(.enabled)
+                            if tool.output.contains("@@") || tool.output.contains("\n+") {
+                                DiffLinesView(diff: String(tool.output.prefix(4000)))
+                            } else {
+                                Text(tool.output.prefix(3500))
+                                    .font(.system(size: 11, design: .monospaced))
+                                    .foregroundColor(tool.status == "error" ? .red.opacity(0.9) : .green.opacity(0.85))
+                                    .frame(maxWidth: .infinity, alignment: .leading)
+                                    .textSelection(.enabled)
+                            }
                         }
-                        .frame(maxHeight: 160)
+                        .frame(maxHeight: 170)
                     }
                 }
                 .padding(11)
                 .background(Color.black.opacity(0.35))
             }
         }
-        .background(Color.white.opacity(0.035))
+        .background(Color.white.opacity(0.04))
         .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
         .overlay(
             RoundedRectangle(cornerRadius: 10, style: .continuous)
-                .stroke(Color.white.opacity(0.09), lineWidth: 1)
+                .stroke(Color.white.opacity(0.08), lineWidth: 1)
         )
     }
 }
 
 // ============================================================================
-// MARK: - Main Window Views
+// MARK: - Main Window View (Liquid Glass Sidebar + Detail + Terminal Drawer)
 // ============================================================================
 
 struct MainWindowView: View {
@@ -1247,200 +1396,233 @@ struct MainWindowView: View {
 
     var body: some View {
         NavigationSplitView {
-            // LEFT SIDEBAR
-            VStack(spacing: 0) {
-                // Brand + New Session
-                VStack(spacing: 10) {
-                    HStack(spacing: 8) {
-                        ZStack {
-                            RoundedRectangle(cornerRadius: 8, style: .continuous)
-                                .fill(
-                                    LinearGradient(
-                                        colors: [Color(red: 0.30, green: 0.52, blue: 0.98), Color(red: 0.62, green: 0.38, blue: 0.98)],
-                                        startPoint: .topLeading,
-                                        endPoint: .bottomTrailing
-                                    )
-                                )
-                                .frame(width: 26, height: 26)
-                            Image(systemName: "sparkles")
-                                .font(.system(size: 13, weight: .bold))
-                                .foregroundColor(.white)
-                        }
-                        VStack(alignment: .leading, spacing: 1) {
-                            Text("Gemini Code")
-                                .font(.system(size: 13.5, weight: .semibold))
-                                .foregroundColor(.white)
-                            Text("CLI \(store.cliVersion)")
-                                .font(.system(size: 10, design: .monospaced))
-                                .foregroundColor(.white.opacity(0.45))
-                        }
-                        Spacer()
-                        Button {
-                            store.createNewThread()
-                        } label: {
-                            Image(systemName: "square.and.pencil")
-                                .font(.system(size: 13.5, weight: .medium))
-                                .foregroundColor(.white.opacity(0.85))
-                                .padding(6)
-                                .background(Color.white.opacity(0.08))
-                                .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
-                        }
-                        .buttonStyle(.plain)
-                        .help("New Agent Session (⌘N)")
-                    }
-
-                    // Mode Switcher (Agent / MCP / Skills / Terminal)
-                    VStack(spacing: 3) {
-                        ForEach(WorkspaceSection.allCases) { sec in
-                            let active = store.activeSection == sec
-                            Button {
-                                store.activeSection = sec
-                                if sec == .mcp {
-                                    store.loadMCPSettings()
-                                    Task { await store.refreshMCPStatusFromCLI() }
-                                } else if sec == .skills {
-                                    Task { await store.refreshSkillsAndExtensions() }
-                                }
-                            } label: {
-                                HStack(spacing: 9) {
-                                    Image(systemName: sec.icon)
-                                        .font(.system(size: 12.5))
-                                        .frame(width: 16)
-                                        .foregroundColor(active ? .white : .white.opacity(0.5))
-                                    Text(sec.rawValue)
-                                        .font(.system(size: 12.5, weight: active ? .semibold : .regular))
-                                        .foregroundColor(active ? .white : .white.opacity(0.68))
-                                    Spacer()
-                                    if sec == .mcp && !store.mcpServers.isEmpty {
-                                        Text("\(store.mcpServers.count)")
-                                            .font(.system(size: 10, design: .monospaced))
-                                            .foregroundColor(.white.opacity(0.6))
-                                            .padding(.horizontal, 6)
-                                            .padding(.vertical, 1)
-                                            .background(Color.white.opacity(0.09))
-                                            .clipShape(Capsule())
-                                    }
-                                }
-                                .padding(.horizontal, 10)
-                                .padding(.vertical, 6)
-                                .background(active ? Color.white.opacity(0.11) : Color.clear)
-                                .clipShape(RoundedRectangle(cornerRadius: 9, style: .continuous))
-                            }
-                            .buttonStyle(.plain)
-                        }
-                    }
-                }
-                .padding(12)
-
-                Divider().background(Color.white.opacity(0.08))
-
-                // Sessions Search + List
-                VStack(alignment: .leading, spacing: 6) {
-                    HStack(spacing: 6) {
-                        Image(systemName: "magnifyingglass")
-                            .font(.system(size: 11))
-                            .foregroundColor(.white.opacity(0.35))
-                        TextField("Search sessions…", text: $searchQuery)
-                            .textFieldStyle(.plain)
-                            .font(.system(size: 12))
-                            .foregroundColor(.white)
-                    }
-                    .padding(.horizontal, 9)
-                    .padding(.vertical, 6)
-                    .background(Color.white.opacity(0.05))
-                    .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
-                    .padding(.horizontal, 12)
-                    .padding(.top, 10)
-
-                    Text("SESSIONS")
-                        .font(.system(size: 10, weight: .semibold, design: .monospaced))
-                        .foregroundColor(.white.opacity(0.35))
-                        .padding(.horizontal, 16)
-                        .padding(.top, 4)
-
-                    ScrollView {
-                        LazyVStack(spacing: 3) {
-                            ForEach(filteredThreads) { t in
-                                let isSelected = store.activeThread?.id == t.id && store.activeSection == .chat
-                                HStack(spacing: 6) {
-                                    if renamingThreadId == t.id {
-                                        TextField("Title", text: $renameText, onCommit: {
-                                            store.renameThread(t.id, newTitle: renameText)
-                                            renamingThreadId = nil
-                                        })
-                                        .textFieldStyle(.plain)
-                                        .font(.system(size: 12))
-                                        .foregroundColor(.white)
-                                    } else {
-                                        Button {
-                                            store.activeThreadId = t.id
-                                            store.activeSection = .chat
-                                        } label: {
-                                            VStack(alignment: .leading, spacing: 2) {
-                                                HStack(spacing: 4) {
-                                                    if t.pinned {
-                                                        Image(systemName: "pin.fill")
-                                                            .font(.system(size: 9))
-                                                            .foregroundColor(.cyan)
-                                                    }
-                                                    Text(t.title)
-                                                        .font(.system(size: 12.5, weight: isSelected ? .semibold : .regular))
-                                                        .foregroundColor(isSelected ? .white : .white.opacity(0.75))
-                                                        .lineLimit(1)
-                                                }
-                                                Text((t.workspacePath as NSString).abbreviatingWithTildeInPath)
-                                                    .font(.system(size: 10, design: .monospaced))
-                                                    .foregroundColor(.white.opacity(0.35))
-                                                    .lineLimit(1)
-                                            }
-                                            .frame(maxWidth: .infinity, alignment: .leading)
-                                        }
-                                        .buttonStyle(.plain)
-                                    }
-                                }
-                                .padding(.horizontal, 10)
-                                .padding(.vertical, 7)
-                                .background(isSelected ? Color.white.opacity(0.11) : Color.clear)
-                                .clipShape(RoundedRectangle(cornerRadius: 9, style: .continuous))
-                                .contextMenu {
-                                    Button(t.pinned ? "Unpin" : "Pin") {
-                                        store.togglePinThread(t.id)
-                                    }
-                                    Button("Rename") {
-                                        renameText = t.title
-                                        renamingThreadId = t.id
-                                    }
-                                    Divider()
-                                    Button("Delete", role: .destructive) {
-                                        store.deleteThread(t.id)
-                                    }
-                                }
-                            }
-                        }
-                        .padding(.horizontal, 10)
-                        .padding(.bottom, 12)
-                    }
-                }
-            }
-            .frame(minWidth: 235, idealWidth: 255)
-            .background(Color(red: 0.05, green: 0.06, blue: 0.08))
-        } detail: {
-            // RIGHT MAIN STAGE
+            // LIQUID GLASS SIDEBAR
             ZStack {
-                Color(red: 0.035, green: 0.04, blue: 0.055)
+                VisualEffectView(material: .sidebar, blendingMode: .behindWindow)
                     .ignoresSafeArea()
 
-                switch store.activeSection {
-                case .chat:
-                    AgentChatStageView(store: store)
-                case .mcp:
-                    MCPManagerView(store: store)
-                case .skills:
-                    SkillsExtensionsView(store: store)
-                case .terminal:
-                    TerminalAuthView(store: store)
+                VStack(spacing: 0) {
+                    // Brand + New Session
+                    VStack(spacing: 10) {
+                        HStack(spacing: 9) {
+                            ZStack {
+                                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                    .fill(
+                                        LinearGradient(
+                                            colors: [Color(red: 0.30, green: 0.56, blue: 1.0), Color(red: 0.62, green: 0.38, blue: 1.0)],
+                                            startPoint: .topLeading,
+                                            endPoint: .bottomTrailing
+                                        )
+                                    )
+                                    .frame(width: 26, height: 26)
+                                Image(systemName: "sparkles")
+                                    .font(.system(size: 13, weight: .bold))
+                                    .foregroundColor(.white)
+                            }
+                            VStack(alignment: .leading, spacing: 1) {
+                                Text("Gemini Code")
+                                    .font(.system(size: 13.5, weight: .semibold))
+                                    .foregroundColor(.white)
+                                HStack(spacing: 4) {
+                                    Circle()
+                                        .fill(
+                                            store.authStatus == .unauthenticated
+                                                ? Color.orange
+                                                : store.authStatus == .checking
+                                                ? Color.gray
+                                                : Color.green
+                                        )
+                                        .frame(width: 5.5, height: 5.5)
+                                    Text(
+                                        store.authStatus == .unauthenticated
+                                            ? "Auth needed"
+                                            : "CLI \(store.cliVersion)"
+                                    )
+                                    .font(.system(size: 10, design: .monospaced))
+                                    .foregroundColor(.white.opacity(0.5))
+                                }
+                            }
+                            Spacer()
+                            Button {
+                                store.createNewThread()
+                            } label: {
+                                Image(systemName: "square.and.pencil")
+                                    .font(.system(size: 13, weight: .medium))
+                                    .foregroundColor(.white.opacity(0.85))
+                                    .padding(6)
+                                    .background(Color.white.opacity(0.09))
+                                    .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+                            }
+                            .buttonStyle(.plain)
+                            .help("New Agent Session (⌘N)")
+                        }
+
+                        // Compact Horizontal Nav Pills
+                        HStack(spacing: 4) {
+                            ForEach(WorkspaceSection.allCases) { sec in
+                                let active = store.activeSection == sec
+                                Button {
+                                    store.activeSection = sec
+                                    if sec == .mcp {
+                                        store.loadMCPSettings()
+                                        Task { await store.refreshMCPStatusFromCLI() }
+                                    } else if sec == .skills {
+                                        Task { await store.refreshSkillsAndExtensions() }
+                                    }
+                                } label: {
+                                    VStack(spacing: 3) {
+                                        Image(systemName: sec.icon)
+                                            .font(.system(size: 11.5))
+                                        Text(sec.rawValue)
+                                            .font(.system(size: 9.5, weight: active ? .semibold : .medium))
+                                    }
+                                    .foregroundColor(active ? .white : .white.opacity(0.55))
+                                    .frame(maxWidth: .infinity)
+                                    .padding(.vertical, 6)
+                                    .background(active ? Color.white.opacity(0.14) : Color.white.opacity(0.03))
+                                    .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+                                }
+                                .buttonStyle(.plain)
+                            }
+                        }
+                    }
+                    .padding(12)
+
+                    Divider().background(Color.white.opacity(0.08))
+
+                    // Sessions Search + List
+                    VStack(alignment: .leading, spacing: 6) {
+                        HStack(spacing: 6) {
+                            Image(systemName: "magnifyingglass")
+                                .font(.system(size: 11))
+                                .foregroundColor(.white.opacity(0.35))
+                            TextField("Search sessions…", text: $searchQuery)
+                                .textFieldStyle(.plain)
+                                .font(.system(size: 12))
+                                .foregroundColor(.white)
+                        }
+                        .padding(.horizontal, 9)
+                        .padding(.vertical, 6)
+                        .background(Color.white.opacity(0.06))
+                        .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+                        .padding(.horizontal, 12)
+                        .padding(.top, 10)
+
+                        ScrollView {
+                            LazyVStack(spacing: 3) {
+                                ForEach(filteredThreads) { t in
+                                    let isSelected = store.activeThread?.id == t.id && store.activeSection == .chat
+                                    HStack(spacing: 6) {
+                                        if renamingThreadId == t.id {
+                                            TextField("Title", text: $renameText, onCommit: {
+                                                store.renameThread(t.id, newTitle: renameText)
+                                                renamingThreadId = nil
+                                            })
+                                            .textFieldStyle(.plain)
+                                            .font(.system(size: 12))
+                                            .foregroundColor(.white)
+                                        } else {
+                                            Button {
+                                                store.activeThreadId = t.id
+                                                store.activeSection = .chat
+                                            } label: {
+                                                VStack(alignment: .leading, spacing: 2) {
+                                                    HStack(spacing: 4) {
+                                                        if t.pinned {
+                                                            Image(systemName: "pin.fill")
+                                                                .font(.system(size: 9))
+                                                                .foregroundColor(.cyan)
+                                                        }
+                                                        Text(t.title)
+                                                            .font(.system(size: 12.5, weight: isSelected ? .semibold : .regular))
+                                                            .foregroundColor(isSelected ? .white : .white.opacity(0.78))
+                                                            .lineLimit(1)
+                                                    }
+                                                    Text((t.workspacePath as NSString).abbreviatingWithTildeInPath)
+                                                        .font(.system(size: 10, design: .monospaced))
+                                                        .foregroundColor(.white.opacity(0.38))
+                                                        .lineLimit(1)
+                                                }
+                                                .frame(maxWidth: .infinity, alignment: .leading)
+                                            }
+                                            .buttonStyle(.plain)
+                                        }
+                                    }
+                                    .padding(.horizontal, 10)
+                                    .padding(.vertical, 7)
+                                    .background(isSelected ? Color.white.opacity(0.13) : Color.clear)
+                                    .clipShape(RoundedRectangle(cornerRadius: 9, style: .continuous))
+                                    .contextMenu {
+                                        Button(t.pinned ? "Unpin" : "Pin") { store.togglePinThread(t.id) }
+                                        Button("Rename") {
+                                            renameText = t.title
+                                            renamingThreadId = t.id
+                                        }
+                                        Divider()
+                                        Button("Delete", role: .destructive) { store.deleteThread(t.id) }
+                                    }
+                                }
+                            }
+                            .padding(.horizontal, 10)
+                            .padding(.top, 4)
+                            .padding(.bottom, 12)
+                        }
+                    }
+
+                    // Bottom Terminal Drawer Toggle
+                    Divider().background(Color.white.opacity(0.08))
+                    Button {
+                        withAnimation(.easeInOut(duration: 0.18)) {
+                            store.showTerminalDrawer.toggle()
+                        }
+                    } label: {
+                        HStack(spacing: 8) {
+                            Image(systemName: "terminal.fill")
+                                .font(.system(size: 11.5))
+                                .foregroundColor(store.showTerminalDrawer ? .cyan : .white.opacity(0.55))
+                            Text("Terminal Drawer")
+                                .font(.system(size: 12, weight: .medium))
+                                .foregroundColor(store.showTerminalDrawer ? .white : .white.opacity(0.65))
+                            Spacer()
+                            Text("⌘J")
+                                .font(.system(size: 10, design: .monospaced))
+                                .foregroundColor(.white.opacity(0.35))
+                        }
+                        .padding(.horizontal, 14)
+                        .padding(.vertical, 10)
+                    }
+                    .buttonStyle(.plain)
                 }
             }
+            .frame(minWidth: 245, idealWidth: 265)
+        } detail: {
+            // MAIN STAGE + COLLAPSIBLE TERMINAL DRAWER
+            VStack(spacing: 0) {
+                ZStack {
+                    Color(red: 0.04, green: 0.045, blue: 0.06)
+                        .ignoresSafeArea()
+
+                    switch store.activeSection {
+                    case .chat:
+                        AgentChatStageView(store: store)
+                    case .mcp:
+                        MCPManagerView(store: store)
+                    case .skills:
+                        SkillsExtensionsView(store: store)
+                    case .settings:
+                        AuthSettingsView(store: store)
+                    }
+                }
+
+                if store.showTerminalDrawer {
+                    Divider().background(Color.white.opacity(0.12))
+                    BottomTerminalDrawer(store: store)
+                        .frame(height: 210)
+                }
+            }
+        }
+        .sheet(isPresented: $store.showChangesSheet) {
+            WorkspaceDiffSheet(store: store)
         }
         .preferredColorScheme(.dark)
     }
@@ -1455,24 +1637,23 @@ struct AgentChatStageView: View {
     @State private var draft: String = ""
     @State private var attachedFiles: [String] = []
     @State private var showSlashMenu: Bool = false
+    @State private var inlineApiKey: String = ""
+    @State private var isDropTargeted: Bool = false
 
     private let slashCommands: [(cmd: String, desc: String)] = [
-        ("/init", "Analyze workspace and generate a GEMINI.md guide"),
-        ("/memory show", "Inspect loaded GEMINI.md instructional memory"),
-        ("/compress", "Compress conversation context to save tokens"),
-        ("/tools", "List active tools available in this session"),
-        ("/mcp", "Inspect connected MCP servers and tools")
+        ("/init", "Analyze workspace & generate GEMINI.md"),
+        ("/memory show", "Inspect loaded GEMINI.md context"),
+        ("/compress", "Compress history to save tokens"),
+        ("/tools", "List active tools in this session"),
+        ("/mcp", "Inspect connected MCP servers")
     ]
 
     var body: some View {
         VStack(spacing: 0) {
             // Top CLI Controls Bar
             if let thread = store.activeThread {
-                HStack(spacing: 10) {
-                    // Workspace Folder Pill
-                    Button {
-                        store.pickWorkspaceFolder()
-                    } label: {
+                HStack(spacing: 8) {
+                    Button { store.pickWorkspaceFolder() } label: {
                         HStack(spacing: 5) {
                             Image(systemName: "folder.fill")
                                 .font(.system(size: 11))
@@ -1487,12 +1668,8 @@ struct AgentChatStageView: View {
                         .clipShape(Capsule())
                     }
                     .buttonStyle(.plain)
-                    .help("Change working directory (⌘O)")
 
-                    // Extra context folders (+dir)
-                    Button {
-                        store.addIncludeDirectory()
-                    } label: {
+                    Button { store.addIncludeDirectory() } label: {
                         HStack(spacing: 3) {
                             Image(systemName: "plus.rectangle.on.folder")
                                 .font(.system(size: 11))
@@ -1508,11 +1685,28 @@ struct AgentChatStageView: View {
                         .clipShape(Capsule())
                     }
                     .buttonStyle(.plain)
-                    .help("Add --include-directories multi-folder context")
+                    .help("Include additional directories (--include-directories)")
+
+                    // Git Diff Inspector Button (Antigravity-style)
+                    Button { store.refreshWorkspaceChanges() } label: {
+                        HStack(spacing: 4) {
+                            Image(systemName: "arrow.triangle.branch")
+                                .font(.system(size: 10.5))
+                            Text("Changes")
+                                .font(.system(size: 11, weight: .medium))
+                        }
+                        .foregroundColor(.white.opacity(0.7))
+                        .padding(.horizontal, 9)
+                        .padding(.vertical, 5)
+                        .background(Color.white.opacity(0.05))
+                        .clipShape(Capsule())
+                    }
+                    .buttonStyle(.plain)
+                    .help("Inspect git status & live diff in this workspace")
 
                     Spacer()
 
-                    // Model Picker (-m)
+                    // Model Picker
                     Menu {
                         ForEach(store.availableModels, id: \.self) { m in
                             Button {
@@ -1526,14 +1720,12 @@ struct AgentChatStageView: View {
                         }
                     } label: {
                         HStack(spacing: 4) {
-                            Image(systemName: "cpu")
-                                .font(.system(size: 11))
+                            Image(systemName: "cpu").font(.system(size: 10.5))
                             Text(thread.model.isEmpty ? "Auto Model" : thread.model)
                                 .font(.system(size: 11.5, weight: .medium))
-                            Image(systemName: "chevron.down")
-                                .font(.system(size: 9))
+                            Image(systemName: "chevron.down").font(.system(size: 8.5))
                         }
-                        .foregroundColor(.white.opacity(0.8))
+                        .foregroundColor(.white.opacity(0.85))
                         .padding(.horizontal, 10)
                         .padding(.vertical, 5)
                         .background(Color.white.opacity(0.06))
@@ -1542,7 +1734,7 @@ struct AgentChatStageView: View {
                     .menuStyle(.borderlessButton)
                     .fixedSize()
 
-                    // Approval Mode Picker (--approval-mode)
+                    // Approval / Sandbox / Worktree Menu
                     Menu {
                         ForEach(ApprovalMode.allCases) { mode in
                             Button {
@@ -1565,13 +1757,10 @@ struct AgentChatStageView: View {
                         ))
                     } label: {
                         HStack(spacing: 5) {
-                            Circle()
-                                .fill(thread.approvalMode.badgeColor)
-                                .frame(width: 6, height: 6)
+                            Circle().fill(thread.approvalMode.badgeColor).frame(width: 6, height: 6)
                             Text(thread.approvalMode.shortLabel)
                                 .font(.system(size: 11.5, weight: .semibold))
-                            Image(systemName: "chevron.down")
-                                .font(.system(size: 9))
+                            Image(systemName: "chevron.down").font(.system(size: 8.5))
                         }
                         .foregroundColor(.white)
                         .padding(.horizontal, 10)
@@ -1589,45 +1778,100 @@ struct AgentChatStageView: View {
                 Divider().background(Color.white.opacity(0.07))
             }
 
+            // Instant Auth Onboarding Banner (shown immediately if CLI has no stored OAuth/Key)
+            if store.authStatus == .unauthenticated {
+                HStack(spacing: 12) {
+                    Image(systemName: "person.badge.key.fill")
+                        .foregroundColor(.orange)
+                        .font(.system(size: 16))
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("One-time Gemini CLI Sign-In Needed")
+                            .font(.system(size: 12.5, weight: .semibold))
+                            .foregroundColor(.white)
+                        Text("Sign in with Google once in Terminal (auto-detected) OR paste a Gemini API key.")
+                            .font(.system(size: 11))
+                            .foregroundColor(.white.opacity(0.6))
+                    }
+                    Spacer()
+                    SecureField("Paste AIza… key", text: $inlineApiKey)
+                        .textFieldStyle(.plain)
+                        .font(.system(size: 11.5, design: .monospaced))
+                        .padding(.horizontal, 9)
+                        .padding(.vertical, 5)
+                        .frame(width: 145)
+                        .background(Color.black.opacity(0.45))
+                        .clipShape(RoundedRectangle(cornerRadius: 7))
+
+                    if !inlineApiKey.trimmingCharacters(in: .whitespaces).isEmpty {
+                        Button("Use Key") {
+                            store.customGeminiApiKey = inlineApiKey
+                            store.savePrefs()
+                            inlineApiKey = ""
+                        }
+                        .buttonStyle(.plain)
+                        .font(.system(size: 11.5, weight: .semibold))
+                        .foregroundColor(.black)
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 6)
+                        .background(Color.white)
+                        .clipShape(Capsule())
+                    }
+
+                    Button("Sign in with Google") {
+                        store.launchInteractiveGoogleLoginInTerminal()
+                    }
+                    .buttonStyle(.plain)
+                    .font(.system(size: 11.5, weight: .semibold))
+                    .foregroundColor(.black)
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 6)
+                    .background(Color.orange)
+                    .clipShape(Capsule())
+                }
+                .padding(.horizontal, 18)
+                .padding(.vertical, 10)
+                .background(Color.orange.opacity(0.10))
+                Divider().background(Color.orange.opacity(0.25))
+            }
+
             // Conversation Scroll Area
             ScrollViewReader { proxy in
                 ScrollView {
-                    VStack(alignment: .leading, spacing: 20) {
+                    VStack(alignment: .leading, spacing: 18) {
                         if let thread = store.activeThread {
                             if thread.messages.isEmpty && !store.isRunning {
                                 EmptyAgentHeroView(
-                                    workspacePath: thread.workspacePath,
                                     mcpCount: store.mcpServers.count,
-                                    onQuickPrompt: { p in
-                                        store.sendPrompt(p)
-                                    },
-                                    onOpenMCP: {
-                                        store.activeSection = .mcp
-                                    }
+                                    onQuickPrompt: { p in store.sendPrompt(p) },
+                                    onOpenMCP: { store.activeSection = .mcp }
                                 )
-                                .padding(.top, 44)
+                                .padding(.top, 36)
                             } else {
                                 ForEach(thread.messages) { msg in
                                     MessageRowView(
                                         msg: msg,
                                         onRunInTerminal: { cmd in
-                                            store.activeSection = .terminal
                                             store.runShellCommandInTab(cmd)
+                                        },
+                                        onTriggerSignIn: {
+                                            store.launchInteractiveGoogleLoginInTerminal()
                                         }
                                     )
                                 }
                             }
                         }
 
-                        // Live Streaming Turn
                         if store.isRunning {
                             VStack(alignment: .leading, spacing: 10) {
                                 HStack(spacing: 8) {
-                                    ProgressView()
-                                        .controlSize(.small)
+                                    ProgressView().controlSize(.small)
                                     Text(store.liveStatusLine.isEmpty ? "Working…" : store.liveStatusLine)
                                         .font(.system(size: 11.5, design: .monospaced))
-                                        .foregroundColor(.cyan.opacity(0.9))
+                                        .foregroundColor(.cyan)
+                                    Spacer()
+                                    Text("\(store.runElapsedSeconds)s")
+                                        .font(.system(size: 10.5, design: .monospaced))
+                                        .foregroundColor(.white.opacity(0.4))
                                 }
 
                                 if !store.liveToolCalls.isEmpty {
@@ -1644,13 +1888,15 @@ struct AgentChatStageView: View {
                             }
                             .padding(14)
                             .frame(maxWidth: .infinity, alignment: .leading)
-                            .background(Color.white.opacity(0.025))
+                            .background(Color.white.opacity(0.03))
                             .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+                            .overlay(
+                                RoundedRectangle(cornerRadius: 14, style: .continuous)
+                                    .stroke(Color.cyan.opacity(0.18), lineWidth: 1)
+                            )
                         }
 
-                        Color.clear
-                            .frame(height: 1)
-                            .id("BOTTOM_ANCHOR")
+                        Color.clear.frame(height: 1).id("BOTTOM_ANCHOR")
                     }
                     .padding(.horizontal, 24)
                     .padding(.vertical, 18)
@@ -1670,32 +1916,32 @@ struct AgentChatStageView: View {
                 }
             }
 
-            // Bottom Composer
+            // Bottom Composer (supports drag-and-drop files/images!)
             VStack(spacing: 8) {
                 if showSlashMenu {
-                    HStack(spacing: 6) {
-                        ForEach(slashCommands, id: \.cmd) { item in
-                            Button {
-                                draft = item.cmd + " "
-                                showSlashMenu = false
-                            } label: {
-                                VStack(alignment: .leading, spacing: 2) {
-                                    Text(item.cmd)
-                                        .font(.system(size: 11, weight: .semibold, design: .monospaced))
-                                        .foregroundColor(.cyan)
-                                    Text(item.desc)
-                                        .font(.system(size: 10))
-                                        .foregroundColor(.white.opacity(0.5))
-                                        .lineLimit(1)
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        HStack(spacing: 6) {
+                            ForEach(slashCommands, id: \.cmd) { item in
+                                Button {
+                                    draft = item.cmd + " "
+                                    showSlashMenu = false
+                                } label: {
+                                    VStack(alignment: .leading, spacing: 2) {
+                                        Text(item.cmd)
+                                            .font(.system(size: 11, weight: .semibold, design: .monospaced))
+                                            .foregroundColor(.cyan)
+                                        Text(item.desc)
+                                            .font(.system(size: 10))
+                                            .foregroundColor(.white.opacity(0.5))
+                                    }
+                                    .padding(.horizontal, 10)
+                                    .padding(.vertical, 6)
+                                    .background(Color.white.opacity(0.06))
+                                    .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
                                 }
-                                .padding(.horizontal, 10)
-                                .padding(.vertical, 6)
-                                .background(Color.white.opacity(0.06))
-                                .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+                                .buttonStyle(.plain)
                             }
-                            .buttonStyle(.plain)
                         }
-                        Spacer()
                     }
                 }
 
@@ -1704,18 +1950,14 @@ struct AgentChatStageView: View {
                         HStack(spacing: 6) {
                             ForEach(attachedFiles, id: \.self) { path in
                                 HStack(spacing: 5) {
-                                    Image(systemName: "doc.fill")
-                                        .font(.system(size: 10))
-                                        .foregroundColor(.cyan)
+                                    Image(systemName: "doc.fill").font(.system(size: 10)).foregroundColor(.cyan)
                                     Text((path as NSString).lastPathComponent)
                                         .font(.system(size: 11, design: .monospaced))
                                         .foregroundColor(.white.opacity(0.85))
                                     Button {
                                         attachedFiles.removeAll(where: { $0 == path })
                                     } label: {
-                                        Image(systemName: "xmark")
-                                            .font(.system(size: 9, weight: .bold))
-                                            .foregroundColor(.white.opacity(0.5))
+                                        Image(systemName: "xmark").font(.system(size: 9, weight: .bold)).foregroundColor(.white.opacity(0.5))
                                     }
                                     .buttonStyle(.plain)
                                 }
@@ -1729,7 +1971,6 @@ struct AgentChatStageView: View {
                 }
 
                 HStack(alignment: .bottom, spacing: 10) {
-                    // Attach @file / @folder
                     Button {
                         let panel = NSOpenPanel()
                         panel.canChooseFiles = true
@@ -1743,19 +1984,15 @@ struct AgentChatStageView: View {
                         }
                     } label: {
                         Image(systemName: "paperclip")
-                            .font(.system(size: 14, weight: .medium))
-                            .foregroundColor(.white.opacity(0.6))
+                            .font(.system(size: 13.5, weight: .medium))
+                            .foregroundColor(.white.opacity(0.65))
                             .frame(width: 30, height: 30)
                             .background(Color.white.opacity(0.06))
                             .clipShape(Circle())
                     }
                     .buttonStyle(.plain)
-                    .help("Attach files or folders via Gemini CLI @path syntax")
 
-                    // Slash commands toggle
-                    Button {
-                        showSlashMenu.toggle()
-                    } label: {
+                    Button { showSlashMenu.toggle() } label: {
                         Text("/")
                             .font(.system(size: 13, weight: .bold, design: .monospaced))
                             .foregroundColor(showSlashMenu ? .black : .white.opacity(0.65))
@@ -1764,9 +2001,8 @@ struct AgentChatStageView: View {
                             .clipShape(Circle())
                     }
                     .buttonStyle(.plain)
-                    .help("CLI Slash Commands")
 
-                    TextField("Ask Gemini Code anything — edit files, run commands, or query Kite MCP…", text: $draft, axis: .vertical)
+                    TextField("Ask Gemini Code anything — drop files, run commands, or query Kite MCP…", text: $draft, axis: .vertical)
                         .textFieldStyle(.plain)
                         .font(.system(size: 13.5))
                         .foregroundColor(.white)
@@ -1779,22 +2015,17 @@ struct AgentChatStageView: View {
                         }
 
                     if store.isRunning {
-                        Button {
-                            store.stopActiveRun()
-                        } label: {
+                        Button { store.stopActiveRun() } label: {
                             Image(systemName: "stop.fill")
-                                .font(.system(size: 12, weight: .bold))
+                                .font(.system(size: 11.5, weight: .bold))
                                 .foregroundColor(.black)
                                 .frame(width: 32, height: 32)
                                 .background(Color.white)
                                 .clipShape(Circle())
                         }
                         .buttonStyle(.plain)
-                        .help("Stop running CLI turn (⌘.)")
                     } else {
-                        Button {
-                            submitPrompt()
-                        } label: {
+                        Button { submitPrompt() } label: {
                             Image(systemName: "arrow.up")
                                 .font(.system(size: 13, weight: .bold))
                                 .foregroundColor(.black)
@@ -1816,13 +2047,26 @@ struct AgentChatStageView: View {
                 .clipShape(RoundedRectangle(cornerRadius: 20, style: .continuous))
                 .overlay(
                     RoundedRectangle(cornerRadius: 20, style: .continuous)
-                        .stroke(Color.white.opacity(0.12), lineWidth: 1)
+                        .stroke(isDropTargeted ? Color.cyan : Color.white.opacity(0.12), lineWidth: isDropTargeted ? 2 : 1)
                 )
             }
             .padding(.horizontal, 24)
             .padding(.bottom, 16)
             .padding(.top, 6)
             .frame(maxWidth: 880)
+        }
+        .onDrop(of: [.fileURL], isTargeted: $isDropTargeted) { providers in
+            for provider in providers {
+                _ = provider.loadObject(ofClass: URL.self) { url, _ in
+                    guard let path = url?.path else { return }
+                    DispatchQueue.main.async {
+                        if !attachedFiles.contains(path) {
+                            attachedFiles.append(path)
+                        }
+                    }
+                }
+            }
+            return true
         }
     }
 
@@ -1837,33 +2081,28 @@ struct AgentChatStageView: View {
 }
 
 struct EmptyAgentHeroView: View {
-    let workspacePath: String
     let mcpCount: Int
     let onQuickPrompt: (String) -> Void
     let onOpenMCP: () -> Void
 
     private let starters: [(title: String, prompt: String, icon: String)] = [
-        ("Pull my Kite Overview", "Use my Kite MCP server to get my full Kite overview, open tasks, and today's schedule.", "sparkles"),
-        ("Explore this codebase", "Map out the architecture and key files in this workspace directory.", "folder.badge.gearshape"),
-        ("Run & verify build", "Check git status and run a quick build or type-check in this project.", "terminal"),
-        (" Essay & Brag Sheet context", "Pull my ProWrite writings and Personal Brag Sheet from Kite MCP and help me brainstorm.", "doc.text.magnifyingglass")
+        ("Pull Kite Overview", "Use my Kite MCP server to get my full Kite overview, open tasks, and today's schedule.", "sparkles"),
+        ("Map This Workspace", "Explore the architecture, key files, and git status of this directory.", "folder.badge.gearshape"),
+        ("Run & Verify Build", "Check git status and run the project build or type-check.", "terminal"),
+        ("Essays & Brag Sheet", "Pull my ProWrite writings and Personal Brag Sheet from Kite MCP and help me refine.", "doc.text.magnifyingglass")
     ]
 
     var body: some View {
         VStack(spacing: 22) {
             VStack(spacing: 8) {
                 ZStack {
-                    Circle()
-                        .fill(Color.white.opacity(0.06))
-                        .frame(width: 52, height: 52)
-                    Image(systemName: "sparkles")
-                        .font(.system(size: 22, weight: .semibold))
-                        .foregroundColor(.white)
+                    Circle().fill(Color.white.opacity(0.06)).frame(width: 50, height: 50)
+                    Image(systemName: "sparkles").font(.system(size: 21, weight: .semibold)).foregroundColor(.white)
                 }
                 Text("Gemini Code")
                     .font(.system(size: 24, weight: .semibold))
                     .foregroundColor(.white)
-                Text("Full native macOS studio for Gemini CLI — shell tools, file edits, multi-dir context, and MCP servers.")
+                Text("Full native studio for Gemini CLI — live diffs, tool calls, terminal drawer, and Kite MCP.")
                     .font(.system(size: 13))
                     .foregroundColor(.white.opacity(0.5))
                     .multilineTextAlignment(.center)
@@ -1871,10 +2110,8 @@ struct EmptyAgentHeroView: View {
 
                 Button(action: onOpenMCP) {
                     HStack(spacing: 6) {
-                        Circle()
-                            .fill(mcpCount > 0 ? Color.green : Color.orange)
-                            .frame(width: 6, height: 6)
-                        Text(mcpCount > 0 ? "\(mcpCount) MCP Server\(mcpCount == 1 ? "" : "s") Connected" : "Connect your Kite MCP Key →")
+                        Circle().fill(mcpCount > 0 ? Color.green : Color.orange).frame(width: 6, height: 6)
+                        Text(mcpCount > 0 ? "\(mcpCount) MCP Server\(mcpCount == 1 ? "" : "s") Connected" : "Connect Kite MCP Key →")
                             .font(.system(size: 11.5, weight: .medium))
                             .foregroundColor(.white.opacity(0.8))
                     }
@@ -1888,17 +2125,11 @@ struct EmptyAgentHeroView: View {
 
             LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible())], spacing: 10) {
                 ForEach(starters, id: \.title) { item in
-                    Button {
-                        onQuickPrompt(item.prompt)
-                    } label: {
+                    Button { onQuickPrompt(item.prompt) } label: {
                         VStack(alignment: .leading, spacing: 6) {
                             HStack(spacing: 6) {
-                                Image(systemName: item.icon)
-                                    .font(.system(size: 12))
-                                    .foregroundColor(.cyan)
-                                Text(item.title)
-                                    .font(.system(size: 12.5, weight: .semibold))
-                                    .foregroundColor(.white)
+                                Image(systemName: item.icon).font(.system(size: 12)).foregroundColor(.cyan)
+                                Text(item.title).font(.system(size: 12.5, weight: .semibold)).foregroundColor(.white)
                             }
                             Text(item.prompt)
                                 .font(.system(size: 11.5))
@@ -1927,6 +2158,7 @@ struct EmptyAgentHeroView: View {
 struct MessageRowView: View {
     let msg: ChatMessageRecord
     var onRunInTerminal: ((String) -> Void)? = nil
+    var onTriggerSignIn: (() -> Void)? = nil
     @State private var copied = false
 
     var body: some View {
@@ -1953,6 +2185,21 @@ struct MessageRowView: View {
                 }
 
                 MarkdownBlockView(content: msg.content, onRunInTerminal: onRunInTerminal)
+
+                if msg.needsAuthAction, let signIn = onTriggerSignIn {
+                    Button {
+                        signIn()
+                    } label: {
+                        Label("Sign in with Google in Terminal", systemImage: "person.badge.key.fill")
+                            .font(.system(size: 12, weight: .semibold))
+                            .foregroundColor(.black)
+                            .padding(.horizontal, 14)
+                            .padding(.vertical, 7)
+                            .background(Color.orange)
+                            .clipShape(Capsule())
+                    }
+                    .buttonStyle(.plain)
+                }
 
                 HStack(spacing: 12) {
                     Button {
@@ -1994,28 +2241,148 @@ struct MessageRowView: View {
 }
 
 // ============================================================================
-// MARK: - Section 2: Visual MCP Servers Manager (1-Click Kite MCP!)
+// MARK: - Bottom Integrated Terminal Drawer & Diff Inspector
+// ============================================================================
+
+struct BottomTerminalDrawer: View {
+    @ObservedObject var store: GeminiCodeStore
+    @State private var shellInput: String = ""
+
+    var body: some View {
+        VStack(spacing: 0) {
+            HStack {
+                Label("TERMINAL · \((store.activeThread?.workspacePath as NSString?)?.abbreviatingWithTildeInPath ?? "~")", systemImage: "terminal")
+                    .font(.system(size: 10.5, weight: .semibold, design: .monospaced))
+                    .foregroundColor(.white.opacity(0.55))
+                Spacer()
+                Button("Clear") { store.terminalLog = "" }
+                    .buttonStyle(.plain)
+                    .font(.system(size: 10.5))
+                    .foregroundColor(.white.opacity(0.45))
+                Button {
+                    withAnimation(.easeInOut(duration: 0.15)) { store.showTerminalDrawer = false }
+                } label: {
+                    Image(systemName: "xmark")
+                        .font(.system(size: 10.5, weight: .bold))
+                        .foregroundColor(.white.opacity(0.45))
+                }
+                .buttonStyle(.plain)
+                .padding(.leading, 8)
+            }
+            .padding(.horizontal, 14)
+            .padding(.vertical, 6)
+            .background(Color.black.opacity(0.7))
+
+            ScrollView {
+                Text(store.terminalLog)
+                    .font(.system(size: 11.5, design: .monospaced))
+                    .foregroundColor(.green.opacity(0.88))
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .textSelection(.enabled)
+                    .padding(10)
+            }
+            .background(Color.black.opacity(0.82))
+
+            HStack(spacing: 8) {
+                Text("$")
+                    .font(.system(size: 12, weight: .bold, design: .monospaced))
+                    .foregroundColor(.cyan)
+                TextField("Run shell or `gemini ...` command…", text: $shellInput)
+                    .textFieldStyle(.plain)
+                    .font(.system(size: 12, design: .monospaced))
+                    .foregroundColor(.white)
+                    .onSubmit {
+                        let cmd = shellInput
+                        shellInput = ""
+                        store.runShellCommandInTab(cmd)
+                    }
+                if store.isTerminalBusy {
+                    ProgressView().controlSize(.mini)
+                }
+            }
+            .padding(.horizontal, 12)
+            .padding(.vertical, 7)
+            .background(Color.black.opacity(0.9))
+        }
+    }
+}
+
+struct WorkspaceDiffSheet: View {
+    @ObservedObject var store: GeminiCodeStore
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            HStack {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("Workspace Changes")
+                        .font(.system(size: 16, weight: .semibold))
+                        .foregroundColor(.white)
+                    Text(store.activeThread?.workspacePath ?? "")
+                        .font(.system(size: 11, design: .monospaced))
+                        .foregroundColor(.white.opacity(0.45))
+                }
+                Spacer()
+                Button("Done") { store.showChangesSheet = false }
+                    .keyboardShortcut(.cancelAction)
+            }
+
+            if !store.gitStatusOutput.isEmpty {
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("GIT STATUS")
+                        .font(.system(size: 10, weight: .semibold, design: .monospaced))
+                        .foregroundColor(.white.opacity(0.45))
+                    Text(store.gitStatusOutput)
+                        .font(.system(size: 11.5, design: .monospaced))
+                        .foregroundColor(.cyan)
+                        .padding(10)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .background(Color.black.opacity(0.45))
+                        .clipShape(RoundedRectangle(cornerRadius: 8))
+                }
+            }
+
+            ScrollView {
+                if store.gitDiffOutput.isEmpty {
+                    Text("Working tree clean — no unstaged diffs.")
+                        .font(.system(size: 12.5))
+                        .foregroundColor(.white.opacity(0.5))
+                        .padding(.top, 20)
+                } else {
+                    DiffLinesView(diff: store.gitDiffOutput)
+                        .padding(10)
+                        .background(Color.black.opacity(0.5))
+                        .clipShape(RoundedRectangle(cornerRadius: 10))
+                }
+            }
+        }
+        .padding(20)
+        .frame(width: 740, height: 520)
+        .background(Color(red: 0.06, green: 0.07, blue: 0.10))
+    }
+}
+
+// ============================================================================
+// MARK: - Section 2: MCP Manager
 // ============================================================================
 
 struct MCPManagerView: View {
     @ObservedObject var store: GeminiCodeStore
     @State private var kiteUrl: String = "https://tasks-sunayraval.vercel.app/api/mcp"
     @State private var kiteKey: String = ""
-
-    @State private var customMode: String = "http" // "http" | "stdio"
+    @State private var customMode: String = "http"
     @State private var customName: String = ""
     @State private var customUrlOrCmd: String = ""
     @State private var customAuthOrArgs: String = ""
 
     var body: some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: 22) {
+            VStack(alignment: .leading, spacing: 20) {
                 HStack {
                     VStack(alignment: .leading, spacing: 3) {
                         Text("MCP Servers")
                             .font(.system(size: 20, weight: .semibold))
                             .foregroundColor(.white)
-                        Text("Directly manages `~/.gemini/settings.json` so every chat in Gemini Code & Gemini CLI has live tools.")
+                        Text("Writes directly to `~/.gemini/settings.json` for Gemini Code & Gemini CLI.")
                             .font(.system(size: 12.5))
                             .foregroundColor(.white.opacity(0.5))
                     }
@@ -2034,7 +2401,7 @@ struct MCPManagerView: View {
                     .buttonStyle(.plain)
                 }
 
-                // 1-CLICK KITE MCP CONNECTOR CARD
+                // 1-Click Kite MCP Card
                 VStack(alignment: .leading, spacing: 12) {
                     HStack {
                         Label("1-Click Connect Kite MCP", systemImage: "paperplane.fill")
@@ -2052,7 +2419,7 @@ struct MCPManagerView: View {
                         }
                     }
 
-                    Text("Paste your Kite `/api/mcp` URL and the `kt_mcp_...` key from Kite Settings → Sync & Alerts to pull all your tasks, schedule, Flo courses, and ProWrite essays/brag sheet.")
+                    Text("Paste your Kite `/api/mcp` URL and `kt_mcp_...` key from Kite Settings → Sync & Alerts.")
                         .font(.system(size: 12))
                         .foregroundColor(.white.opacity(0.55))
 
@@ -2062,14 +2429,14 @@ struct MCPManagerView: View {
                             .font(.system(size: 12, design: .monospaced))
                             .padding(9)
                             .background(Color.black.opacity(0.45))
-                            .clipShape(RoundedRectangle(cornerRadius: 9, style: .continuous))
+                            .clipShape(RoundedRectangle(cornerRadius: 9))
 
                         SecureField("kt_mcp_...", text: $kiteKey)
                             .textFieldStyle(.plain)
                             .font(.system(size: 12, design: .monospaced))
                             .padding(9)
                             .background(Color.black.opacity(0.45))
-                            .clipShape(RoundedRectangle(cornerRadius: 9, style: .continuous))
+                            .clipShape(RoundedRectangle(cornerRadius: 9))
 
                         Button {
                             store.upsertHTTPMCPServer(name: "kite", url: kiteUrl, bearerToken: kiteKey)
@@ -2082,10 +2449,9 @@ struct MCPManagerView: View {
                                 .padding(.horizontal, 14)
                                 .padding(.vertical, 9)
                                 .background(Color.white)
-                                .clipShape(RoundedRectangle(cornerRadius: 9, style: .continuous))
+                                .clipShape(RoundedRectangle(cornerRadius: 9))
                         }
                         .buttonStyle(.plain)
-                        .disabled(kiteUrl.trimmingCharacters(in: .whitespaces).isEmpty)
                     }
                 }
                 .padding(16)
@@ -2096,54 +2462,42 @@ struct MCPManagerView: View {
                         .stroke(Color.cyan.opacity(0.25), lineWidth: 1)
                 )
 
-                // CONFIGURED SERVERS LIST
-                VStack(alignment: .leading, spacing: 10) {
+                // Configured Servers
+                VStack(alignment: .leading, spacing: 8) {
                     Text("CONFIGURED SERVERS (\(store.mcpServers.count))")
                         .font(.system(size: 11, weight: .semibold, design: .monospaced))
                         .foregroundColor(.white.opacity(0.4))
 
-                    if store.mcpServers.isEmpty {
-                        Text("No MCP servers configured yet.")
-                            .font(.system(size: 12.5))
-                            .foregroundColor(.white.opacity(0.45))
-                            .padding(.vertical, 8)
-                    } else {
-                        ForEach(store.mcpServers) { item in
-                            HStack {
-                                VStack(alignment: .leading, spacing: 3) {
-                                    HStack(spacing: 8) {
-                                        Text(item.name)
-                                            .font(.system(size: 13.5, weight: .semibold))
-                                            .foregroundColor(.white)
-                                        Text(item.transportSummary)
-                                            .font(.system(size: 10, design: .monospaced))
-                                            .foregroundColor(.cyan)
-                                            .padding(.horizontal, 7)
-                                            .padding(.vertical, 2)
-                                            .background(Color.cyan.opacity(0.14))
-                                            .clipShape(Capsule())
-                                    }
-                                    Text(item.detail)
-                                        .font(.system(size: 11.5, design: .monospaced))
-                                        .foregroundColor(.white.opacity(0.5))
+                    ForEach(store.mcpServers) { item in
+                        HStack {
+                            VStack(alignment: .leading, spacing: 3) {
+                                HStack(spacing: 8) {
+                                    Text(item.name).font(.system(size: 13.5, weight: .semibold)).foregroundColor(.white)
+                                    Text(item.transportSummary)
+                                        .font(.system(size: 10, design: .monospaced))
+                                        .foregroundColor(.cyan)
+                                        .padding(.horizontal, 7)
+                                        .padding(.vertical, 2)
+                                        .background(Color.cyan.opacity(0.14))
+                                        .clipShape(Capsule())
                                 }
-                                Spacer()
-                                Button(role: .destructive) {
-                                    store.removeMCPServer(name: item.name)
-                                } label: {
-                                    Image(systemName: "trash")
-                                        .foregroundColor(.red.opacity(0.8))
-                                }
-                                .buttonStyle(.plain)
+                                Text(item.detail).font(.system(size: 11.5, design: .monospaced)).foregroundColor(.white.opacity(0.5))
                             }
-                            .padding(13)
-                            .background(Color.white.opacity(0.04))
-                            .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                            Spacer()
+                            Button(role: .destructive) {
+                                store.removeMCPServer(name: item.name)
+                            } label: {
+                                Image(systemName: "trash").foregroundColor(.red.opacity(0.8))
+                            }
+                            .buttonStyle(.plain)
                         }
+                        .padding(12)
+                        .background(Color.white.opacity(0.04))
+                        .clipShape(RoundedRectangle(cornerRadius: 11))
                     }
                 }
 
-                // ADD ANY CUSTOM MCP SERVER
+                // Add Custom Server
                 VStack(alignment: .leading, spacing: 10) {
                     HStack {
                         Text("ADD CUSTOM MCP SERVER")
@@ -2159,51 +2513,35 @@ struct MCPManagerView: View {
                     }
 
                     HStack(spacing: 8) {
-                        TextField("Server name (e.g. github)", text: $customName)
+                        TextField("Name", text: $customName)
                             .textFieldStyle(.plain)
                             .font(.system(size: 12, design: .monospaced))
                             .padding(9)
                             .background(Color.black.opacity(0.45))
                             .clipShape(RoundedRectangle(cornerRadius: 9))
-                            .frame(width: 170)
+                            .frame(width: 140)
 
-                        TextField(
-                            customMode == "http" ? "https://server.com/mcp" : "Command (e.g. npx)",
-                            text: $customUrlOrCmd
-                        )
-                        .textFieldStyle(.plain)
-                        .font(.system(size: 12, design: .monospaced))
-                        .padding(9)
-                        .background(Color.black.opacity(0.45))
-                        .clipShape(RoundedRectangle(cornerRadius: 9))
+                        TextField(customMode == "http" ? "https://server/mcp" : "Command (npx)", text: $customUrlOrCmd)
+                            .textFieldStyle(.plain)
+                            .font(.system(size: 12, design: .monospaced))
+                            .padding(9)
+                            .background(Color.black.opacity(0.45))
+                            .clipShape(RoundedRectangle(cornerRadius: 9))
 
-                        TextField(
-                            customMode == "http" ? "Optional Bearer token" : "Args (e.g. -y @modelcontextprotocol/server-filesystem ~)",
-                            text: $customAuthOrArgs
-                        )
-                        .textFieldStyle(.plain)
-                        .font(.system(size: 12, design: .monospaced))
-                        .padding(9)
-                        .background(Color.black.opacity(0.45))
-                        .clipShape(RoundedRectangle(cornerRadius: 9))
+                        TextField(customMode == "http" ? "Optional Bearer key" : "Args", text: $customAuthOrArgs)
+                            .textFieldStyle(.plain)
+                            .font(.system(size: 12, design: .monospaced))
+                            .padding(9)
+                            .background(Color.black.opacity(0.45))
+                            .clipShape(RoundedRectangle(cornerRadius: 9))
 
                         Button {
                             if customMode == "http" {
-                                store.upsertHTTPMCPServer(
-                                    name: customName,
-                                    url: customUrlOrCmd,
-                                    bearerToken: customAuthOrArgs
-                                )
+                                store.upsertHTTPMCPServer(name: customName, url: customUrlOrCmd, bearerToken: customAuthOrArgs)
                             } else {
-                                store.upsertStdioMCPServer(
-                                    name: customName,
-                                    command: customUrlOrCmd,
-                                    argsText: customAuthOrArgs
-                                )
+                                store.upsertStdioMCPServer(name: customName, command: customUrlOrCmd, argsText: customAuthOrArgs)
                             }
-                            customName = ""
-                            customUrlOrCmd = ""
-                            customAuthOrArgs = ""
+                            customName = ""; customUrlOrCmd = ""; customAuthOrArgs = ""
                         } label: {
                             Text("Add")
                                 .font(.system(size: 12, weight: .semibold))
@@ -2216,24 +2554,12 @@ struct MCPManagerView: View {
                         .buttonStyle(.plain)
                     }
                 }
-                .padding(15)
+                .padding(14)
                 .background(Color.white.opacity(0.03))
-                .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+                .clipShape(RoundedRectangle(cornerRadius: 13))
 
                 if !store.mcpCliListOutput.isEmpty {
-                    VStack(alignment: .leading, spacing: 6) {
-                        Text("LIVE `gemini mcp list` DIAGNOSTICS")
-                            .font(.system(size: 10.5, weight: .semibold, design: .monospaced))
-                            .foregroundColor(.white.opacity(0.4))
-                        Text(store.mcpCliListOutput)
-                            .font(.system(size: 11.5, design: .monospaced))
-                            .foregroundColor(.white.opacity(0.75))
-                            .textSelection(.enabled)
-                            .padding(12)
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                            .background(Color.black.opacity(0.5))
-                            .clipShape(RoundedRectangle(cornerRadius: 10))
-                    }
+                    DiagnosticBox(title: "LIVE `gemini mcp list`", text: store.mcpCliListOutput)
                 }
             }
             .padding(26)
@@ -2244,7 +2570,7 @@ struct MCPManagerView: View {
 }
 
 // ============================================================================
-// MARK: - Section 3: Skills, Extensions & Native CLI Sessions
+// MARK: - Section 3: Skills & Extensions
 // ============================================================================
 
 struct SkillsExtensionsView: View {
@@ -2259,7 +2585,7 @@ struct SkillsExtensionsView: View {
                         Text("Skills, Extensions & CLI Sessions")
                             .font(.system(size: 20, weight: .semibold))
                             .foregroundColor(.white)
-                        Text("Install agent skills (`gemini skills`), inspect extensions, and view native project sessions.")
+                        Text("Manage agent skills (`gemini skills`), extensions, and project sessions.")
                             .font(.system(size: 12.5))
                             .foregroundColor(.white.opacity(0.5))
                     }
@@ -2329,139 +2655,85 @@ struct DiagnosticBox: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .background(Color.black.opacity(0.45))
                 .clipShape(RoundedRectangle(cornerRadius: 11))
-                .overlay(
-                    RoundedRectangle(cornerRadius: 11)
-                        .stroke(Color.white.opacity(0.08), lineWidth: 1)
-                )
+                .overlay(RoundedRectangle(cornerRadius: 11).stroke(Color.white.opacity(0.08), lineWidth: 1))
         }
     }
 }
 
 // ============================================================================
-// MARK: - Section 4: Integrated Terminal & Google Auth / API Key Setup
+// MARK: - Section 4: Auth & CLI Runtime
 // ============================================================================
 
-struct TerminalAuthView: View {
+struct AuthSettingsView: View {
     @ObservedObject var store: GeminiCodeStore
-    @State private var shellInput: String = ""
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 18) {
-            // Auth & Binary Card
-            VStack(alignment: .leading, spacing: 12) {
-                HStack {
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text("Authentication & CLI Runtime")
-                            .font(.system(size: 16, weight: .semibold))
-                            .foregroundColor(.white)
-                        Text("Sign in once with your Google account (free Gemini CLI OAuth) OR provide a GEMINI_API_KEY.")
-                            .font(.system(size: 12))
-                            .foregroundColor(.white.opacity(0.5))
-                    }
-                    Spacer()
-                    Button {
-                        store.launchInteractiveGoogleLoginInTerminal()
-                    } label: {
-                        Label("Sign in with Google (Interactive CLI)", systemImage: "person.badge.key.fill")
-                            .font(.system(size: 12, weight: .semibold))
-                            .foregroundColor(.black)
-                            .padding(.horizontal, 14)
-                            .padding(.vertical, 8)
-                            .background(Color.white)
-                            .clipShape(Capsule())
-                    }
-                    .buttonStyle(.plain)
-                }
-
-                HStack(spacing: 10) {
-                    SecureField("Optional GEMINI_API_KEY override (AIza…)", text: $store.customGeminiApiKey)
-                        .textFieldStyle(.plain)
-                        .font(.system(size: 12, design: .monospaced))
-                        .padding(9)
-                        .background(Color.black.opacity(0.45))
-                        .clipShape(RoundedRectangle(cornerRadius: 9))
-
-                    TextField("gemini binary path", text: $store.geminiBinaryPath)
-                        .textFieldStyle(.plain)
-                        .font(.system(size: 12, design: .monospaced))
-                        .padding(9)
-                        .background(Color.black.opacity(0.45))
-                        .clipShape(RoundedRectangle(cornerRadius: 9))
-                        .frame(width: 240)
-
-                    Button {
-                        store.savePrefs()
-                        Task { await store.probeCLIVersion() }
-                    } label: {
-                        Text("Save")
-                            .font(.system(size: 12, weight: .semibold))
-                            .foregroundColor(.white)
-                            .padding(.horizontal, 14)
-                            .padding(.vertical, 9)
-                            .background(Color.white.opacity(0.12))
-                            .clipShape(RoundedRectangle(cornerRadius: 9))
-                    }
-                    .buttonStyle(.plain)
-                }
-            }
-            .padding(16)
-            .background(Color.white.opacity(0.035))
-            .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
-
-            // Direct Shell Console
-            VStack(alignment: .leading, spacing: 8) {
-                HStack {
-                    Text("INTEGRATED ZSH & GEMINI CONSOLE")
-                        .font(.system(size: 10.5, weight: .semibold, design: .monospaced))
-                        .foregroundColor(.white.opacity(0.45))
-                    Spacer()
-                    Button("Clear") {
-                        store.terminalLog = ""
-                    }
-                    .buttonStyle(.plain)
-                    .font(.system(size: 11))
-                    .foregroundColor(.white.opacity(0.5))
-                }
-
-                ScrollView {
-                    Text(store.terminalLog)
-                        .font(.system(size: 12, design: .monospaced))
-                        .foregroundColor(.green.opacity(0.88))
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .textSelection(.enabled)
-                        .padding(12)
-                }
-                .background(Color.black.opacity(0.65))
-                .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
-                .overlay(
-                    RoundedRectangle(cornerRadius: 12, style: .continuous)
-                        .stroke(Color.white.opacity(0.09), lineWidth: 1)
-                )
-
-                HStack(spacing: 8) {
-                    Text("$")
-                        .font(.system(size: 13, weight: .bold, design: .monospaced))
-                        .foregroundColor(.cyan)
-                    TextField("Run any shell or `gemini ...` command…", text: $shellInput)
-                        .textFieldStyle(.plain)
-                        .font(.system(size: 12.5, design: .monospaced))
-                        .foregroundColor(.white)
-                        .onSubmit {
-                            let cmd = shellInput
-                            shellInput = ""
-                            store.runShellCommandInTab(cmd)
+        ScrollView {
+            VStack(alignment: .leading, spacing: 18) {
+                VStack(alignment: .leading, spacing: 12) {
+                    HStack {
+                        VStack(alignment: .leading, spacing: 3) {
+                            Text("Authentication & CLI Runtime")
+                                .font(.system(size: 18, weight: .semibold))
+                                .foregroundColor(.white)
+                            Text("Sign in once with Google OAuth (stored in Keychain) OR set a GEMINI_API_KEY.")
+                                .font(.system(size: 12.5))
+                                .foregroundColor(.white.opacity(0.5))
                         }
-                    if store.isTerminalBusy {
-                        ProgressView().controlSize(.small)
+                        Spacer()
+                        Button {
+                            store.launchInteractiveGoogleLoginInTerminal()
+                        } label: {
+                            Label("Sign in with Google", systemImage: "person.badge.key.fill")
+                                .font(.system(size: 12, weight: .semibold))
+                                .foregroundColor(.black)
+                                .padding(.horizontal, 14)
+                                .padding(.vertical, 8)
+                                .background(Color.white)
+                                .clipShape(Capsule())
+                        }
+                        .buttonStyle(.plain)
+                    }
+
+                    HStack(spacing: 10) {
+                        SecureField("Optional GEMINI_API_KEY override (AIza…)", text: $store.customGeminiApiKey)
+                            .textFieldStyle(.plain)
+                            .font(.system(size: 12, design: .monospaced))
+                            .padding(9)
+                            .background(Color.black.opacity(0.45))
+                            .clipShape(RoundedRectangle(cornerRadius: 9))
+
+                        TextField("gemini binary path", text: $store.geminiBinaryPath)
+                            .textFieldStyle(.plain)
+                            .font(.system(size: 12, design: .monospaced))
+                            .padding(9)
+                            .background(Color.black.opacity(0.45))
+                            .clipShape(RoundedRectangle(cornerRadius: 9))
+                            .frame(width: 230)
+
+                        Button {
+                            store.savePrefs()
+                            Task { await store.probeCLIVersionAndModels() }
+                        } label: {
+                            Text("Save")
+                                .font(.system(size: 12, weight: .semibold))
+                                .foregroundColor(.white)
+                                .padding(.horizontal, 14)
+                                .padding(.vertical, 9)
+                                .background(Color.white.opacity(0.14))
+                                .clipShape(RoundedRectangle(cornerRadius: 9))
+                        }
+                        .buttonStyle(.plain)
                     }
                 }
-                .padding(.horizontal, 12)
-                .padding(.vertical, 9)
-                .background(Color.black.opacity(0.5))
-                .clipShape(RoundedRectangle(cornerRadius: 10))
+                .padding(18)
+                .background(Color.white.opacity(0.035))
+                .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
             }
+            .padding(26)
+            .frame(maxWidth: 880)
+            .frame(maxWidth: .infinity)
         }
-        .padding(24)
     }
 }
 
@@ -2476,43 +2748,30 @@ struct GeminiCodeApp: App {
     var body: some Scene {
         WindowGroup("Gemini Code") {
             MainWindowView(store: store)
-                .frame(minWidth: 940, minHeight: 620)
+                .frame(minWidth: 960, minHeight: 640)
         }
         .windowStyle(.titleBar)
         .commands {
             CommandGroup(replacing: .newItem) {
-                Button("New Agent Session") {
-                    store.createNewThread()
-                }
-                .keyboardShortcut("n", modifiers: [.command])
-
-                Button("Select Workspace Folder…") {
-                    store.pickWorkspaceFolder()
-                }
-                .keyboardShortcut("o", modifiers: [.command])
+                Button("New Agent Session") { store.createNewThread() }
+                    .keyboardShortcut("n", modifiers: [.command])
+                Button("Select Workspace Folder…") { store.pickWorkspaceFolder() }
+                    .keyboardShortcut("o", modifiers: [.command])
             }
             CommandMenu("Agent") {
-                Button("Stop Current Run") {
-                    store.stopActiveRun()
-                }
-                .keyboardShortcut(".", modifiers: [.command])
-
+                Button("Stop Current Run") { store.stopActiveRun() }
+                    .keyboardShortcut(".", modifiers: [.command])
+                Button("Toggle Terminal Drawer") { store.showTerminalDrawer.toggle() }
+                    .keyboardShortcut("j", modifiers: [.command])
+                Button("Inspect Workspace Changes") { store.refreshWorkspaceChanges() }
+                    .keyboardShortcut("d", modifiers: [.command, .shift])
                 Divider()
-
-                Button("Open MCP Servers") {
-                    store.activeSection = .mcp
-                }
-                .keyboardShortcut("1", modifiers: [.command, .shift])
-
-                Button("Open Skills & Extensions") {
-                    store.activeSection = .skills
-                }
-                .keyboardShortcut("2", modifiers: [.command, .shift])
-
-                Button("Open Terminal & Auth") {
-                    store.activeSection = .terminal
-                }
-                .keyboardShortcut("3", modifiers: [.command, .shift])
+                Button("MCP Servers") { store.activeSection = .mcp }
+                    .keyboardShortcut("1", modifiers: [.command, .shift])
+                Button("Skills & Extensions") { store.activeSection = .skills }
+                    .keyboardShortcut("2", modifiers: [.command, .shift])
+                Button("Auth & CLI") { store.activeSection = .settings }
+                    .keyboardShortcut("3", modifiers: [.command, .shift])
             }
         }
     }
