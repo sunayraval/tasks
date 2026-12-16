@@ -136,8 +136,13 @@ final class GeminiCodeStore: ObservableObject {
     @Published var availableModels: [String] = [
         "",
         "gemini-2.5-pro",
-        "gemini-2.5-flash",
-        "gemini-2.5-flash-lite"
+        "gemini-3.5-flash",
+        "gemini-3.1-flash-lite",
+        "gemini-3.1-pro-preview",
+        "gemini-3-flash-preview",
+        "gemini-3.8-flash",
+        "gemini-3.5-flash-lite",
+        "gemini-2.5-flash"
     ]
 
     // MCP State
@@ -262,9 +267,38 @@ final class GeminiCodeStore: ObservableObject {
     }
 
     func probeCLIVersion() async {
-        let out = await runQuickCommand([geminiBinaryPath, "--version"], cwd: nil)
-        let clean = out.trimmingCharacters(in: .whitespacesAndNewlines)
+        async let verOut = runQuickCommand([geminiBinaryPath, "--version"], cwd: nil)
+        async let modelsOut = runQuickCommand([geminiBinaryPath, "--list-models"], cwd: nil)
+        let clean = (await verOut).trimmingCharacters(in: .whitespacesAndNewlines)
         cliVersion = clean.isEmpty ? "Not found" : "v\(clean)"
+
+        let rawModels = await modelsOut
+        var parsed: [String] = [""]
+        for line in rawModels.components(separatedBy: .newlines) {
+            let trimmed = line.trimmingCharacters(in: .whitespaces)
+            // Matches lines like `gemini-3.5-flash (gemini-3.5-flash)`
+            if trimmed.hasPrefix("gemini-"),
+               let spaceIdx = trimmed.firstIndex(of: " ") {
+                let modelId = String(trimmed[..<spaceIdx])
+                if !parsed.contains(modelId) {
+                    parsed.append(modelId)
+                }
+            }
+        }
+        let extraKnown = [
+            "gemini-2.5-pro",
+            "gemini-3.5-flash",
+            "gemini-3.1-flash-lite",
+            "gemini-3.1-pro-preview",
+            "gemini-3-flash-preview",
+            "gemini-3.8-flash",
+            "gemini-3.5-flash-lite",
+            "gemini-2.5-flash"
+        ]
+        for m in extraKnown where !parsed.contains(m) {
+            parsed.append(m)
+        }
+        availableModels = parsed
     }
 
     // MARK: Persistence
