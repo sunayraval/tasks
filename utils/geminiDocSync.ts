@@ -26,15 +26,32 @@ export function generateGeminiDocSyncSecret(): string {
 }
 
 /**
- * Generates a ready-to-paste Google Apps Script bound to any Google Doc
- * (e.g. "Kite Live Context"). Deployed as a Web App, it lets Kite overwrite
- * the doc automatically so gemini.google.com (@Google Drive / Gems) always
- * reads live Kite context.
+ * Ready-to-paste instructions for a custom Gem / Skill in gemini.google.com
+ * paired with the live "Kite Live Context" Google Doc and "Kite Commands" Google Tasks list.
  */
-export function generateGoogleAppsScript(secret: string): string {
-  const safeSecret = (secret || "PASTE_SECRET_HERE").replace(/"/g, '\\"');
-  return `const KITE_SECRET = "${safeSecret}";
+export const KITE_GEM_INSTRUCTIONS = `You are connected to my personal Kite workspace in two ways:
+1. READ LIVE CONTEXT: Always check my attached "Kite Live Context" Google Doc (or @Google Drive Kite Live Context) for my current open tasks, My Day schedule, Canvas grades, upcoming exams, Journeys, ProWrite essays, Personal Brag Sheet, and my flo study notes.
+2. TWO-WAY ACTIONS: Whenever I ask you to add, complete, edit, or delete a task, schedule/shift My Day blocks, or save a memory note in Kite, use @Google Tasks to add a clear single-line command to my Google Tasks list named "Kite Commands". Tell me you queued it for Kite — Kite automatically runs it within ~60 seconds, marks that Google Task complete with the verified result in its notes, and updates "Kite Live Context". If I ask whether Kite finished it, check @Google Tasks ("Kite Commands") or @Google Drive ("Kite Live Context").`;
 
+/**
+ * Generates a ready-to-paste Google Apps Script bound to any Google Doc
+ * (e.g. "Kite Live Context").
+ * - doPost(e): receives live context pushes from Kite and updates the Doc.
+ * - checkKiteCommands(): runs on a 1-minute trigger to execute two-way commands
+ *   written by gemini.google.com into the "Kite Commands" Google Tasks list,
+ *   marks them complete with the verified result, and refreshes the Doc.
+ */
+export function generateGoogleAppsScript(
+  secret: string,
+  kiteOrigin = "https://kite.sunayraval.com"
+): string {
+  const safeSecret = (secret || "PASTE_SECRET_HERE").replace(/"/g, '\\"');
+  const safeOrigin = kiteOrigin.replace(/\/+$/, "").replace(/"/g, '\\"');
+  return `const KITE_SECRET = "${safeSecret}";
+const KITE_COMMAND_URL = "${safeOrigin}/api/gemini-command";
+const KITE_TASKS_LIST_NAME = "Kite Commands";
+
+// 1) Receives live context updates pushed from Kite -> updates this Google Doc
 function doPost(e) {
   try {
     const payload = JSON.parse(e.postData.contents || "{}");
@@ -45,9 +62,8 @@ function doPost(e) {
     }
 
     const doc = DocumentApp.getActiveDocument();
-    const body = doc.getBody();
     const content = String(payload.content || "");
-    body.setText(content);
+    doc.getBody().setText(content);
     doc.saveAndClose();
 
     return ContentService.createTextOutput(
@@ -62,6 +78,69 @@ function doPost(e) {
     return ContentService.createTextOutput(
       JSON.stringify({ ok: false, error: String(err) })
     ).setMimeType(ContentService.MimeType.JSON);
+  }
+}
+
+// 2) Two-Way Bridge: polls your "Kite Commands" Google Tasks list every minute
+//    (Enable Services -> + -> Google Tasks API, then add a 1-minute trigger for checkKiteCommands)
+function checkKiteCommands() {
+  if (typeof Tasks === "undefined") {
+    throw new Error("Enable Services -> + -> Google Tasks API in Apps Script first.");
+  }
+
+  // Find or create the "Kite Commands" task list
+  const lists = (Tasks.Tasklists.list().items || []);
+  let kiteList = lists.find(function (l) {
+    return l.title === KITE_TASKS_LIST_NAME;
+  });
+  if (!kiteList) {
+    kiteList = Tasks.Tasklists.insert({ title: KITE_TASKS_LIST_NAME });
+  }
+
+  const pending = (Tasks.Tasks.list(kiteList.id, { showCompleted: false }).items || [])
+    .filter(function (t) {
+      return t.status !== "completed" && t.title && t.title.trim().length > 0;
+    });
+
+  if (pending.length === 0) return;
+
+  let latestDocContent = null;
+
+  pending.forEach(function (task) {
+    const commandText = [task.title, task.notes || ""].filter(Boolean).join("\\n").trim();
+    const res = UrlFetchApp.fetch(KITE_COMMAND_URL, {
+      method: "post",
+      contentType: "application/json",
+      muteHttpExceptions: true,
+      payload: JSON.stringify({
+        secret: KITE_SECRET,
+        command: commandText,
+      }),
+    });
+
+    let data = {};
+    try {
+      data = JSON.parse(res.getContentText() || "{}");
+    } catch (e) {}
+
+    if (data.ok) {
+      const stamp = new Date().toLocaleTimeString();
+      task.status = "completed";
+      task.notes = "✅ Kite Verified (" + stamp + "): " + (data.summary || "Done");
+      Tasks.Tasks.update(task, kiteList.id, task.id);
+      if (data.updatedDocContent) {
+        latestDocContent = data.updatedDocContent;
+      }
+    } else {
+      task.notes = "⚠️ Kite Error: " + (data.error || "HTTP " + res.getResponseCode());
+      Tasks.Tasks.update(task, kiteList.id, task.id);
+    }
+  });
+
+  if (latestDocContent) {
+    const doc = DocumentApp.getActiveDocument();
+    doc.getBody().setText(latestDocContent);
+    doc.saveAndClose();
   }
 }`;
 }

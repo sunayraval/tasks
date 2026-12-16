@@ -32,6 +32,7 @@ import { SakuraIcon } from "@/components/ui/SakuraIcon";
 import { NotificationsView } from "@/components/notifications/NotificationsView";
 import { SkillsLibraryPanel } from "@/components/settings/SkillsLibraryPanel";
 import {
+  KITE_GEM_INSTRUCTIONS,
   buildKiteLiveContextDocument,
   generateGeminiDocSyncSecret,
   generateGoogleAppsScript,
@@ -2979,9 +2980,18 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
 
                   const handleCopyAppsScript = () => {
                     const activeSecret = ensureSecret();
-                    const script = generateGoogleAppsScript(activeSecret);
+                    const origin =
+                      typeof window !== "undefined"
+                        ? window.location.origin
+                        : "https://kite.sunayraval.com";
+                    const script = generateGoogleAppsScript(activeSecret, origin);
                     navigator.clipboard?.writeText(script);
-                    onShowToast?.("Copied Google Apps Script (with your private secret embedded)!");
+                    onShowToast?.("Copied Two-Way Google Apps Script (with secret + Kite URL)!");
+                  };
+
+                  const handleCopyGemInstructions = () => {
+                    navigator.clipboard?.writeText(KITE_GEM_INSTRUCTIONS);
+                    onShowToast?.("Copied Kite Gem instructions for gemini.google.com!");
                   };
 
                   const handleManualSync = async () => {
@@ -3072,6 +3082,14 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                         >
                           <Copy className="w-3.5 h-3.5" />
                           <span>Copy Apps Script</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={handleCopyGemInstructions}
+                          className="inline-flex items-center gap-1.5 rounded-xl border border-white/15 bg-white/5 px-3 py-2 text-xs font-semibold text-white/85 hover:bg-white/15 transition-colors shrink-0"
+                        >
+                          <Copy className="w-3.5 h-3.5" />
+                          <span>Copy Gem Prompt</span>
                         </button>
                         <button
                           type="button"
@@ -3171,10 +3189,18 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                               Paste that URL above and click <span className="font-semibold text-white">Sync Now</span>.
                             </li>
                             <li>
+                              <span className="font-semibold text-white">Enable Two-Way Commands (Optional, 30 sec):</span>{" "}
+                              In Apps Script, click <span className="font-semibold text-white">Services → + → Google Tasks API → Add</span>, then click the{" "}
+                              <span className="font-semibold text-white">Triggers (clock icon) → Add Trigger</span> → Function:{" "}
+                              <span className="font-mono text-white/90">checkKiteCommands</span>, Time-driven →{" "}
+                              <span className="font-semibold text-white">Minutes timer → Every minute</span>.
+                            </li>
+                            <li>
                               In <span className="font-semibold text-white">gemini.google.com</span>, enable{" "}
-                              <span className="font-semibold text-white">Google Workspace</span> in Settings → Apps, then either type{" "}
-                              <span className="font-mono text-white/90">@Google Drive Kite Live Context</span> or attach the live Doc to a custom{" "}
-                              <span className="font-semibold text-white">Kite Gem / Skill</span>!
+                              <span className="font-semibold text-white">Google Workspace</span> in Settings → Apps, create a{" "}
+                              <span className="font-semibold text-white">Kite Gem</span>, attach your{" "}
+                              <span className="font-semibold text-white">Kite Live Context</span> Doc, and paste the{" "}
+                              <span className="font-semibold text-white">Copy Gem Prompt</span> instructions!
                             </li>
                           </ol>
                         )}
