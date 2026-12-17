@@ -1,11 +1,25 @@
-// Kite Studio for Gemini — Manifest V3 Service Worker (stateless, storage-backed)
+// Widgets for Gemini — Manifest V3 Service Worker
+// Uses chrome.storage.session for a short 20s read cache so scrolled/re-mounted
+// widgets paint instantaneously without flickering, invalidated on any write tool.
+
+const READ_TOOLS = new Set([
+  "open_kite_studio",
+  "get_kite_overview",
+  "list_tasks",
+  "get_my_day",
+  "get_academics",
+  "get_my_journey",
+  "get_my_flo",
+  "get_prowrite",
+  "get_productivity_stats",
+]);
 
 async function callKiteMcp(mcpUrl, method, params) {
   const cleanUrl = String(mcpUrl || "").trim();
   if (!cleanUrl) {
     return {
       ok: false,
-      error: "No Kite MCP URL configured. Click the Kite extension icon to paste your URL.",
+      error: "No Kite MCP URL configured. Click the Widgets for Gemini icon to paste your URL.",
     };
   }
 
@@ -47,10 +61,39 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
   (async () => {
     if (message?.type === "KITE_MCP_CALL") {
       const { kiteMcpUrl = "" } = await chrome.storage.local.get("kiteMcpUrl");
+      const toolName = String(message.toolName || "");
+      const args = message.args || {};
+
+      // Fast 20s session cache for initial studio reads (prevents flicker on scroll remounts)
+      if (READ_TOOLS.has(toolName) && chrome.storage?.session) {
+        const cached = await chrome.storage.session.get("wfgSnapshotCache");
+        const entry = cached?.wfgSnapshotCache;
+        if (
+          entry &&
+          entry.url === kiteMcpUrl &&
+          Date.now() - entry.ts < 20000 &&
+          entry.res?.ok
+        ) {
+          sendResponse(entry.res);
+          return;
+        }
+      }
+
       const res = await callKiteMcp(kiteMcpUrl, "tools/call", {
-        name: message.toolName,
-        arguments: message.args || {},
+        name: toolName,
+        arguments: args,
       });
+
+      if (chrome.storage?.session) {
+        if (res.ok && res.result?.structuredContent?.workspace) {
+          await chrome.storage.session.set({
+            wfgSnapshotCache: { url: kiteMcpUrl, ts: Date.now(), res },
+          });
+        } else if (!READ_TOOLS.has(toolName)) {
+          await chrome.storage.session.remove("wfgSnapshotCache");
+        }
+      }
+
       sendResponse(res);
       return;
     }
@@ -60,7 +103,7 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
       const initRes = await callKiteMcp(url, "initialize", {
         protocolVersion: "2025-03-26",
         capabilities: {},
-        clientInfo: { name: "kite-gemini-extension", version: "1.0.0" },
+        clientInfo: { name: "widgets-for-gemini", version: "1.1.0" },
       });
       if (!initRes.ok) {
         sendResponse(initRes);

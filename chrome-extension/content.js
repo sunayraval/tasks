@@ -1,12 +1,12 @@
 // Widgets for Gemini — Content Script (gemini.google.com)
-// Detects ❖🪁[block|key=val]🪁❖ markers even when Gemini splits emojis across DOM spans/imgs,
-// and replaces them inline with crisp, auto-resizing localized interactive widgets.
+// Non-destructive Angular-safe mounting: hides the marker element instead of
+// mutating its children, mounts a sibling .wfg-host wrapper, and self-heals if
+// Angular recycles DOM nodes on scroll.
 (() => {
   if (window.__WIDGETS_FOR_GEMINI_LOADED__) return;
   window.__WIDGETS_FOR_GEMINI_LOADED__ = true;
 
   const VALID_BLOCKS = new Set([
-    // Kite MCP workspace blocks
     "flight",
     "tasks",
     "my_day",
@@ -19,7 +19,6 @@
     "overview",
     "academics",
     "flo",
-    // Everyday standalone interactive widgets
     "timer",
     "stopwatch",
     "checklist",
@@ -30,9 +29,9 @@
     "decision",
   ]);
 
-  // Match ❖🪁[...]🪁❖ even if invisible variation selectors (FE0F) or spaces sneak in
   const MARKER_RE = /❖\s*🪁\uFE0F?\s*\[([^\]]+)\]\s*🪁\uFE0F?\s*❖/g;
   const iframeRegistry = new Map();
+  const heightMemory = new Map(); // specKey -> last known height (prevents scroll jump/flicker)
   let frameCounter = 0;
 
   function parseBlockSpec(specStr) {
@@ -64,19 +63,22 @@
         if (v) qs.set(k, v);
       }
     }
+    const specKey = qs.toString();
     qs.set("frameId", frameId);
 
+    const rememberedHeight = heightMemory.get(specKey) || 220;
     const iframe = document.createElement("iframe");
     iframe.src = chrome.runtime.getURL(`studio.html?${qs.toString()}`);
+    iframe.loading = "eager";
     iframe.dataset.kiteFrameId = frameId;
+    iframe.dataset.wfgSpecKey = specKey;
     iframe.style.cssText = isDrawer
       ? "width:100%;height:100%;border:0;background:#080a0f;display:block;"
-      : "width:100%;height:240px;min-height:84px;max-height:760px;border:0;border-radius:16px;background:transparent;display:block;margin:8px 0;transition:height 0.16s ease;";
+      : `width:100%;height:${rememberedHeight}px;min-height:84px;max-height:760px;border:0;border-radius:16px;background:transparent;display:block;margin:8px 0;contain:layout style;`;
     iframeRegistry.set(frameId, iframe);
     return iframe;
   }
 
-  // Extract visible text including <img alt="🪁"> emojis if Gemini replaces emoji with img tags
   function getNormalizedText(el) {
     let out = "";
     for (const child of el.childNodes) {
@@ -98,19 +100,24 @@
     return MARKER_RE.test(str);
   }
 
+  function hasMountedSibling(el) {
+    const next = el.nextElementSibling;
+    return Boolean(next && next.classList.contains("wfg-host") && next.querySelector("iframe"));
+  }
+
   function scanForWidgets() {
-    // 1) Element-level scan: handles split text nodes, <span> wrappers, and <img alt="🪁">!
+    // 1) Non-destructive element-level scan (self-heals if Angular recycles DOM on scroll)
     const candidates = document.querySelectorAll("p, li, div, span, code-block, pre");
     for (const el of candidates) {
-      if (el.dataset.wfgProcessed) continue;
       if (el.closest('[contenteditable="true"], textarea, input, .wfg-host')) continue;
+      if (hasMountedSibling(el)) continue;
 
       const rawText = getNormalizedText(el);
       if (!rawText.includes("❖") || !rawText.includes("[") || !hasMarker(rawText)) {
         continue;
       }
 
-      // Only act on the INNERMOST element that contains the full marker
+      // Only act on the INNERMOST element containing the full marker
       let childHasFullMarker = false;
       for (const child of el.children) {
         if (hasMarker(getNormalizedText(child))) {
@@ -125,38 +132,38 @@
       let m;
       while ((m = MARKER_RE.exec(rawText)) !== null) {
         const spec = parseBlockSpec(m[1]);
-        if (spec) foundSpecs.push({ raw: m[0], spec });
+        if (spec) foundSpecs.push(spec);
       }
       if (foundSpecs.length === 0) continue;
 
-      el.dataset.wfgProcessed = "1";
-
-      // Check if the element is basically just the marker(s) (most common case!)
+      // Never destroy Angular's internal children — hide pure-marker elements and mount a sibling wrapper
       const leftoverText = rawText.replace(MARKER_RE, "").trim();
       if (!leftoverText) {
-        el.replaceChildren();
-        el.classList.add("wfg-host");
-        for (const item of foundSpecs) {
-          el.appendChild(createBlockIframe(item.spec.block, item.spec.params, false));
+        el.style.display = "none";
+      } else if (!el.dataset.wfgProseCleaned) {
+        // Hide only the marker text if mixed with prose by scrubbing text nodes safely
+        el.dataset.wfgProseCleaned = "1";
+        for (const child of Array.from(el.childNodes)) {
+          if (child.nodeType === Node.TEXT_NODE && child.nodeValue) {
+            child.nodeValue = child.nodeValue.replace(MARKER_RE, "").trim();
+          }
         }
-      } else {
-        // Mixed paragraph: keep the prose text and mount widgets cleanly right underneath
-        const cleanProse = rawText.replace(MARKER_RE, "").replace(/\s{2,}/g, " ").trim();
-        el.textContent = cleanProse;
-        const wrap = document.createElement("div");
-        wrap.className = "wfg-host";
-        for (const item of foundSpecs) {
-          wrap.appendChild(createBlockIframe(item.spec.block, item.spec.params, false));
-        }
-        el.insertAdjacentElement("afterend", wrap);
       }
+
+      const wrap = document.createElement("div");
+      wrap.className = "wfg-host";
+      wrap.style.cssText = "width:100%;margin:6px 0;";
+      for (const spec of foundSpecs) {
+        wrap.appendChild(createBlockIframe(spec.block, spec.params, false));
+      }
+      el.insertAdjacentElement("afterend", wrap);
     }
 
-    // 2) Fallback: also catch ```kite-ui / Code snippet blocks with bare block name
+    // 2) Fallback: ```kite-ui / Code snippet blocks with bare block name
     const codeNodes = document.querySelectorAll("code-block, pre");
     for (const node of codeNodes) {
-      if (node.dataset.wfgProcessed) continue;
       if (node.tagName === "PRE" && node.closest("code-block")) continue;
+      if (hasMountedSibling(node)) continue;
       const codeEl = node.querySelector("code") || node;
       const raw = (codeEl.textContent || "").trim();
       if (!raw || raw.length > 180) continue;
@@ -168,16 +175,20 @@
       const spec = parseBlockSpec(raw);
       if (!spec) continue;
 
-      node.dataset.wfgProcessed = "1";
+      node.style.display = "none";
       const wrap = document.createElement("div");
       wrap.className = "wfg-host";
+      wrap.style.cssText = "width:100%;margin:6px 0;";
       wrap.appendChild(createBlockIframe(spec.block, spec.params, false));
-      node.style.display = "none";
       node.insertAdjacentElement("afterend", wrap);
+    }
+
+    // Prune disconnected iframes from registry to keep memory tiny
+    for (const [id, frame] of iframeRegistry.entries()) {
+      if (!frame.isConnected) iframeRegistry.delete(id);
     }
   }
 
-  // Subtle floating bottom-right full Kite Studio drawer
   function mountFloatingDrawer() {
     if (document.getElementById("wfg-fab-root")) return;
     const root = document.createElement("div");
@@ -221,6 +232,9 @@
       if (iframe && typeof data.height === "number" && data.height > 40) {
         const clamped = Math.min(760, Math.max(84, Math.ceil(data.height) + 8));
         iframe.style.height = `${clamped}px`;
+        if (iframe.dataset.wfgSpecKey) {
+          heightMemory.set(iframe.dataset.wfgSpecKey, clamped);
+        }
       }
     }
 
@@ -242,15 +256,19 @@
   });
 
   let scanTimer = null;
-  const observer = new MutationObserver(() => {
+  const scheduleScan = () => {
     if (scanTimer) return;
     scanTimer = setTimeout(() => {
       scanTimer = null;
       requestAnimationFrame(scanForWidgets);
     }, 180);
-  });
+  };
 
+  const observer = new MutationObserver(scheduleScan);
   observer.observe(document.body, { childList: true, subtree: true, characterData: true });
+  // Also self-heal after scroll settles in case Gemini virtualizes offscreen messages
+  window.addEventListener("scroll", scheduleScan, { passive: true, capture: true });
+
   mountFloatingDrawer();
   scanForWidgets();
 })();
