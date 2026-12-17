@@ -632,6 +632,88 @@ export function KiteDocsClient() {
         ),
       },
       {
+        id: "gemini-chrome-ext",
+        group: "Integrations & Setup",
+        title: "Kite Studio Chrome Extension (Live UI on gemini.google.com)",
+        shortTitle: "Gemini Chrome Ext",
+        icon: <LayoutGrid className="w-3.5 h-3.5" />,
+        keywords: "chrome extension gemini web widget inline ui kite-ui iframe manifest v3 unpacked saved info",
+        summary:
+          "Consumer Gemini Pro doesn't natively mount SEP-1865 MCP App iframes yet — this lightweight Manifest V3 Chrome extension renders the full 6-tab interactive Kite Studio widget directly inline inside gemini.google.com chats and as a floating drawer.",
+        content: (
+          <div className="space-y-4">
+            <FeatureGrid
+              items={[
+                {
+                  title: "Inline Interactive Widgets",
+                  desc: "Automatically replaces ```kite-ui blocks (and mounts on @Kite open_kite_studio outputs) with a live, auto-resizing 6-tab Kite Studio iframe inside the Gemini chat bubble.",
+                },
+                {
+                  title: "Full Two-Way MCP Execution",
+                  desc: "Check off tasks, launch/control Focus Flights (JFK → LHR), run Smart Auto-Plan, drag What-If Final Exam sliders, flip Mistake Vault flashcards, and update your Brag Sheet — all synced directly to Kite.",
+                },
+                {
+                  title: "Floating 🪁 Kite Studio Drawer",
+                  desc: "Adds a subtle bottom-right toggle pill on gemini.google.com so you can open Kite Studio anytime mid-chat without typing @Kite.",
+                },
+                {
+                  title: "Zero CSP Conflicts",
+                  desc: "Hosted as an extension iframe (chrome-extension://.../studio.html) backed by a stateless MV3 service worker — never blocked by Gemini's page CSP.",
+                },
+              ]}
+            />
+            <StepList
+              steps={[
+                {
+                  title: "Load the extension in Chrome (10 seconds)",
+                  body: (
+                    <>
+                      Open <span className="font-mono text-white/90">chrome://extensions</span>, turn on{" "}
+                      <strong className="text-white">Developer mode</strong> (top-right), click{" "}
+                      <strong className="text-white">Load unpacked</strong>, and select the{" "}
+                      <span className="font-mono text-white/90">chrome-extension/</span> folder from your Kite repository.
+                    </>
+                  ),
+                },
+                {
+                  title: "Connect your Kite MCP URL",
+                  body: (
+                    <>
+                      Click the <strong className="text-white">Kite</strong> icon in your Chrome toolbar, paste your{" "}
+                      <span className="font-mono text-white/90">https://kite.sunayraval.com/api/mcp/kt_mcp_YOUR_KEY</span>{" "}
+                      URL (from Kite Settings → Sync &amp; Alerts → <strong className="text-white">Copy URL w/ Key</strong>), and click{" "}
+                      <strong className="text-white">Save &amp; Connect</strong>.
+                    </>
+                  ),
+                },
+                {
+                  title: "Add the Personal Instructions rule in Gemini",
+                  body: (
+                    <>
+                      Paste the prompt below into{" "}
+                      <strong className="text-white">gemini.google.com → Settings → Instructions for Gemini</strong> so Gemini automatically uses{" "}
+                      <span className="font-mono text-white/90">@Kite</span> and appends the{" "}
+                      <span className="font-mono text-white/90">kite-ui</span> trigger block with the right tab.
+                    </>
+                  ),
+                },
+              ]}
+            />
+            <CopySnippet
+              label="Paste into gemini.google.com → Settings → Instructions for Gemini"
+              code={`I have my Kite workspace connected via the Kite MCP app and the Kite Studio Chrome extension.
+
+1. Whenever I ask about my tasks, My Day schedule, Focus Flight, Canvas grades, exams, my flo study track, Mistake Vault, ProWrite essays, Brag Sheet, or my journey — or ask you to create, edit, complete, or schedule anything — use my connected Kite MCP tools automatically (check get_memory_and_skills before scheduling so you follow my personal rules).
+2. Whenever you show my Kite data or finish updating Kite, append this exact fenced code block at the very end of your response so my Chrome extension renders the live interactive Kite Studio widget inline (choose the best matching tab from: "overview", "my_day", "tasks", "academics", "flo", or "prowrite"):
+
+\`\`\`kite-ui
+{"tab": "overview"}
+\`\`\``}
+            />
+          </div>
+        ),
+      },
+      {
         id: "power-tips",
         group: "Power Tips",
         title: "How to Use Kite Properly (Best Workflows)",
@@ -661,10 +743,11 @@ export function KiteDocsClient() {
                   ),
                 },
                 {
-                  title: "On the Go: Talk to your Kite Gem on Gemini Mobile",
+                  title: "On the Go: Talk to @Kite in Gemini Web",
                   body: (
                     <>
-                      With <strong className="text-white">Gemini Web Live Sync</strong> enabled, ask your Kite Gem on your phone what's due tonight or tell it to add a task / shift your evening blocks — Kite executes it automatically in the background.
+                      With <strong className="text-white">Kite MCP</strong> connected in{" "}
+                      <span className="font-mono text-white/90">gemini.google.com</span> (and the Chrome extension installed on desktop), ask Gemini what&apos;s due tonight, run a What-If exam calculation, or auto-plan your evening — Kite executes it live and renders your interactive studio inline.
                     </>
                   ),
                 },
@@ -826,6 +909,7 @@ export function KiteDocsClient() {
               {[
                 { id: "getting-started", label: "Quick Start" },
                 { id: "kite-mcp", label: "Gemini Web MCP" },
+                { id: "gemini-chrome-ext", label: "Chrome Ext (Live UI)" },
                 { id: "my-flo", label: "my flo Study Studio" },
                 { id: "prowrite", label: "ProWrite" },
                 { id: "canvas-calendar", label: "Canvas LMS" },
