@@ -513,6 +513,7 @@ const INLINE_UI_META = {
     visibility: ["model", "app"],
   },
   "ui/resourceUri": KITE_STUDIO_RESOURCE_URI,
+  "openai/outputTemplate": KITE_STUDIO_RESOURCE_URI,
 };
 
 const STUDIO_ENTRYPOINT_META = {
@@ -521,6 +522,7 @@ const STUDIO_ENTRYPOINT_META = {
     visibility: ["model", "app"],
   },
   "ui/resourceUri": KITE_STUDIO_RESOURCE_URI,
+  "openai/outputTemplate": KITE_STUDIO_RESOURCE_URI,
   "com.google.antigravity/ui": {
     entrypoints: [
       { type: "aux_pane", title: "Kite Studio" },
@@ -2512,13 +2514,10 @@ async function handleSingleRpc(
             tools: { listChanged: false },
             resources: { listChanged: false },
             prompts: { listChanged: false },
-            extensions: {
-              "io.modelcontextprotocol/ui": {
-                mimeTypes: [KITE_STUDIO_MIME_TYPE],
-              },
-            },
           },
           serverInfo: SERVER_INFO,
+          instructions:
+            "Kite is the user's personal student & productivity workspace (tasks, My Day schedule, Focus Flight, Canvas grades/exams, my flo study studio, ProWrite essays & Brag Sheet, and my journey). Call open_kite_studio or get_kite_overview for an interactive dashboard, and check get_memory_and_skills before scheduling.",
         },
       },
     };
@@ -2814,11 +2813,26 @@ export async function POST(request: Request) {
     return jsonRpcError(null, -32700, "Parse error: invalid JSON body", 400);
   }
 
-  const incomingSessionId = request.headers.get("mcp-session-id");
-  const sessionId = incomingSessionId || crypto.randomUUID();
+  const accept = (request.headers.get("accept") || "").toLowerCase();
+  const wantsSseOnly =
+    accept.includes("text/event-stream") && !accept.includes("application/json");
   const responseHeaders: Record<string, string> = {
     ...CORS_HEADERS,
-    "Mcp-Session-Id": sessionId,
+  };
+
+  const respondPayload = (payload: unknown) => {
+    if (wantsSseOnly) {
+      const sseBody = `event: message\ndata: ${JSON.stringify(payload)}\n\n`;
+      return new NextResponse(sseBody, {
+        status: 200,
+        headers: {
+          ...responseHeaders,
+          "Content-Type": "text/event-stream; charset=utf-8",
+          "Cache-Control": "no-cache, no-transform",
+        },
+      });
+    }
+    return NextResponse.json(payload, { headers: responseHeaders });
   };
 
   if (Array.isArray(body)) {
@@ -2834,7 +2848,7 @@ export async function POST(request: Request) {
     if (results.length === 0) {
       return new NextResponse(null, { status: 202, headers: responseHeaders });
     }
-    return NextResponse.json(results, { headers: responseHeaders });
+    return respondPayload(results);
   }
 
   if (!body || typeof body !== "object") {
@@ -2845,5 +2859,5 @@ export async function POST(request: Request) {
   if (res.isNotification || res.payload === null) {
     return new NextResponse(null, { status: 202, headers: responseHeaders });
   }
-  return NextResponse.json(res.payload, { headers: responseHeaders });
+  return respondPayload(res.payload);
 }
