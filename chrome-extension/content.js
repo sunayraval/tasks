@@ -74,7 +74,7 @@
     iframe.dataset.wfgSpecKey = specKey;
     iframe.style.cssText = isDrawer
       ? "width:100%;height:100%;border:0;background:#080a0f;display:block;"
-      : `width:100%;height:${rememberedHeight}px;min-height:84px;max-height:760px;border:0;border-radius:16px;background:transparent;display:block;margin:8px 0;contain:layout style;`;
+      : `width:100%;max-width:100%;height:${rememberedHeight}px;min-height:84px;max-height:760px;border:0;border-radius:16px;background:transparent;display:block;margin:0;padding:0;box-sizing:border-box;contain:layout style;`;
     iframeRegistry.set(frameId, iframe);
     return iframe;
   }
@@ -136,10 +136,22 @@
       }
       if (foundSpecs.length === 0) continue;
 
-      // Never destroy Angular's internal children — hide pure-marker elements and mount a sibling wrapper
+      // Anchor on the parent <p> if this is an inline <span> inside a pure-marker paragraph
       const leftoverText = rawText.replace(MARKER_RE, "").trim();
+      let anchorEl = el;
+      if (
+        !leftoverText &&
+        el.tagName === "SPAN" &&
+        el.parentElement &&
+        el.parentElement.tagName === "P" &&
+        !getNormalizedText(el.parentElement).replace(MARKER_RE, "").trim()
+      ) {
+        anchorEl = el.parentElement;
+        if (hasMountedSibling(anchorEl)) continue;
+      }
+
       if (!leftoverText) {
-        el.style.display = "none";
+        anchorEl.style.display = "none";
       } else if (!el.dataset.wfgProseCleaned) {
         // Hide only the marker text if mixed with prose by scrubbing text nodes safely
         el.dataset.wfgProseCleaned = "1";
@@ -152,11 +164,11 @@
 
       const wrap = document.createElement("div");
       wrap.className = "wfg-host";
-      wrap.style.cssText = "width:100%;margin:6px 0;";
+      wrap.style.cssText = "display:block;width:100%;max-width:100%;margin:8px 0;padding:0;box-sizing:border-box;";
       for (const spec of foundSpecs) {
         wrap.appendChild(createBlockIframe(spec.block, spec.params, false));
       }
-      el.insertAdjacentElement("afterend", wrap);
+      anchorEl.insertAdjacentElement("afterend", wrap);
     }
 
     // 2) Fallback: ```kite-ui / Code snippet blocks with bare block name
