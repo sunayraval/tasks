@@ -100,6 +100,42 @@
     return MARKER_RE.test(str);
   }
 
+  function computeAlignedHostStyle(anchorEl) {
+    const parent = anchorEl.parentElement;
+    if (!parent) {
+      return "display:block;width:100%;max-width:760px;margin:10px auto;padding:0;box-sizing:border-box;";
+    }
+    const parentRect = parent.getBoundingClientRect();
+    // Measure anchorEl (if visible) or a visible sibling paragraph/heading in the same message
+    let refEl = anchorEl;
+    let refRect = refEl.getBoundingClientRect();
+    if (refRect.width < 120 || refRect.width >= parentRect.width - 4) {
+      const sib =
+        Array.from(parent.children).find(
+          (c) =>
+            c !== anchorEl &&
+            !c.classList.contains("wfg-host") &&
+            /^(P|H1|H2|H3|H4|UL|OL)$/.test(c.tagName) &&
+            c.getBoundingClientRect().width > 120
+        ) || null;
+      if (sib) {
+        refEl = sib;
+        refRect = sib.getBoundingClientRect();
+      }
+    }
+
+    if (refRect.width > 200 && refRect.width < parentRect.width - 12) {
+      const leftGap = Math.max(0, Math.round(refRect.left - parentRect.left));
+      const rightGap = Math.max(0, Math.round(parentRect.right - refRect.right));
+      const widthPx = Math.round(refRect.width);
+      if (Math.abs(leftGap - rightGap) <= 48) {
+        return `display:block;width:100%;max-width:${widthPx}px;margin:10px auto;padding:0;box-sizing:border-box;`;
+      }
+      return `display:block;width:100%;max-width:${widthPx}px;margin:10px 0 10px ${leftGap}px;padding:0;box-sizing:border-box;`;
+    }
+
+    return "display:block;width:100%;max-width:760px;margin:10px auto;padding:0;box-sizing:border-box;";
+  }
   function hasMountedSibling(el) {
     const next = el.nextElementSibling;
     return Boolean(next && next.classList.contains("wfg-host") && next.querySelector("iframe"));
@@ -150,6 +186,7 @@
         if (hasMountedSibling(anchorEl)) continue;
       }
 
+      const hostStyle = computeAlignedHostStyle(anchorEl);
       if (!leftoverText) {
         anchorEl.style.display = "none";
       } else if (!el.dataset.wfgProseCleaned) {
@@ -164,7 +201,7 @@
 
       const wrap = document.createElement("div");
       wrap.className = "wfg-host";
-      wrap.style.cssText = "display:block;width:100%;max-width:100%;margin:8px 0;padding:0;box-sizing:border-box;";
+      wrap.style.cssText = hostStyle;
       for (const spec of foundSpecs) {
         wrap.appendChild(createBlockIframe(spec.block, spec.params, false));
       }
