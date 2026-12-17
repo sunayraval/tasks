@@ -5,13 +5,16 @@ import {
   SupabaseClient,
 } from "@supabase/supabase-js";
 import {
+  ExamAutopilotItem,
   McpActivityEntry,
   MemoryNoteCategory,
   MyDayBlock,
   MyDaySchedule,
+  RecurringClassBlock,
   StudyMistakeItem,
   SubTask,
   TaskItem,
+  TaskPriority,
   WorkspaceConfig,
   computeJourneyProgress,
   computeSyllabusProgress,
@@ -21,6 +24,11 @@ import {
   getEffectiveDocumentText,
   makeProWriteId,
 } from "@/types/prowrite";
+import {
+  KITE_STUDIO_HTML,
+  KITE_STUDIO_MIME_TYPE,
+  KITE_STUDIO_RESOURCE_URI,
+} from "@/utils/kiteMcpAppHtml";
 import { isTaskDoneStatus } from "@/utils/myDayUtils";
 
 export const dynamic = "force-dynamic";
@@ -29,7 +37,7 @@ export const maxDuration = 30;
 const MCP_PROTOCOL_VERSION = "2025-03-26";
 const SERVER_INFO = {
   name: "kite-mcp",
-  version: "2.0.0",
+  version: "3.0.0",
 };
 
 const CORS_HEADERS: Record<string, string> = {
@@ -120,6 +128,14 @@ interface AuthenticatedKiteUser {
   config: Partial<WorkspaceConfig>;
   allowWrites: boolean;
 }
+
+type StudioViewTab =
+  | "overview"
+  | "my_day"
+  | "tasks"
+  | "academics"
+  | "flo"
+  | "prowrite";
 
 /**
  * STRICT SECURITY GATE:
@@ -272,6 +288,204 @@ async function recordMcpActivity(
   }
 }
 
+/**
+ * Builds the compact, <100 KB structured snapshot consumed by the SEP-1865
+ * interactive Kite Studio MCP App (`ui://kite/studio.html`).
+ */
+async function buildStudioSnapshot(
+  user: AuthenticatedKiteUser,
+  preloadedTasks?: TaskItem[]
+) {
+  const tasks = preloadedTasks ?? (await fetchUserTasks(user));
+  const cfg = user.config;
+  const today = getTodayYmd();
+
+  const openTasks = tasks.filter((t) => !isTaskDoneStatus(t));
+  const completedCount = tasks.length - openTasks.length;
+  const overdueCount = openTasks.filter(
+    (t) => Boolean(t.due_date && t.due_date < today)
+  ).length;
+  const urgentCount = openTasks.filter(
+    (t) => t.priority === "Urgent" || t.priority === "High"
+  ).length;
+
+  const blocks = cfg.myDaySchedule?.blocks || [];
+  const doneBlocks = blocks.filter((b) => Boolean(b.completed)).length;
+  const myDayDonePct =
+    blocks.length > 0 ? Math.round((doneBlocks / blocks.length) * 100) : 0;
+
+  const gradedCourses = (cfg.canvasApi?.courses || []).filter(
+    (c) => c.currentScore != null
+  );
+  const gpaAvgPct =
+    gradedCourses.length > 0
+      ? gradedCourses.reduce((sum, c) => sum + Number(c.currentScore || 0), 0) /
+        gradedCourses.length
+      : null;
+
+  const mistakes = cfg.studyMistakes || [];
+  const dueMistakesCount = mistakes.filter(
+    (m) => !m.nextReviewYmd || m.nextReviewYmd <= today
+  ).length;
+
+  const syl = cfg.studySession?.syllabus || null;
+  const floProg = syl ? computeSyllabusProgress(syl) : null;
+
+  const activeJ =
+    cfg.journeyState?.journeys?.find(
+      (j) => j.id === cfg.journeyState?.activeJourneyId
+    ) || cfg.journeyState?.journeys?.[0];
+  const jProg = activeJ ? computeJourneyProgress(activeJ) : 0;
+
+  const pwDocs = cfg.prowriteState?.documents || [];
+  const pm = cfg.prowriteState?.personalMemory;
+  const bragRaw = (pm?.condensedBank || pm?.rawBragSheet || "").trim();
+
+  const priorityOrder: Record<string, number> = {
+    Urgent: 0,
+    High: 1,
+    Medium: 2,
+    Low: 3,
+  };
+  const sortedTasks = [...tasks].sort((a, b) => {
+    const aDone = isTaskDoneStatus(a) ? 1 : 0;
+    const bDone = isTaskDoneStatus(b) ? 1 : 0;
+    if (aDone !== bDone) return aDone - bDone;
+    const pDiff = (priorityOrder[a.priority] ?? 4) - (priorityOrder[b.priority] ?? 4);
+    if (pDiff !== 0) return pDiff;
+    return (a.due_date || "9999-99-99").localeCompare(b.due_date || "9999-99-99");
+  });
+
+  return {
+    user: user.fullName || "Kite User",
+    today,
+    allowWrites: user.allowWrites,
+    tasks: sortedTasks.slice(0, 65).map((t) => ({
+      id: t.id,
+      title: t.title,
+      status: t.status,
+      priority: t.priority,
+      due_date: t.due_date,
+      estimated_minutes: t.estimated_minutes,
+      section: t.section_group,
+      course: t.canvas_course_code || null,
+      is_canvas: Boolean(t.is_canvas_assignment),
+      notes: (t.notes || "").slice(0, 400),
+      subtasks: (t.subtasks || []).slice(0, 15).map((s) => ({
+        id: s.id,
+        title: s.title,
+        completed: Boolean(s.completed),
+      })),
+    })),
+    myDay: {
+      date: cfg.myDaySchedule?.date || today,
+      blocks: blocks.map((b) => ({
+        id: b.id,
+        title: b.title || "Focus Block",
+        startTime: b.startTime,
+        endTime: b.endTime,
+        durationMinutes: b.durationMinutes,
+        notes: (b.notes || "").slice(0, 200),
+        completed: Boolean(b.completed),
+      })),
+    },
+    activeFlight: cfg.activeFlight || null,
+    academics: {
+      courses: (cfg.canvasApi?.courses || []).slice(0, 12).map((c) => ({
+        courseCode: c.courseCode || c.name || "Course",
+        name: c.name,
+        currentScore: c.currentScore ?? null,
+        currentGrade: c.currentGrade ?? null,
+      })),
+      exams: (cfg.customExams || [])
+        .filter((e) => e.examDateYmd >= today)
+        .sort((a, b) => a.examDateYmd.localeCompare(b.examDateYmd))
+        .slice(0, 12),
+      recurringClasses: (cfg.recurringClasses || []).slice(0, 15),
+    },
+    flo: {
+      title: syl?.title || null,
+      progressPct: floProg?.percentage ?? 0,
+      activeSubtopic: floProg?.activeSubtopic?.title || null,
+      modules: (syl?.modules || []).slice(0, 8).map((m) => ({
+        title: m.title,
+        subtopics: m.subtopics.map((s) => ({
+          title: s.title,
+          state: s.state,
+        })),
+      })),
+      notesheetPreview: (syl?.notesheetMd || "").slice(0, 600),
+      mistakes: mistakes.slice(0, 25).map((m) => ({
+        id: m.id,
+        topic: m.topic,
+        subtopic: m.subtopic,
+        question: m.question.slice(0, 360),
+        wrongAnswer: (m.wrongAnswer || "").slice(0, 180),
+        correctAnswer: m.correctAnswer.slice(0, 260),
+        explanation: (m.explanation || "").slice(0, 360),
+        intervalDays: m.intervalDays,
+        nextReviewYmd: m.nextReviewYmd,
+      })),
+    },
+    journey: activeJ
+      ? {
+          title: activeJ.title,
+          progressPct: typeof jProg === "number" ? jProg : jProg?.percentage ?? 0,
+          milestones: activeJ.milestones.slice(0, 10).map((m) => ({
+            id: m.id,
+            title: m.title,
+            timeframe: m.timeframe,
+            status: m.status,
+            checkpoints: (m.checkpoints || []).slice(0, 10),
+          })),
+        }
+      : null,
+    prowrite: {
+      hasBragSheet: Boolean(bragRaw),
+      bragPreview: bragRaw.slice(0, 450),
+      documents: pwDocs.slice(0, 10).map((d) => ({
+        id: d.id,
+        title: d.title,
+        stage: d.stage,
+        promptText: (d.promptText || "").slice(0, 220),
+        wordCount: computeProWriteWordCount(d),
+        targetWordCount: d.targetWordCount || null,
+        previewText: getEffectiveDocumentText(d).trim().slice(0, 800),
+      })),
+    },
+    stats: {
+      openCount: openTasks.length,
+      completedCount,
+      overdueCount,
+      urgentCount,
+      myDayDonePct,
+      gpaAvgPct,
+      dueMistakesCount,
+    },
+  };
+}
+
+async function mcpUiResult(
+  user: AuthenticatedKiteUser,
+  view: StudioViewTab,
+  modelPayload: unknown,
+  preloadedTasks?: TaskItem[]
+) {
+  const workspace = await buildStudioSnapshot(user, preloadedTasks);
+  const text =
+    typeof modelPayload === "string"
+      ? modelPayload
+      : JSON.stringify(modelPayload, null, 2);
+  return {
+    content: [{ type: "text", text }],
+    structuredContent: {
+      view,
+      workspace,
+      result: modelPayload,
+    },
+  };
+}
+
 const READ_ANNOTATIONS = {
   readOnlyHint: true,
   destructiveHint: false,
@@ -293,19 +507,68 @@ const DESTRUCTIVE_ANNOTATIONS = {
   openWorldHint: false,
 };
 
+const INLINE_UI_META = {
+  ui: {
+    resourceUri: KITE_STUDIO_RESOURCE_URI,
+    visibility: ["model", "app"],
+  },
+  "ui/resourceUri": KITE_STUDIO_RESOURCE_URI,
+};
+
+const STUDIO_ENTRYPOINT_META = {
+  ui: {
+    resourceUri: KITE_STUDIO_RESOURCE_URI,
+    visibility: ["model", "app"],
+  },
+  "ui/resourceUri": KITE_STUDIO_RESOURCE_URI,
+  "com.google.antigravity/ui": {
+    entrypoints: [
+      { type: "aux_pane", title: "Kite Studio" },
+      { type: "global", title: "Kite Studio" },
+    ],
+  },
+};
+
+const APP_CALLABLE_META = {
+  ui: {
+    visibility: ["model", "app"],
+  },
+};
+
 function buildToolCatalog(allowWrites: boolean) {
   const readTools = [
     {
-      name: "get_kite_overview",
+      name: "open_kite_studio",
+      title: "Open Kite Studio UI",
       description:
-        "Get a complete snapshot of the user's Kite workspace: open tasks, today's my day schedule, Focus Flight, Canvas grades, recurring classes, upcoming exams, active my journey milestone, my flo study track, active ProWrite essays, and memory/skills status.",
+        "Launch the interactive Kite Studio dashboard UI inline in chat (Overview, My Day timeline, Tasks board, Canvas Academics & What-If calculator, my flo Mistake Vault flashcards, ProWrite & Journeys).",
+      inputSchema: {
+        type: "object",
+        properties: {
+          tab: {
+            type: "string",
+            enum: ["overview", "my_day", "tasks", "academics", "flo", "prowrite"],
+            description: "Which tab to open initially (default 'overview')",
+          },
+        },
+      },
+      annotations: READ_ANNOTATIONS,
+      _meta: STUDIO_ENTRYPOINT_META,
+    },
+    {
+      name: "get_kite_overview",
+      title: "Kite Workspace Overview",
+      description:
+        "Get a complete snapshot and interactive dashboard of the user's Kite workspace: open tasks, today's My Day schedule, Focus Flight, Canvas grades, recurring classes, upcoming exams, active my journey milestone, my flo study track, active ProWrite essays, and memory/skills status.",
       inputSchema: { type: "object", properties: {} },
       annotations: READ_ANNOTATIONS,
+      _meta: INLINE_UI_META,
     },
     {
       name: "list_tasks",
+      title: "Kite Tasks",
       description:
-        "List tasks from Kite my tasks with optional filtering by status, priority, section, or search keyword.",
+        "List tasks from Kite my tasks with optional filtering by status, priority, section, or search keyword, rendered with an interactive task manager card.",
       inputSchema: {
         type: "object",
         properties: {
@@ -321,32 +584,74 @@ function buildToolCatalog(allowWrites: boolean) {
         },
       },
       annotations: READ_ANNOTATIONS,
+      _meta: INLINE_UI_META,
     },
     {
       name: "get_my_day",
+      title: "My Day Schedule & Focus Flight",
       description:
-        "Retrieve today's time-blocked my day schedule, completion progress, locked recurring classes, and active Focus Flight status.",
+        "Retrieve today's time-blocked My Day schedule, completion progress, locked recurring classes, and live Focus Flight status with an interactive timeline UI.",
       inputSchema: { type: "object", properties: {} },
       annotations: READ_ANNOTATIONS,
+      _meta: INLINE_UI_META,
     },
     {
       name: "get_academics",
+      title: "Canvas Grades & Exams",
       description:
-        "Retrieve live Canvas LMS grades, open Canvas assignments, upcoming tracked exams, and recurring class schedule.",
+        "Retrieve live Canvas LMS grades, open Canvas assignments, upcoming tracked exams, and recurring class schedule with an interactive What-If grade calculator UI.",
       inputSchema: { type: "object", properties: {} },
       annotations: READ_ANNOTATIONS,
+      _meta: INLINE_UI_META,
+    },
+    {
+      name: "calculate_grade_what_if",
+      title: "Final Exam What-If Calculator",
+      description:
+        "Calculate the exact final exam score needed to achieve a target course percentage (e.g. 90% or 93%) across one or all synced Canvas courses.",
+      inputSchema: {
+        type: "object",
+        properties: {
+          courseMatch: {
+            type: "string",
+            description: "Optional course code/name filter (omit to compute for all courses)",
+          },
+          targetGradePct: {
+            type: "number",
+            description: "Target overall course percentage (default 90)",
+          },
+          finalExamWeightPct: {
+            type: "number",
+            description: "Final exam weight as percentage of course grade (default 20)",
+          },
+        },
+      },
+      annotations: READ_ANNOTATIONS,
+      _meta: INLINE_UI_META,
+    },
+    {
+      name: "get_productivity_stats",
+      title: "Kite Productivity Intelligence",
+      description:
+        "Compute productivity analytics: completion rate, overdue task radar, priority breakdown, My Day block completion %, Canvas average, due Mistake Vault count, and 7-day completion velocity.",
+      inputSchema: { type: "object", properties: {} },
+      annotations: READ_ANNOTATIONS,
+      _meta: INLINE_UI_META,
     },
     {
       name: "get_my_journey",
+      title: "My Journey Roadmap",
       description:
         "Retrieve the user's my journey goals, milestones, checkpoints/subtasks, and overall progress.",
       inputSchema: { type: "object", properties: {} },
       annotations: READ_ANNOTATIONS,
+      _meta: INLINE_UI_META,
     },
     {
       name: "get_my_flo",
+      title: "My Flo Study Studio & Mistake Vault",
       description:
-        "Retrieve the user's active my flo study syllabus, mastery percentage, Mistake Vault due items, highlights, and notesheet Markdown.",
+        "Retrieve the user's active my flo study syllabus, mastery percentage, Mistake Vault due items, highlights, and notesheet Markdown with interactive flashcards.",
       inputSchema: {
         type: "object",
         properties: {
@@ -357,9 +662,11 @@ function buildToolCatalog(allowWrites: boolean) {
         },
       },
       annotations: READ_ANNOTATIONS,
+      _meta: INLINE_UI_META,
     },
     {
       name: "get_prowrite",
+      title: "ProWrite Writing Studio",
       description:
         "Retrieve saved ProWrite writings (essays, supplementals, drafts, prompts) and the user's Personal Brag Sheet / Coach Memory.",
       inputSchema: {
@@ -377,13 +684,16 @@ function buildToolCatalog(allowWrites: boolean) {
         },
       },
       annotations: READ_ANNOTATIONS,
+      _meta: INLINE_UI_META,
     },
     {
       name: "get_memory_and_skills",
+      title: "Memory Notes & skills.md",
       description:
-        "Retrieve the user's Kite Life Context memory notes and personal agent rules (skills.md). Always check this before building schedules or making personal recommendations so you follow their rules.",
+        "Retrieve the user's Kite Life Context memory notes and personal agent rules (skills.md). Always check this before building schedules or making personal recommendations.",
       inputSchema: { type: "object", properties: {} },
       annotations: READ_ANNOTATIONS,
+      _meta: APP_CALLABLE_META,
     },
   ];
 
@@ -391,6 +701,7 @@ function buildToolCatalog(allowWrites: boolean) {
     ? [
         {
           name: "create_task",
+          title: "Create Kite Task",
           description: "Create a new task in Kite my tasks.",
           inputSchema: {
             type: "object",
@@ -414,9 +725,11 @@ function buildToolCatalog(allowWrites: boolean) {
             },
           },
           annotations: WRITE_ANNOTATIONS,
+          _meta: APP_CALLABLE_META,
         },
         {
           name: "complete_task",
+          title: "Complete Kite Task",
           description: "Mark an open Kite task as Done by taskId or title match.",
           inputSchema: {
             type: "object",
@@ -426,9 +739,11 @@ function buildToolCatalog(allowWrites: boolean) {
             },
           },
           annotations: WRITE_ANNOTATIONS,
+          _meta: APP_CALLABLE_META,
         },
         {
           name: "update_task",
+          title: "Update Kite Task",
           description:
             "Update an existing Kite task's title, priority, status, due date, estimated minutes, section, or notes.",
           inputSchema: {
@@ -446,9 +761,11 @@ function buildToolCatalog(allowWrites: boolean) {
             },
           },
           annotations: WRITE_ANNOTATIONS,
+          _meta: APP_CALLABLE_META,
         },
         {
           name: "delete_task",
+          title: "Delete Kite Task",
           description: "Permanently delete a Kite task by taskId or title match.",
           inputSchema: {
             type: "object",
@@ -458,9 +775,38 @@ function buildToolCatalog(allowWrites: boolean) {
             },
           },
           annotations: DESTRUCTIVE_ANNOTATIONS,
+          _meta: APP_CALLABLE_META,
+        },
+        {
+          name: "batch_tasks",
+          title: "Batch Update Tasks",
+          description:
+            "Perform bulk operations on multiple Kite tasks in a single call: complete_many, reschedule_overdue_to_today, move_section, or set_priority.",
+          inputSchema: {
+            type: "object",
+            required: ["action"],
+            properties: {
+              action: {
+                type: "string",
+                enum: [
+                  "complete_many",
+                  "reschedule_overdue_to_today",
+                  "move_section",
+                  "set_priority",
+                ],
+              },
+              taskIds: { type: "array", items: { type: "string" } },
+              titleMatches: { type: "array", items: { type: "string" } },
+              section: { type: "string" },
+              priority: { type: "string", enum: ["Low", "Medium", "High", "Urgent"] },
+            },
+          },
+          annotations: WRITE_ANNOTATIONS,
+          _meta: APP_CALLABLE_META,
         },
         {
           name: "manage_subtasks",
+          title: "Manage Subtasks",
           description: "Add, toggle completion, or delete a subtask on a Kite task.",
           inputSchema: {
             type: "object",
@@ -473,9 +819,40 @@ function buildToolCatalog(allowWrites: boolean) {
             },
           },
           annotations: WRITE_ANNOTATIONS,
+          _meta: APP_CALLABLE_META,
+        },
+        {
+          name: "auto_plan_my_day",
+          title: "Smart Auto-Plan My Day",
+          description:
+            "Automatically build a balanced, time-blocked My Day schedule around today's locked recurring classes using overdue and highest-priority open tasks plus focus breaks.",
+          inputSchema: {
+            type: "object",
+            properties: {
+              startTime: {
+                type: "string",
+                description: "Optional 24h HH:mm start time (defaults to next 15-min slot or 09:00)",
+              },
+              endTime: {
+                type: "string",
+                description: "Optional 24h HH:mm end time (default 21:30)",
+              },
+              maxFocusMinutes: {
+                type: "number",
+                description: "Max minutes per focus block before a break (default 50)",
+              },
+              breakMinutes: {
+                type: "number",
+                description: "Break length between focus blocks (default 10)",
+              },
+            },
+          },
+          annotations: WRITE_ANNOTATIONS,
+          _meta: INLINE_UI_META,
         },
         {
           name: "schedule_my_day",
+          title: "Edit My Day Schedule",
           description:
             "Modify today's My Day time-blocked schedule: add a block, replace all blocks, shift blocks by +/- minutes, or mark a block complete.",
           inputSchema: {
@@ -515,9 +892,11 @@ function buildToolCatalog(allowWrites: boolean) {
             },
           },
           annotations: WRITE_ANNOTATIONS,
+          _meta: INLINE_UI_META,
         },
         {
           name: "start_focus_flight",
+          title: "Start Focus Flight",
           description:
             "Start a live Focus Flight Pomodoro session in Kite (mirrors to the macOS Flight Menu Bar & desktop widget).",
           inputSchema: {
@@ -531,11 +910,67 @@ function buildToolCatalog(allowWrites: boolean) {
             },
           },
           annotations: WRITE_ANNOTATIONS,
+          _meta: INLINE_UI_META,
+        },
+        {
+          name: "control_focus_flight",
+          title: "Control Active Focus Flight",
+          description: "Pause, resume, extend (+minutes), or land (complete) the active Focus Flight.",
+          inputSchema: {
+            type: "object",
+            required: ["action"],
+            properties: {
+              action: {
+                type: "string",
+                enum: ["pause", "resume", "extend", "land"],
+              },
+              extraMinutes: {
+                type: "number",
+                description: "Minutes to add when action is 'extend' (default 15)",
+              },
+            },
+          },
+          annotations: WRITE_ANNOTATIONS,
+          _meta: APP_CALLABLE_META,
+        },
+        {
+          name: "manage_exams_and_classes",
+          title: "Manage Tracked Exams & Classes",
+          description: "Add or remove tracked upcoming exams or locked recurring weekly class blocks.",
+          inputSchema: {
+            type: "object",
+            required: ["action"],
+            properties: {
+              action: {
+                type: "string",
+                enum: [
+                  "add_exam",
+                  "remove_exam",
+                  "add_recurring_class",
+                  "remove_recurring_class",
+                ],
+              },
+              title: { type: "string" },
+              courseCode: { type: "string" },
+              examDateYmd: { type: "string", description: "YYYY-MM-DD for add_exam" },
+              targetGrade: { type: "number" },
+              days: {
+                type: "array",
+                items: { type: "number" },
+                description: "Days of week 0=Sun..6=Sat for add_recurring_class",
+              },
+              startTime: { type: "string", description: "24h HH:mm" },
+              endTime: { type: "string", description: "24h HH:mm" },
+            },
+          },
+          annotations: WRITE_ANNOTATIONS,
+          _meta: APP_CALLABLE_META,
         },
         {
           name: "manage_journey",
+          title: "Manage Journey Milestones",
           description:
-            "Add a milestone, toggle/complete a milestone, or add/toggle a checkpoint inside the active my journey roadmap.",
+            "Add a milestone, complete a milestone, or add/toggle a checkpoint inside a my journey roadmap.",
           inputSchema: {
             type: "object",
             required: ["action"],
@@ -551,9 +986,11 @@ function buildToolCatalog(allowWrites: boolean) {
             },
           },
           annotations: WRITE_ANNOTATIONS,
+          _meta: APP_CALLABLE_META,
         },
         {
           name: "save_prowrite_update",
+          title: "Update ProWrite & Brag Sheet",
           description:
             "Save updates to ProWrite: add an Idea Card to a writing project, update a section draft, or append an experience to the Personal Brag Sheet.",
           inputSchema: {
@@ -574,9 +1011,11 @@ function buildToolCatalog(allowWrites: boolean) {
             },
           },
           annotations: WRITE_ANNOTATIONS,
+          _meta: APP_CALLABLE_META,
         },
         {
           name: "append_study_notes",
+          title: "Append my flo Study Notes",
           description: "Append Markdown notes or bullet points to the user's active my flo study notesheet.",
           inputSchema: {
             type: "object",
@@ -586,9 +1025,11 @@ function buildToolCatalog(allowWrites: boolean) {
             },
           },
           annotations: WRITE_ANNOTATIONS,
+          _meta: APP_CALLABLE_META,
         },
         {
           name: "log_mistake",
+          title: "Log Mistake Vault Item",
           description: "Add a missed question or concept to the user's my flo Mistake Vault for spaced repetition review.",
           inputSchema: {
             type: "object",
@@ -603,9 +1044,27 @@ function buildToolCatalog(allowWrites: boolean) {
             },
           },
           annotations: WRITE_ANNOTATIONS,
+          _meta: APP_CALLABLE_META,
+        },
+        {
+          name: "review_mistake_vault",
+          title: "Review Spaced-Repetition Flashcard",
+          description:
+            "Grade a Mistake Vault flashcard ('again' resets to 1d, 'good' doubles interval up to 30d, 'easy' triples up to 45d).",
+          inputSchema: {
+            type: "object",
+            required: ["mistakeId", "rating"],
+            properties: {
+              mistakeId: { type: "string" },
+              rating: { type: "string", enum: ["again", "good", "easy"] },
+            },
+          },
+          annotations: WRITE_ANNOTATIONS,
+          _meta: APP_CALLABLE_META,
         },
         {
           name: "save_memory_note",
+          title: "Save Memory Note or skills.md Rule",
           description:
             "Save a persistent Life Context memory note or append a rule to the user's personal skills.md in Kite.",
           inputSchema: {
@@ -625,6 +1084,7 @@ function buildToolCatalog(allowWrites: boolean) {
             },
           },
           annotations: WRITE_ANNOTATIONS,
+          _meta: APP_CALLABLE_META,
         },
       ]
     : [];
@@ -635,28 +1095,28 @@ function buildToolCatalog(allowWrites: boolean) {
 const MCP_PROMPTS = [
   {
     name: "morning_brief",
-    description: "Get a crisp morning briefing of today's My Day schedule, urgent tasks, Canvas grades, and upcoming exams.",
+    description: "Interactive Kite Studio morning briefing: today's My Day blocks, urgent tasks, Canvas grades, and first Focus Flight.",
     arguments: [],
   },
   {
     name: "plan_my_day",
-    description: "Build an optimal time-blocked My Day schedule around locked classes, deadlines, and your personal skills.md rules.",
+    description: "Auto-build an optimal time-blocked My Day schedule around locked classes, deadlines, and skills.md rules.",
     arguments: [
       {
         name: "start_time",
-        description: "Optional start time (e.g. '3:00 PM')",
+        description: "Optional 24h or 12h start time (e.g. '15:00')",
         required: false,
       },
     ],
   },
   {
     name: "exam_triage",
-    description: "Analyze upcoming exams, Canvas grades, and Mistake Vault due items to create a prioritized study plan.",
+    description: "Analyze upcoming exams, What-If final exam targets, Canvas grades, and Mistake Vault due flashcards.",
     arguments: [],
   },
   {
     name: "essay_coach",
-    description: "Pull your active ProWrite essay and Personal Brag Sheet to coach your next draft or outline.",
+    description: "Open ProWrite Studio with your active essay and Personal Brag Sheet for concrete coaching and edits.",
     arguments: [
       {
         name: "essay_title",
@@ -674,7 +1134,33 @@ async function executeTool(
 ) {
   const cfg = user.config;
 
-  // --- READ TOOLS ---
+  // --- READ + INTERACTIVE STUDIO TOOLS ---
+
+  if (name === "open_kite_studio") {
+    const rawTab = String(args.tab || "overview") as StudioViewTab;
+    const validTabs: StudioViewTab[] = [
+      "overview",
+      "my_day",
+      "tasks",
+      "academics",
+      "flo",
+      "prowrite",
+    ];
+    const view: StudioViewTab = validTabs.includes(rawTab) ? rawTab : "overview";
+    const tasks = await fetchUserTasks(user);
+    await recordMcpActivity(user, name, `Opened Kite Studio (${view})`, true);
+    return mcpUiResult(
+      user,
+      view,
+      {
+        studioOpened: true,
+        activeTab: view,
+        openTasks: tasks.filter((t) => !isTaskDoneStatus(t)).length,
+        myDayBlocks: (cfg.myDaySchedule?.blocks || []).length,
+      },
+      tasks
+    );
+  }
 
   if (name === "get_kite_overview") {
     const tasks = await fetchUserTasks(user);
@@ -690,7 +1176,7 @@ async function executeTool(
     const pwDocs = cfg.prowriteState?.documents || [];
 
     await recordMcpActivity(user, name, `Returned overview (${openTasks.length} open tasks)`, true);
-    return mcpText({
+    const modelPayload = {
       user: user.fullName || "Kite User",
       today: getTodayYmd(),
       tasks: {
@@ -764,7 +1250,8 @@ async function executeTool(
         memoryNotesCount: (cfg.memoryNotes || []).length,
         hasPersonalSkillsMd: Boolean(cfg.personalSkillsMd?.trim()),
       },
-    });
+    };
+    return mcpUiResult(user, "overview", modelPayload, tasks);
   }
 
   if (name === "list_tasks") {
@@ -808,12 +1295,12 @@ async function executeTool(
       }));
 
     await recordMcpActivity(user, name, `Listed ${filtered.length} tasks (${status})`, true);
-    return mcpText({ count: filtered.length, tasks: filtered });
+    return mcpUiResult(user, "tasks", { count: filtered.length, tasks: filtered }, tasks);
   }
 
   if (name === "get_my_day") {
     await recordMcpActivity(user, name, "Fetched My Day schedule & Flight status", true);
-    return mcpText({
+    return mcpUiResult(user, "my_day", {
       today: getTodayYmd(),
       schedule: cfg.myDaySchedule || null,
       activeFlight: cfg.activeFlight || null,
@@ -834,26 +1321,120 @@ async function executeTool(
         priority: t.priority,
       }));
     await recordMcpActivity(user, name, "Fetched Canvas grades, exams & classes", true);
-    return mcpText({
-      today: getTodayYmd(),
-      courses: (cfg.canvasApi?.courses || []).map((c) => ({
-        courseCode: c.courseCode,
-        name: c.name,
-        currentScore: c.currentScore,
-        currentGrade: c.currentGrade,
-      })),
-      openCanvasAssignments: canvasTasks,
-      upcomingExams: (cfg.customExams || []).filter(
-        (e) => e.examDateYmd >= getTodayYmd()
-      ),
-      recurringClasses: cfg.recurringClasses || [],
+    return mcpUiResult(
+      user,
+      "academics",
+      {
+        today: getTodayYmd(),
+        courses: (cfg.canvasApi?.courses || []).map((c) => ({
+          courseCode: c.courseCode,
+          name: c.name,
+          currentScore: c.currentScore,
+          currentGrade: c.currentGrade,
+        })),
+        openCanvasAssignments: canvasTasks,
+        upcomingExams: (cfg.customExams || []).filter(
+          (e) => e.examDateYmd >= getTodayYmd()
+        ),
+        recurringClasses: cfg.recurringClasses || [],
+      },
+      tasks
+    );
+  }
+
+  if (name === "calculate_grade_what_if") {
+    const targetPct = Number(args.targetGradePct) || 90;
+    const weightPct = Math.min(95, Math.max(1, Number(args.finalExamWeightPct) || 20));
+    const match = String(args.courseMatch || "").trim().toLowerCase();
+    const w = weightPct / 100;
+
+    const courses = (cfg.canvasApi?.courses || []).filter(
+      (c) =>
+        c.currentScore != null &&
+        (!match ||
+          (c.courseCode || "").toLowerCase().includes(match) ||
+          (c.name || "").toLowerCase().includes(match))
+    );
+
+    const calculations = courses.map((c) => {
+      const current = Number(c.currentScore || 0);
+      const requiredOnFinal = Number(
+        ((targetPct - current * (1 - w)) / w).toFixed(1)
+      );
+      return {
+        course: c.courseCode || c.name,
+        currentScorePct: current,
+        targetGradePct: targetPct,
+        finalExamWeightPct: weightPct,
+        requiredFinalExamPct: requiredOnFinal,
+        feasibility:
+          requiredOnFinal <= 0
+            ? "already_clinched"
+            : requiredOnFinal <= 100
+            ? "achievable"
+            : "requires_extra_credit",
+      };
     });
+
+    await recordMcpActivity(user, name, `Computed What-If (${targetPct}% target)`, true);
+    return mcpUiResult(user, "academics", {
+      targetGradePct: targetPct,
+      finalExamWeightPct: weightPct,
+      calculations,
+    });
+  }
+
+  if (name === "get_productivity_stats") {
+    const tasks = await fetchUserTasks(user);
+    const today = getTodayYmd();
+    const sevenDaysAgoIso = new Date(Date.now() - 7 * 86400000).toISOString();
+    const open = tasks.filter((t) => !isTaskDoneStatus(t));
+    const done = tasks.filter((t) => isTaskDoneStatus(t));
+    const doneLast7d = done.filter(
+      (t) => (t.completed_at || t.updated_at || "") >= sevenDaysAgoIso
+    );
+    const overdue = open.filter((t) => Boolean(t.due_date && t.due_date < today));
+    const byPriority = {
+      Urgent: open.filter((t) => t.priority === "Urgent").length,
+      High: open.filter((t) => t.priority === "High").length,
+      Medium: open.filter((t) => t.priority === "Medium").length,
+      Low: open.filter((t) => t.priority === "Low").length,
+    };
+
+    await recordMcpActivity(user, name, "Computed 7-day productivity stats", true);
+    return mcpUiResult(
+      user,
+      "overview",
+      {
+        today,
+        totalTasks: tasks.length,
+        openCount: open.length,
+        completedCount: done.length,
+        completionRatePct:
+          tasks.length > 0 ? Math.round((done.length / tasks.length) * 100) : 0,
+        completedLast7Days: doneLast7d.length,
+        overdueCount: overdue.length,
+        overdueTasks: overdue.slice(0, 10).map((t) => ({
+          id: t.id,
+          title: t.title,
+          due_date: t.due_date,
+          priority: t.priority,
+        })),
+        openByPriority: byPriority,
+        totalEstimatedOpenHours: Number(
+          (
+            open.reduce((s, t) => s + (Number(t.estimated_minutes) || 30), 0) / 60
+          ).toFixed(1)
+        ),
+      },
+      tasks
+    );
   }
 
   if (name === "get_my_journey") {
     const journeys = cfg.journeyState?.journeys || [];
     await recordMcpActivity(user, name, `Fetched ${journeys.length} journeys`, true);
-    return mcpText({
+    return mcpUiResult(user, "prowrite", {
       activeJourneyId: cfg.journeyState?.activeJourneyId || null,
       journeys: journeys.map((j) => ({
         id: j.id,
@@ -868,7 +1449,7 @@ async function executeTool(
     const syl = cfg.studySession?.syllabus || null;
     const includeNotesheet = args.includeNotesheet !== false;
     await recordMcpActivity(user, name, "Fetched my flo study track & Mistake Vault", true);
-    return mcpText({
+    return mcpUiResult(user, "flo", {
       activeSyllabus: syl
         ? {
             id: syl.id,
@@ -910,7 +1491,7 @@ async function executeTool(
       matchedDoc ? `Fetched essay "${matchedDoc.title}"` : `Listed ${docs.length} ProWrite docs`,
       true
     );
-    return mcpText({
+    return mcpUiResult(user, "prowrite", {
       ...(includeBrag && pw?.personalMemory
         ? {
             personalMemory: {
@@ -972,7 +1553,7 @@ async function executeTool(
       return {
         isError: true,
         ...mcpText(
-          "Write access is disabled. Enable 'Allow MCP Write Tools' in Kite Settings → Sync & Alerts."
+          "Write access is disabled. Enable 'Allow Full Two-Way MCP Write Tools' in Kite Settings → Sync & Alerts."
         ),
       };
     }
@@ -1020,7 +1601,7 @@ async function executeTool(
       return { isError: true, ...mcpText(`Failed to create task: ${error.message}`) };
     }
     await recordMcpActivity(user, name, `Created "${title}"`, true);
-    return mcpText({ created: data });
+    return mcpUiResult(user, "tasks", { created: data });
   }
 
   if (name === "complete_task") {
@@ -1046,7 +1627,7 @@ async function executeTool(
 
     if (error) return { isError: true, ...mcpText(`Failed to complete task: ${error.message}`) };
     await recordMcpActivity(user, name, `Completed "${target.title}"`, true);
-    return mcpText({ completed: { id: target.id, title: target.title } });
+    return mcpUiResult(user, "tasks", { completed: { id: target.id, title: target.title } });
   }
 
   if (name === "update_task") {
@@ -1066,7 +1647,10 @@ async function executeTool(
     const patch: Record<string, unknown> = { updated_at: new Date().toISOString() };
     if (typeof args.title === "string" && args.title.trim()) patch.title = args.title.trim();
     if (typeof args.priority === "string") patch.priority = args.priority;
-    if (typeof args.status === "string") patch.status = args.status;
+    if (typeof args.status === "string") {
+      patch.status = args.status;
+      if (args.status.toLowerCase() !== "done") patch.completed_at = null;
+    }
     if (typeof args.dueDate === "string") patch.due_date = args.dueDate.trim() || null;
     if (typeof args.estimatedMinutes === "number") patch.estimated_minutes = args.estimatedMinutes;
     if (typeof args.section === "string") patch.section_group = args.section;
@@ -1080,7 +1664,9 @@ async function executeTool(
 
     if (error) return { isError: true, ...mcpText(`Failed to update task: ${error.message}`) };
     await recordMcpActivity(user, name, `Updated "${target.title}"`, true);
-    return mcpText({ updated: { id: target.id, title: patch.title || target.title, patch } });
+    return mcpUiResult(user, "tasks", {
+      updated: { id: target.id, title: patch.title || target.title, patch },
+    });
   }
 
   if (name === "delete_task") {
@@ -1105,7 +1691,66 @@ async function executeTool(
 
     if (error) return { isError: true, ...mcpText(`Failed to delete task: ${error.message}`) };
     await recordMcpActivity(user, name, `Deleted "${target.title}"`, true);
-    return mcpText({ deleted: { id: target.id, title: target.title } });
+    return mcpUiResult(user, "tasks", { deleted: { id: target.id, title: target.title } });
+  }
+
+  if (name === "batch_tasks") {
+    const blocked = await requireWrites();
+    if (blocked) return blocked;
+
+    const tasks = await fetchUserTasks(user);
+    const action = String(args.action || "");
+    const today = getTodayYmd();
+    const nowIso = new Date().toISOString();
+    const ids = Array.isArray(args.taskIds) ? args.taskIds.map(String) : [];
+    const matches = Array.isArray(args.titleMatches)
+      ? args.titleMatches.map((s) => String(s).toLowerCase())
+      : [];
+
+    let targets: TaskItem[] = [];
+    if (action === "reschedule_overdue_to_today") {
+      targets = tasks.filter(
+        (t) => !isTaskDoneStatus(t) && Boolean(t.due_date && t.due_date < today)
+      );
+      for (const t of targets) {
+        await user.client
+          .from("tasks")
+          .update({ due_date: today, section_group: "today", updated_at: nowIso })
+          .eq("id", t.id)
+          .eq("user_id", user.userId);
+      }
+    } else {
+      targets = tasks.filter(
+        (t) =>
+          ids.includes(t.id) ||
+          matches.some((m) => m && t.title.toLowerCase().includes(m))
+      );
+      for (const t of targets) {
+        const patch: Record<string, unknown> = { updated_at: nowIso };
+        if (action === "complete_many") {
+          patch.status = "Done";
+          patch.completed_at = nowIso;
+        } else if (action === "move_section" && typeof args.section === "string") {
+          patch.section_group = args.section;
+        } else if (action === "set_priority" && typeof args.priority === "string") {
+          patch.priority = args.priority as TaskPriority;
+        }
+        await user.client
+          .from("tasks")
+          .update(patch)
+          .eq("id", t.id)
+          .eq("user_id", user.userId);
+      }
+    }
+
+    const summary = `Batch ${action} applied to ${targets.length} tasks`;
+    await recordMcpActivity(user, name, summary, true);
+    return mcpUiResult(user, "tasks", {
+      ok: true,
+      action,
+      affectedCount: targets.length,
+      affectedTitles: targets.map((t) => t.title),
+    });
   }
 
   if (name === "manage_subtasks") {
@@ -1155,7 +1800,124 @@ async function executeTool(
 
     if (error) return { isError: true, ...mcpText(`Failed to update subtasks: ${error.message}`) };
     await recordMcpActivity(user, name, `${action} subtask "${subTitle}" on "${target.title}"`, true);
-    return mcpText({ taskId: target.id, subtasks: nextSubs });
+    return mcpUiResult(user, "tasks", { taskId: target.id, subtasks: nextSubs });
+  }
+
+  if (name === "auto_plan_my_day") {
+    const blocked = await requireWrites();
+    if (blocked) return blocked;
+
+    const tasks = await fetchUserTasks(user);
+    const today = getTodayYmd();
+    const dow = new Date().getDay();
+    const now = new Date();
+    const defaultStartMin = Math.max(
+      9 * 60,
+      Math.ceil((now.getHours() * 60 + now.getMinutes()) / 15) * 15
+    );
+    const startMin =
+      typeof args.startTime === "string" && args.startTime.includes(":")
+        ? parseMinutes(args.startTime)
+        : Math.min(defaultStartMin, 20 * 60);
+    const endMin =
+      typeof args.endTime === "string" && args.endTime.includes(":")
+        ? parseMinutes(args.endTime)
+        : 21 * 60 + 30;
+    const maxFocus = Math.min(120, Math.max(25, Number(args.maxFocusMinutes) || 50));
+    const breakMins = Math.min(30, Math.max(5, Number(args.breakMinutes) || 10));
+
+    // Locked recurring classes today
+    const lockedBlocks: MyDayBlock[] = (cfg.recurringClasses || [])
+      .filter((c) => Array.isArray(c.days) && c.days.includes(dow))
+      .map((c, idx) => ({
+        id: `mdb-cls-${idx}-${Date.now().toString(36)}`,
+        taskId: null,
+        title: `🎓 ${c.title}`,
+        startTime: c.startTime,
+        endTime: c.endTime,
+        durationMinutes: calcDurationMinutes(c.startTime, c.endTime),
+        notes: c.location ? `Locked class · ${c.location}` : "Locked class",
+        completed: parseMinutes(c.endTime) <= startMin,
+        isCalendarEvent: true,
+      }))
+      .sort((a, b) => parseMinutes(a.startTime) - parseMinutes(b.startTime));
+
+    const priorityScore: Record<string, number> = {
+      Urgent: 0,
+      High: 1,
+      Medium: 2,
+      Low: 3,
+    };
+    const candidates = tasks
+      .filter((t) => !isTaskDoneStatus(t))
+      .sort((a, b) => {
+        const aOver = a.due_date && a.due_date <= today ? 0 : 1;
+        const bOver = b.due_date && b.due_date <= today ? 0 : 1;
+        if (aOver !== bOver) return aOver - bOver;
+        const pDiff =
+          (priorityScore[a.priority] ?? 4) - (priorityScore[b.priority] ?? 4);
+        if (pDiff !== 0) return pDiff;
+        return (a.due_date || "9999-99-99").localeCompare(
+          b.due_date || "9999-99-99"
+        );
+      })
+      .slice(0, 10);
+
+    const planned: MyDayBlock[] = [...lockedBlocks];
+    let cursor = startMin;
+    let taskIdx = 0;
+
+    const overlapsLocked = (s: number, e: number) =>
+      lockedBlocks.find((lb) => {
+        const ls = parseMinutes(lb.startTime);
+        const le = parseMinutes(lb.endTime);
+        return s < le && e > ls;
+      });
+
+    while (cursor + 25 <= endMin && taskIdx < candidates.length) {
+      const t = candidates[taskIdx];
+      const dur = Math.min(
+        maxFocus,
+        Math.max(25, Number(t.estimated_minutes) || 45)
+      );
+      const conflict = overlapsLocked(cursor, cursor + dur);
+      if (conflict) {
+        cursor = parseMinutes(conflict.endTime) + breakMins;
+        continue;
+      }
+      planned.push({
+        id: `mdb-${Date.now().toString(36)}-${taskIdx}`,
+        taskId: t.id,
+        title: t.title,
+        startTime: formatMinutes(cursor),
+        endTime: formatMinutes(cursor + dur),
+        durationMinutes: dur,
+        priority: t.priority,
+        notes: t.due_date ? `Due ${t.due_date}` : "",
+        completed: false,
+      });
+      cursor += dur + breakMins;
+      taskIdx += 1;
+    }
+
+    planned.sort((a, b) => parseMinutes(a.startTime) - parseMinutes(b.startTime));
+    const nextSchedule: MyDaySchedule = {
+      date: today,
+      dayStartTime: formatMinutes(startMin),
+      dayEndTime: formatMinutes(endMin),
+      blocks: planned,
+      aiSummary: `Auto-planned ${planned.length} blocks around locked classes.`,
+      updatedAt: new Date().toISOString(),
+    };
+
+    await saveUserConfig(user, { ...cfg, myDaySchedule: nextSchedule });
+    await recordMcpActivity(user, name, `Auto-planned ${planned.length} blocks`, true);
+    return mcpUiResult(
+      user,
+      "my_day",
+      { ok: true, blockCount: planned.length, schedule: nextSchedule },
+      tasks
+    );
   }
 
   if (name === "schedule_my_day") {
@@ -1224,9 +1986,11 @@ async function executeTool(
     } else if (action === "complete_block") {
       const needle = String(args.title || "").trim().toLowerCase();
       nextBlocks = nextBlocks.map((b) =>
-        b.title.toLowerCase().includes(needle) ? { ...b, completed: true } : b
+        b.title.toLowerCase().includes(needle)
+          ? { ...b, completed: !b.completed }
+          : b
       );
-      summary = `Marked block matching "${args.title}" complete`;
+      summary = `Toggled block matching "${args.title}"`;
     } else {
       return { isError: true, ...mcpText(`Unsupported schedule_my_day action: ${action}`) };
     }
@@ -1239,7 +2003,7 @@ async function executeTool(
     };
     await saveUserConfig(user, { ...cfg, myDaySchedule: nextSchedule });
     await recordMcpActivity(user, name, summary, true);
-    return mcpText({ ok: true, summary, schedule: nextSchedule });
+    return mcpUiResult(user, "my_day", { ok: true, summary, schedule: nextSchedule });
   }
 
   if (name === "start_focus_flight") {
@@ -1268,7 +2032,97 @@ async function executeTool(
 
     await saveUserConfig(user, { ...cfg, activeFlight: flight });
     await recordMcpActivity(user, name, `Started ${mins}m flight ${originCode}→${destCode}: ${objective}`, true);
-    return mcpText({ ok: true, activeFlight: flight });
+    return mcpUiResult(user, "my_day", { ok: true, activeFlight: flight });
+  }
+
+  if (name === "control_focus_flight") {
+    const blocked = await requireWrites();
+    if (blocked) return blocked;
+
+    const cur = cfg.activeFlight;
+    if (!cur) return { isError: true, ...mcpText("No active Focus Flight to control.") };
+
+    const action = String(args.action || "");
+    const nowMs = Date.now();
+    let nextFlight = { ...cur, updatedAt: new Date(nowMs).toISOString() };
+
+    if (action === "pause" && !cur.isPaused) {
+      nextFlight.isPaused = true;
+      nextFlight.pausedRemainingMs = Math.max(0, cur.deadlineMs - nowMs);
+    } else if (action === "resume" && cur.isPaused) {
+      nextFlight.isPaused = false;
+      nextFlight.deadlineMs = nowMs + Math.max(0, cur.pausedRemainingMs);
+      nextFlight.pausedRemainingMs = 0;
+    } else if (action === "extend") {
+      const extraSec = Math.max(1, Number(args.extraMinutes) || 15) * 60;
+      nextFlight.totalSeconds += extraSec;
+      if (nextFlight.isPaused) {
+        nextFlight.pausedRemainingMs += extraSec * 1000;
+      } else {
+        nextFlight.deadlineMs += extraSec * 1000;
+      }
+    } else if (action === "land") {
+      nextFlight.phase = "landed";
+      nextFlight.isPaused = false;
+      nextFlight.pausedRemainingMs = 0;
+      nextFlight.deadlineMs = nowMs;
+    } else {
+      return { isError: true, ...mcpText(`Invalid flight action: ${action}`) };
+    }
+
+    await saveUserConfig(user, { ...cfg, activeFlight: nextFlight });
+    await recordMcpActivity(user, name, `Flight ${action}: ${cur.objective}`, true);
+    return mcpUiResult(user, "my_day", { ok: true, action, activeFlight: nextFlight });
+  }
+
+  if (name === "manage_exams_and_classes") {
+    const blocked = await requireWrites();
+    if (blocked) return blocked;
+
+    const action = String(args.action || "");
+    const title = String(args.title || "").trim();
+    let exams: ExamAutopilotItem[] = [...(cfg.customExams || [])];
+    let classes: RecurringClassBlock[] = [...(cfg.recurringClasses || [])];
+
+    if (action === "add_exam") {
+      if (!title) return { isError: true, ...mcpText("Exam title is required.") };
+      exams.push({
+        id: `ex-${Date.now().toString(36)}`,
+        title,
+        courseCode: typeof args.courseCode === "string" ? args.courseCode : undefined,
+        examDateYmd: String(args.examDateYmd || getTodayYmd()),
+        targetGrade: typeof args.targetGrade === "number" ? args.targetGrade : undefined,
+      });
+    } else if (action === "remove_exam") {
+      exams = exams.filter((e) => !e.title.toLowerCase().includes(title.toLowerCase()));
+    } else if (action === "add_recurring_class") {
+      if (!title) return { isError: true, ...mcpText("Class title is required.") };
+      classes.push({
+        id: `cls-${Date.now().toString(36)}`,
+        title,
+        courseCode: typeof args.courseCode === "string" ? args.courseCode : undefined,
+        days: Array.isArray(args.days) ? args.days.map(Number) : [1, 3, 5],
+        startTime: String(args.startTime || "09:00"),
+        endTime: String(args.endTime || "10:00"),
+      });
+    } else if (action === "remove_recurring_class") {
+      classes = classes.filter((c) => !c.title.toLowerCase().includes(title.toLowerCase()));
+    } else {
+      return { isError: true, ...mcpText(`Unknown action: ${action}`) };
+    }
+
+    await saveUserConfig(user, {
+      ...cfg,
+      customExams: exams,
+      recurringClasses: classes,
+    });
+    await recordMcpActivity(user, name, `${action}: ${title}`, true);
+    return mcpUiResult(user, "academics", {
+      ok: true,
+      action,
+      upcomingExamsCount: exams.length,
+      recurringClassesCount: classes.length,
+    });
   }
 
   if (name === "manage_journey") {
@@ -1308,7 +2162,11 @@ async function executeTool(
       } else if (action === "complete_milestone" && mTitle) {
         milestones = milestones.map((m) =>
           m.title.toLowerCase().includes(mTitle.toLowerCase())
-            ? { ...m, status: "completed", completedAt: nowIso }
+            ? {
+                ...m,
+                status: m.status === "completed" ? "in_progress" : "completed",
+                completedAt: m.status === "completed" ? null : nowIso,
+              }
             : m
         );
       } else if (action === "add_checkpoint" && mTitle && cpTitle) {
@@ -1343,7 +2201,7 @@ async function executeTool(
     });
     const summary = `${action} on journey "${journeys[idx].title}"`;
     await recordMcpActivity(user, name, summary, true);
-    return mcpText({ ok: true, summary, journey: journeys[idx].title });
+    return mcpUiResult(user, "prowrite", { ok: true, summary, journey: journeys[idx].title });
   }
 
   if (name === "save_prowrite_update") {
@@ -1376,7 +2234,7 @@ async function executeTool(
       };
       await saveUserConfig(user, { ...cfg, prowriteState: nextPw });
       await recordMcpActivity(user, name, `Added Brag Sheet entry`, true);
-      return mcpText({ ok: true, addedToBragSheet: entry });
+      return mcpUiResult(user, "prowrite", { ok: true, addedToBragSheet: entry });
     }
 
     const docs = [...pw.documents];
@@ -1427,7 +2285,7 @@ async function executeTool(
       prowriteState: { ...pw, documents: docs, updatedAt: nowIso },
     });
     await recordMcpActivity(user, name, `${action} on "${docs[idx].title}"`, true);
-    return mcpText({ ok: true, document: docs[idx].title, action });
+    return mcpUiResult(user, "prowrite", { ok: true, document: docs[idx].title, action });
   }
 
   if (name === "append_study_notes") {
@@ -1453,7 +2311,11 @@ async function executeTool(
       },
     });
     await recordMcpActivity(user, name, `Appended ${md.length} chars to my flo notesheet`, true);
-    return mcpText({ ok: true, syllabus: cfg.studySession.syllabus.title, totalLength: nextMd.length });
+    return mcpUiResult(user, "flo", {
+      ok: true,
+      syllabus: cfg.studySession.syllabus.title,
+      totalLength: nextMd.length,
+    });
   }
 
   if (name === "log_mistake") {
@@ -1483,7 +2345,51 @@ async function executeTool(
     const nextMistakes = [item, ...(cfg.studyMistakes || [])];
     await saveUserConfig(user, { ...cfg, studyMistakes: nextMistakes });
     await recordMcpActivity(user, name, `Logged Mistake Vault item: ${topic}`, true);
-    return mcpText({ ok: true, logged: item });
+    return mcpUiResult(user, "flo", { ok: true, logged: item });
+  }
+
+  if (name === "review_mistake_vault") {
+    const blocked = await requireWrites();
+    if (blocked) return blocked;
+
+    const mistakeId = String(args.mistakeId || "").trim();
+    const rating = String(args.rating || "good");
+    const list = cfg.studyMistakes || [];
+    const target = list.find((m) => m.id === mistakeId);
+    if (!target) return { isError: true, ...mcpText("Mistake Vault item not found.") };
+
+    const nextInterval =
+      rating === "again"
+        ? 1
+        : rating === "easy"
+        ? Math.min(45, Math.max(4, Math.round((target.intervalDays || 1) * 3)))
+        : Math.min(30, Math.max(3, Math.round((target.intervalDays || 1) * 2)));
+
+    const nextReviewYmd = addDaysYmd(nextInterval);
+    const updatedList = list.map((m) =>
+      m.id === mistakeId
+        ? {
+            ...m,
+            intervalDays: nextInterval,
+            nextReviewYmd,
+            reviewCount: (m.reviewCount || 0) + 1,
+          }
+        : m
+    );
+
+    await saveUserConfig(user, { ...cfg, studyMistakes: updatedList });
+    await recordMcpActivity(
+      user,
+      name,
+      `Reviewed "${target.topic}" (${rating} → +${nextInterval}d)`,
+      true
+    );
+    return mcpUiResult(user, "flo", {
+      ok: true,
+      mistakeId,
+      nextIntervalDays: nextInterval,
+      nextReviewYmd,
+    });
   }
 
   if (name === "save_memory_note") {
@@ -1528,6 +2434,8 @@ export async function GET() {
       name: SERVER_INFO.name,
       version: SERVER_INFO.version,
       transport: "streamable-http",
+      mcpApps: true,
+      uiResource: KITE_STUDIO_RESOURCE_URI,
       auth: "Bearer kt_mcp_<token> or ?key=kt_mcp_<token> (required on POST before any data is accessed)",
     },
     { headers: CORS_HEADERS }
@@ -1575,6 +2483,11 @@ export async function POST(request: Request) {
         tools: { listChanged: false },
         resources: { listChanged: false },
         prompts: { listChanged: false },
+        extensions: {
+          "io.modelcontextprotocol/ui": {
+            mimeTypes: [KITE_STUDIO_MIME_TYPE],
+          },
+        },
       },
       serverInfo: SERVER_INFO,
     });
@@ -1614,13 +2527,13 @@ export async function POST(request: Request) {
 
     if (promptName === "morning_brief") {
       return jsonRpcResult(id, {
-        description: "Morning briefing from Kite",
+        description: "Interactive Kite Studio morning briefing",
         messages: [
           {
             role: "user",
             content: {
               type: "text",
-              text: "Call `get_kite_overview` and `get_memory_and_skills`, then give me a sharp, concise morning brief: today's My Day blocks, top 3 urgent tasks, any upcoming exams/grades to watch, and one recommended first Focus Flight.",
+              text: "Call `open_kite_studio` (tab: 'overview') and `get_memory_and_skills`, then give me a sharp morning brief alongside the interactive Kite Studio card.",
             },
           },
         ],
@@ -1629,13 +2542,13 @@ export async function POST(request: Request) {
     if (promptName === "plan_my_day") {
       const startHint = pArgs.start_time ? ` starting at ${pArgs.start_time}` : "";
       return jsonRpcResult(id, {
-        description: "Build an optimal My Day schedule",
+        description: "Smart Auto-Plan My Day schedule",
         messages: [
           {
             role: "user",
             content: {
               type: "text",
-              text: `Call \`get_kite_overview\`, \`get_my_day\`, and \`get_memory_and_skills\`. Respecting my locked recurring classes and personal skills.md rules, build a realistic time-blocked My Day schedule${startHint} and save it using \`schedule_my_day\`.`,
+              text: `Check \`get_memory_and_skills\`, then build a balanced My Day schedule${startHint} using \`auto_plan_my_day\` (or \`schedule_my_day\`) so I can interact with the timeline card.`,
             },
           },
         ],
@@ -1643,13 +2556,13 @@ export async function POST(request: Request) {
     }
     if (promptName === "exam_triage") {
       return jsonRpcResult(id, {
-        description: "Exam & Canvas grade triage",
+        description: "Exam, What-If calculator & Mistake Vault triage",
         messages: [
           {
             role: "user",
             content: {
               type: "text",
-              text: "Call `get_academics` and `get_my_flo`, then tell me which class or upcoming exam needs attention first, what Mistake Vault items are due, and give me a concrete 45-minute study plan.",
+              text: "Call `calculate_grade_what_if` and `get_my_flo`, then give me a prioritized study plan based on my Canvas grades, upcoming exams, and Mistake Vault.",
             },
           },
         ],
@@ -1664,7 +2577,7 @@ export async function POST(request: Request) {
             role: "user",
             content: {
               type: "text",
-              text: `Call \`get_prowrite\` (with includeBragSheet: true)${essayHint}, review my current draft and Personal Brag Sheet, and give me specific, high-impact feedback and concrete next-step edits.`,
+              text: `Call \`get_prowrite\` (with includeBragSheet: true)${essayHint}, review my draft and Personal Brag Sheet, and suggest high-impact edits.`,
             },
           },
         ],
@@ -1676,6 +2589,18 @@ export async function POST(request: Request) {
   if (method === "resources/list") {
     return jsonRpcResult(id, {
       resources: [
+        {
+          uri: KITE_STUDIO_RESOURCE_URI,
+          name: "Kite Studio Interactive MCP App",
+          description:
+            "Interactive 6-tab Kite workspace UI (Overview, My Day, Tasks, Academics What-If, Study Flo Flashcards, ProWrite & Journeys)",
+          mimeType: KITE_STUDIO_MIME_TYPE,
+          _meta: {
+            ui: {
+              prefersBorder: false,
+            },
+          },
+        },
         {
           uri: "kite://daily-brief",
           name: "Kite Daily Overview",
@@ -1712,6 +2637,24 @@ export async function POST(request: Request) {
 
   if (method === "resources/read") {
     const uri = String(params.uri || "").trim();
+
+    if (uri === KITE_STUDIO_RESOURCE_URI) {
+      return jsonRpcResult(id, {
+        contents: [
+          {
+            uri: KITE_STUDIO_RESOURCE_URI,
+            mimeType: KITE_STUDIO_MIME_TYPE,
+            text: KITE_STUDIO_HTML,
+            _meta: {
+              ui: {
+                prefersBorder: false,
+              },
+            },
+          },
+        ],
+      });
+    }
+
     let resText = "{}";
     if (uri === "kite://daily-brief") {
       const r = await executeTool(auth.user, "get_kite_overview", {});

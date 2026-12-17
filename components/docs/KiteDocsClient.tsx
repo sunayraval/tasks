@@ -598,20 +598,20 @@ export function KiteDocsClient() {
             <FeatureGrid
               items={[
                 {
-                  title: "8 Read Tools (Auto-Approved)",
-                  desc: "get_kite_overview, list_tasks, get_my_day, get_academics (Canvas grades + exams), get_my_journey, get_my_flo, get_prowrite, and get_memory_and_skills.",
+                  title: "Interactive MCP App UI (SEP-1865)",
+                  desc: "Renders a live 6-tab Kite Studio widget inline inside Gemini, Claude & Antigravity: live JFK→LHR Focus Flight timer, clickable task/schedule checkboxes, What-If Final Exam sliders, and flippable Mistake Vault flashcards.",
                 },
                 {
-                  title: "12 Two-Way Write Tools",
-                  desc: "create_task, complete_task, update_task, delete_task, manage_subtasks, schedule_my_day, start_focus_flight, manage_journey, save_prowrite_update, append_study_notes, log_mistake, and save_memory_note.",
+                  title: "11 Read & Analytics Tools",
+                  desc: "open_kite_studio, get_kite_overview, list_tasks, get_my_day, get_academics, calculate_grade_what_if, get_productivity_stats, get_my_journey, get_my_flo, get_prowrite, and get_memory_and_skills.",
                 },
                 {
-                  title: "4 Built-In MCP Prompts",
-                  desc: "morning_brief, plan_my_day, exam_triage, and essay_coach — ready to trigger directly from MCP-compatible clients.",
+                  title: "17 Two-Way Write Tools",
+                  desc: "create_task, complete_task, update_task, delete_task, batch_tasks, manage_subtasks, auto_plan_my_day, schedule_my_day, start_focus_flight, control_focus_flight, manage_exams_and_classes, manage_journey, save_prowrite_update, append_study_notes, log_mistake, review_mistake_vault, and save_memory_note.",
                 },
                 {
-                  title: "Live MCP Activity Audit Log",
-                  desc: "Every read and write call Gemini makes is logged in Settings → Sync & Alerts → Recent MCP Activity so you can verify everything touched.",
+                  title: "MCP Prompts & Live Audit Log",
+                  desc: "Built-in morning_brief, plan_my_day, exam_triage, and essay_coach prompts — plus a live Recent MCP Activity feed in Settings.",
                 },
               ]}
             />

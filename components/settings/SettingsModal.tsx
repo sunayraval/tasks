@@ -3065,10 +3065,10 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                       <div className="flex items-center justify-between gap-3 rounded-xl border border-white/10 bg-black/45 px-3 py-2">
                         <div className="min-w-0">
                           <div className="text-[11.5px] font-medium text-white">
-                            Allow Full Two-Way MCP Write Tools (12 tools across Kite)
+                            Allow Full Two-Way MCP Write Tools (17 write tools + Interactive MCP App UI)
                           </div>
                           <div className="text-[10.5px] text-white/45">
-                            Tasks &amp; subtasks, My Day scheduling, Focus Flight, Journeys, ProWrite, my flo notes &amp; Mistake Vault, Memory &amp; skills.md.
+                            Tasks, batch actions &amp; subtasks, Smart Auto-Plan My Day, live Focus Flight controls, Exams/Classes, Journeys, ProWrite, my flo Flashcards &amp; Notes, Memory &amp; skills.md.
                           </div>
                         </div>
                         <button
