@@ -588,8 +588,8 @@ export function KiteDocsClient() {
                     <>
                       Open <strong className="text-white">gemini.google.com → Settings → Connected Apps → Connect to an MCP server</strong>.
                       Click <strong className="text-white">Copy URL w/ Key</strong> in Kite Settings and paste{" "}
-                      <span className="font-mono text-white/90">https://kite.sunayraval.com/api/mcp?key=kt_mcp_YOUR_KEY</span>{" "}
-                      (or use the base URL with an <span className="font-mono text-white/90">Authorization: Bearer</span> header under <strong className="text-white">Additional settings</strong>).
+                      <span className="font-mono text-white/90">https://kite.sunayraval.com/api/mcp/kt_mcp_YOUR_KEY</span>{" "}
+                      (works directly in ChatGPT, Gemini Web, and Claude without query-string stripping; or use the base URL with an <span className="font-mono text-white/90">Authorization: Bearer</span> header).
                     </>
                   ),
                 },

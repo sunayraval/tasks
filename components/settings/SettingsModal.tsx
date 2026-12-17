@@ -3107,9 +3107,9 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                                 type="button"
                                 onClick={() => {
                                   navigator.clipboard?.writeText(
-                                    `${mcpUrl}?key=${encodeURIComponent(mcpKey)}`
+                                    `${mcpUrl}/${encodeURIComponent(mcpKey)}`
                                   );
-                                  onShowToast?.("Copied MCP URL with key!");
+                                  onShowToast?.("Copied MCP URL (works in ChatGPT, Gemini & Claude)!");
                                 }}
                                 className="inline-flex items-center gap-1 text-white/70 hover:text-white font-medium"
                               >
