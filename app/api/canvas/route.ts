@@ -82,18 +82,140 @@ async function canvasGet<T>(
   }
 }
 
+interface RawCanvasCourseEnrollment {
+  type?: string;
+  role?: string;
+  enrollment_state?: string;
+  has_grading_periods?: boolean;
+  current_grading_period_id?: number | null;
+  computed_current_score?: number | null;
+  computed_current_grade?: string | null;
+  computed_final_score?: number | null;
+  computed_final_grade?: string | null;
+  current_period_computed_current_score?: number | null;
+  current_period_computed_current_grade?: string | null;
+  current_period_computed_final_score?: number | null;
+  current_period_computed_final_grade?: string | null;
+}
+
+interface RawCanvasEnrollment {
+  id: number;
+  course_id: number;
+  type?: string;
+  enrollment_state?: string;
+  has_grading_periods?: boolean;
+  current_grading_period_id?: number | null;
+  current_period_computed_current_score?: number | null;
+  current_period_computed_current_grade?: string | null;
+  current_period_computed_final_score?: number | null;
+  current_period_computed_final_grade?: string | null;
+  grades?: {
+    current_score?: number | null;
+    current_grade?: string | null;
+    final_score?: number | null;
+    final_grade?: string | null;
+    unposted_current_score?: number | null;
+    unposted_current_grade?: string | null;
+  };
+}
+
 interface RawCanvasCourse {
   id: number;
   name?: string;
   course_code?: string;
   workflow_state?: string;
+  start_at?: string | null;
   end_at?: string | null;
+  is_favorite?: boolean;
   access_restricted_by_date?: boolean;
-  enrollments?: Array<{
-    type?: string;
-    computed_current_score?: number | null;
-    computed_current_grade?: string | null;
-  }>;
+  term?: {
+    id?: number;
+    name?: string;
+    start_at?: string | null;
+    end_at?: string | null;
+  };
+  enrollments?: RawCanvasCourseEnrollment[];
+}
+
+function resolveCanvasGrade(
+  course: RawCanvasCourse,
+  selfEnrollment?: RawCanvasEnrollment
+): { currentScore: number | null; currentGrade: string | null } {
+  const courseEnroll = (course.enrollments || []).find(
+    (e) =>
+      e.type?.toLowerCase().includes("student") ||
+      e.current_period_computed_current_score != null ||
+      e.computed_current_score != null
+  );
+
+  // 1. Prefer Current Grading Period scores when the course uses grading periods
+  // (matches what Canvas shows on its Grades page for quarters/semesters/trimesters)
+  const usesPeriods = Boolean(
+    selfEnrollment?.has_grading_periods || courseEnroll?.has_grading_periods
+  );
+  if (usesPeriods) {
+    const periodScore =
+      selfEnrollment?.current_period_computed_current_score ??
+      courseEnroll?.current_period_computed_current_score ??
+      null;
+    const periodGrade =
+      selfEnrollment?.current_period_computed_current_grade ??
+      courseEnroll?.current_period_computed_current_grade ??
+      null;
+    if (periodScore != null || periodGrade != null) {
+      return { currentScore: periodScore, currentGrade: periodGrade };
+    }
+  }
+
+  // 2. Standard current_score from /users/self/enrollments (often more complete than /courses)
+  if (
+    selfEnrollment?.grades?.current_score != null ||
+    selfEnrollment?.grades?.current_grade != null
+  ) {
+    return {
+      currentScore: selfEnrollment.grades.current_score ?? null,
+      currentGrade: selfEnrollment.grades.current_grade ?? null,
+    };
+  }
+
+  // 3. computed_current_score from /courses?include[]=total_scores
+  if (
+    courseEnroll?.computed_current_score != null ||
+    courseEnroll?.computed_current_grade != null
+  ) {
+    return {
+      currentScore: courseEnroll.computed_current_score ?? null,
+      currentGrade: courseEnroll.computed_current_grade ?? null,
+    };
+  }
+
+  // 4. Period score even if has_grading_periods flag was omitted
+  const fallbackPeriodScore =
+    selfEnrollment?.current_period_computed_current_score ??
+    courseEnroll?.current_period_computed_current_score ??
+    selfEnrollment?.current_period_computed_final_score ??
+    courseEnroll?.current_period_computed_final_score ??
+    null;
+  const fallbackPeriodGrade =
+    selfEnrollment?.current_period_computed_current_grade ??
+    courseEnroll?.current_period_computed_current_grade ??
+    selfEnrollment?.current_period_computed_final_grade ??
+    courseEnroll?.current_period_computed_final_grade ??
+    null;
+  if (fallbackPeriodScore != null || fallbackPeriodGrade != null) {
+    return { currentScore: fallbackPeriodScore, currentGrade: fallbackPeriodGrade };
+  }
+
+  // 5. Final score fallback only if current score is completely absent
+  const finalScore =
+    selfEnrollment?.grades?.final_score ??
+    courseEnroll?.computed_final_score ??
+    null;
+  const finalGrade =
+    selfEnrollment?.grades?.final_grade ??
+    courseEnroll?.computed_final_grade ??
+    null;
+  return { currentScore: finalScore, currentGrade: finalGrade };
 }
 
 interface RawCanvasAssignmentGroup {
@@ -173,18 +295,25 @@ export async function POST(request: Request) {
       );
     }
 
-    // Verify token & fetch active courses
-    const coursesRes = await fetch(
-      `${baseUrl}/api/v1/courses?enrollment_state=active&include[]=total_scores&per_page=30`,
-      {
-        headers: {
-          Authorization: `Bearer ${token}`,
-          Accept: "application/json",
-        },
-        cache: "no-store",
-        signal: AbortSignal.timeout(12000),
-      }
-    );
+    // Verify token & fetch active courses + detailed student enrollments (with grading periods) in parallel
+    const [coursesRes, rawSelfEnrollments] = await Promise.all([
+      fetch(
+        `${baseUrl}/api/v1/courses?enrollment_state=active&include[]=total_scores&include[]=current_grading_period_scores&include[]=term&include[]=favorites&per_page=100`,
+        {
+          headers: {
+            Authorization: `Bearer ${token}`,
+            Accept: "application/json",
+          },
+          cache: "no-store",
+          signal: AbortSignal.timeout(12000),
+        }
+      ),
+      canvasGet<RawCanvasEnrollment[]>(
+        baseUrl,
+        token,
+        `/api/v1/users/self/enrollments?type[]=StudentEnrollment&state[]=active&include[]=current_grading_period_scores&per_page=100`
+      ),
+    ]);
 
     if (coursesRes.status === 401 || coursesRes.status === 403) {
       return NextResponse.json(
@@ -199,6 +328,20 @@ export async function POST(request: Request) {
       );
     }
 
+    const selfEnrollmentByCourseId = new Map<number, RawCanvasEnrollment>();
+    for (const enr of rawSelfEnrollments || []) {
+      if (enr && typeof enr.course_id === "number") {
+        // Prefer an enrollment that has a score if multiple sections exist
+        const prev = selfEnrollmentByCourseId.get(enr.course_id);
+        const hasScore =
+          enr.current_period_computed_current_score != null ||
+          enr.grades?.current_score != null;
+        if (!prev || hasScore) {
+          selfEnrollmentByCourseId.set(enr.course_id, enr);
+        }
+      }
+    }
+
     const nowMs = Date.now();
     const rawCourses = ((await coursesRes.json()) as RawCanvasCourse[]).filter(
       (c) => {
@@ -210,11 +353,35 @@ export async function POST(request: Request) {
           const endMs = new Date(c.end_at).getTime();
           if (!isNaN(endMs) && endMs < nowMs - 7 * 86400_000) return false;
         }
+        if (!c.is_favorite && c.term?.end_at) {
+          const termEndMs = new Date(c.term.end_at).getTime();
+          if (!isNaN(termEndMs) && termEndMs < nowMs - 21 * 86400_000) {
+            return false;
+          }
+        }
         return true;
       }
     );
 
-    const activeCourses = rawCourses.slice(0, 12);
+    // Prioritize favorited (dashboard) courses, then courses with active grades, then newest term
+    rawCourses.sort((a, b) => {
+      const favDiff = Number(Boolean(b.is_favorite)) - Number(Boolean(a.is_favorite));
+      if (favDiff !== 0) return favDiff;
+
+      const gradeA = resolveCanvasGrade(a, selfEnrollmentByCourseId.get(a.id));
+      const gradeB = resolveCanvasGrade(b, selfEnrollmentByCourseId.get(b.id));
+      const scoreDiff =
+        Number(gradeB.currentScore != null) - Number(gradeA.currentScore != null);
+      if (scoreDiff !== 0) return scoreDiff;
+
+      const startA = a.term?.start_at || a.start_at || "";
+      const startB = b.term?.start_at || b.start_at || "";
+      if (startA !== startB) return startB.localeCompare(startA);
+
+      return b.id - a.id;
+    });
+
+    const activeCourses = rawCourses.slice(0, 20);
 
     const courses: CanvasCourseSummary[] = [];
     const assignments: CanvasSyncedAssignment[] = [];
@@ -235,8 +402,9 @@ export async function POST(request: Request) {
     // Fetch assignment groups, assignments + submissions, and modules per course in parallel
     await Promise.all(
       activeCourses.map(async (c) => {
-        const studentEnrollment = (c.enrollments || []).find(
-          (e) => e.type === "student" || e.computed_current_score != null
+        const { currentScore, currentGrade } = resolveCanvasGrade(
+          c,
+          selfEnrollmentByCourseId.get(c.id)
         );
         const courseCode = (c.course_code || c.name || `COURSE-${c.id}`).slice(0, 28);
         const courseName = (c.name || courseCode).trim();
@@ -289,8 +457,8 @@ export async function POST(request: Request) {
           id: c.id,
           name: courseName,
           courseCode,
-          currentScore: studentEnrollment?.computed_current_score ?? null,
-          currentGrade: studentEnrollment?.computed_current_grade ?? null,
+          currentScore,
+          currentGrade,
           assignmentGroups,
           modules,
         });

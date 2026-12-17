@@ -2407,153 +2407,247 @@ export default function KiteWorkspacePage() {
     profile.id,
   ]);
 
+  const canvasSyncInFlightRef = useRef(false);
+
   const handleSyncCanvasApi = useCallback(
     async (
       baseUrl: string,
-      accessToken: string
+      accessToken: string,
+      options?: { silent?: boolean }
     ): Promise<{
       coursesCount: number;
       assignmentsImported: number;
       autoCompleted: number;
       announcementsCount: number;
     }> => {
-      const res = await fetch("/api/canvas", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          action: "sync_all",
-          baseUrl: baseUrl.trim(),
-          accessToken: accessToken.trim(),
-          clientDate: new Date().toISOString(),
-        }),
-      });
-      const data = await res.json();
-      if (!res.ok) {
-        throw new Error(data.error || "Canvas API sync failed.");
-      }
-
-      const autoComplete =
-        workspaceConfig.canvasApi?.autoCompleteSubmitted ?? true;
-      const defaultStatus = workspaceConfig.statuses[0]?.label || "To Do";
-      const doneStatus =
-        workspaceConfig.statuses.find((s) => /done|complete/i.test(s.label))
-          ?.label || "Done";
-
-      const existingByCanvasId = new Map<string, TaskItem>();
-      const existingByTitle = new Map<string, TaskItem>();
-      for (const t of tasks) {
-        const cid = t.custom_properties?.canvasAssignmentId;
-        if (typeof cid === "string") existingByCanvasId.set(cid, t);
-        existingByTitle.set(t.title.trim().toLowerCase(), t);
-      }
-
-      let assignmentsImported = 0;
-      let autoCompleted = 0;
-
-      const syncedList = Array.isArray(data.assignments)
-        ? (data.assignments as Array<{
-            canvasAssignmentId: string;
-            courseCode: string;
-            title: string;
-            description: string;
-            dueDate: string | null;
-            pointsPossible: number | null;
-            score: number | null;
-            submissionState: string;
-            isSubmitted: boolean;
-            isQuizOrExam: boolean;
-            groupWeight: number | null;
-            rubricSummary: string | null;
-            estimatedMinutes: number;
-            priority: "Urgent" | "High" | "Medium" | "Low";
-            htmlUrl: string | null;
-          }>)
-        : [];
-
-      for (const item of syncedList) {
-        const existing =
-          existingByCanvasId.get(item.canvasAssignmentId) ||
-          existingByTitle.get(item.title.trim().toLowerCase());
-
-        const richProps: Record<string, string | number | boolean | null> = {
-          canvasAssignmentId: item.canvasAssignmentId,
-          canvasSubmissionState: item.submissionState,
-          ...(item.pointsPossible != null
-            ? { canvasPointsPossible: item.pointsPossible }
-            : {}),
-          ...(item.score != null ? { canvasScore: item.score } : {}),
-          ...(item.groupWeight != null
-            ? { canvasGroupWeight: item.groupWeight }
-            : {}),
-          ...(item.rubricSummary ? { canvasRubric: item.rubricSummary } : {}),
-          ...(item.htmlUrl ? { canvasUrl: item.htmlUrl } : {}),
+      const silent = Boolean(options?.silent);
+      if (canvasSyncInFlightRef.current) {
+        return {
+          coursesCount: workspaceConfig.canvasApi?.courses?.length || 0,
+          assignmentsImported: 0,
+          autoCompleted: 0,
+          announcementsCount:
+            workspaceConfig.canvasApi?.announcements?.length || 0,
         };
-
-        if (existing) {
-          const shouldComplete =
-            autoComplete && item.isSubmitted && !isTaskDoneStatus(existing);
-          handleUpdateTask(existing.id, {
-            ...(shouldComplete
-              ? {
-                  status: doneStatus,
-                  completed_at: new Date().toISOString(),
-                }
-              : {}),
-            ...(item.dueDate && !existing.due_date
-              ? { due_date: item.dueDate }
-              : {}),
-            custom_properties: {
-              ...(existing.custom_properties || {}),
-              ...richProps,
-            },
-          });
-          if (shouldComplete) autoCompleted++;
-        } else if (!item.isSubmitted) {
-          // Do NOT auto-add new assignments — let the user pick them via Canvas Sync Modal
-          assignmentsImported++;
-        }
       }
 
-      handleUpdateWorkspaceConfig({
-        canvasApi: {
-          baseUrl: baseUrl.trim(),
-          accessToken: accessToken.trim(),
-          autoCompleteSubmitted: autoComplete,
-          lastSyncedAt: data.syncedAt || new Date().toISOString(),
-          courses: Array.isArray(data.courses) ? data.courses : [],
-          announcements: Array.isArray(data.announcements)
-            ? data.announcements
-            : [],
-        },
-      });
+      canvasSyncInFlightRef.current = true;
+      try {
+        const res = await fetch("/api/canvas", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            action: "sync_all",
+            baseUrl: baseUrl.trim(),
+            accessToken: accessToken.trim(),
+            clientDate: new Date().toISOString(),
+          }),
+        });
+        const data = await res.json();
+        if (!res.ok) {
+          throw new Error(data.error || "Canvas API sync failed.");
+        }
 
-      const coursesCount = Array.isArray(data.courses) ? data.courses.length : 0;
-      const announcementsCount = Array.isArray(data.announcements)
-        ? data.announcements.length
-        : 0;
-      showToast(
-        `Canvas synced: ${coursesCount} courses & grades${
-          autoCompleted > 0 ? ` · ${autoCompleted} auto-completed` : ""
-        }${assignmentsImported > 0 ? ` · ${assignmentsImported} ready to pick` : ""}`
-      );
-      return {
-        coursesCount,
-        assignmentsImported,
-        autoCompleted,
-        announcementsCount,
-      };
+        const autoComplete =
+          workspaceConfig.canvasApi?.autoCompleteSubmitted ?? true;
+        const doneStatus =
+          workspaceConfig.statuses.find((s) => /done|complete/i.test(s.label))
+            ?.label || "Done";
+
+        const existingByCanvasId = new Map<string, TaskItem>();
+        const existingByTitle = new Map<string, TaskItem>();
+        for (const t of tasks) {
+          const cid = t.custom_properties?.canvasAssignmentId;
+          if (typeof cid === "string") existingByCanvasId.set(cid, t);
+          existingByTitle.set(t.title.trim().toLowerCase(), t);
+        }
+
+        let assignmentsImported = 0;
+        let autoCompleted = 0;
+
+        const syncedList = Array.isArray(data.assignments)
+          ? (data.assignments as Array<{
+              canvasAssignmentId: string;
+              courseCode: string;
+              title: string;
+              description: string;
+              dueDate: string | null;
+              pointsPossible: number | null;
+              score: number | null;
+              submissionState: string;
+              isSubmitted: boolean;
+              isQuizOrExam: boolean;
+              groupWeight: number | null;
+              rubricSummary: string | null;
+              estimatedMinutes: number;
+              priority: "Urgent" | "High" | "Medium" | "Low";
+              htmlUrl: string | null;
+            }>)
+          : [];
+
+        for (const item of syncedList) {
+          const existing =
+            existingByCanvasId.get(item.canvasAssignmentId) ||
+            existingByTitle.get(item.title.trim().toLowerCase());
+
+          const richProps: Record<string, string | number | boolean | null> = {
+            canvasAssignmentId: item.canvasAssignmentId,
+            canvasSubmissionState: item.submissionState,
+            ...(item.pointsPossible != null
+              ? { canvasPointsPossible: item.pointsPossible }
+              : {}),
+            ...(item.score != null ? { canvasScore: item.score } : {}),
+            ...(item.groupWeight != null
+              ? { canvasGroupWeight: item.groupWeight }
+              : {}),
+            ...(item.rubricSummary ? { canvasRubric: item.rubricSummary } : {}),
+            ...(item.htmlUrl ? { canvasUrl: item.htmlUrl } : {}),
+          };
+
+          if (existing) {
+            const shouldComplete =
+              autoComplete && item.isSubmitted && !isTaskDoneStatus(existing);
+            handleUpdateTask(existing.id, {
+              ...(shouldComplete
+                ? {
+                    status: doneStatus,
+                    completed_at: new Date().toISOString(),
+                  }
+                : {}),
+              ...(item.dueDate && !existing.due_date
+                ? { due_date: item.dueDate }
+                : {}),
+              custom_properties: {
+                ...(existing.custom_properties || {}),
+                ...richProps,
+              },
+            });
+            if (shouldComplete) autoCompleted++;
+          } else if (!item.isSubmitted) {
+            // Do NOT auto-add new assignments — let the user pick them via Canvas Sync Modal
+            assignmentsImported++;
+          }
+        }
+
+        handleUpdateWorkspaceConfig({
+          canvasApi: {
+            baseUrl: baseUrl.trim(),
+            accessToken: accessToken.trim(),
+            autoCompleteSubmitted: autoComplete,
+            lastSyncedAt: data.syncedAt || new Date().toISOString(),
+            courses: Array.isArray(data.courses) ? data.courses : [],
+            announcements: Array.isArray(data.announcements)
+              ? data.announcements
+              : [],
+          },
+        });
+
+        const coursesCount = Array.isArray(data.courses)
+          ? data.courses.length
+          : 0;
+        const announcementsCount = Array.isArray(data.announcements)
+          ? data.announcements.length
+          : 0;
+        if (!silent) {
+          showToast(
+            `Canvas synced: ${coursesCount} courses & grades${
+              autoCompleted > 0 ? ` · ${autoCompleted} auto-completed` : ""
+            }${assignmentsImported > 0 ? ` · ${assignmentsImported} ready to pick` : ""}`
+          );
+        } else if (autoCompleted > 0) {
+          showToast(
+            `Canvas auto-synced · ${autoCompleted} submitted task${
+              autoCompleted === 1 ? "" : "s"
+            } completed`
+          );
+        }
+        return {
+          coursesCount,
+          assignmentsImported,
+          autoCompleted,
+          announcementsCount,
+        };
+      } catch (err) {
+        if (silent) {
+          console.warn("Canvas background auto-sync skipped:", err);
+          return {
+            coursesCount: workspaceConfig.canvasApi?.courses?.length || 0,
+            assignmentsImported: 0,
+            autoCompleted: 0,
+            announcementsCount:
+              workspaceConfig.canvasApi?.announcements?.length || 0,
+          };
+        }
+        throw err;
+      } finally {
+        canvasSyncInFlightRef.current = false;
+      }
     },
     [
       workspaceConfig.canvasApi?.autoCompleteSubmitted,
+      workspaceConfig.canvasApi?.courses?.length,
+      workspaceConfig.canvasApi?.announcements?.length,
       workspaceConfig.statuses,
       tasks,
       handleUpdateTask,
-      handleCreateTask,
       handleUpdateWorkspaceConfig,
-      profile.id,
       showToast,
     ]
   );
+
+  // Automatic background Canvas sync (on load if stale > 15m, every 30m, and on tab return if stale > 15m)
+  const handleSyncCanvasApiRef = useRef(handleSyncCanvasApi);
+  handleSyncCanvasApiRef.current = handleSyncCanvasApi;
+  const canvasLastSyncedAtRef = useRef(workspaceConfig.canvasApi?.lastSyncedAt);
+  canvasLastSyncedAtRef.current = workspaceConfig.canvasApi?.lastSyncedAt;
+
+  useEffect(() => {
+    if (!canAccessWorkspace) return;
+    const baseUrl = workspaceConfig.canvasApi?.baseUrl?.trim();
+    const accessToken = workspaceConfig.canvasApi?.accessToken?.trim();
+    if (!baseUrl || !accessToken) return;
+
+    const STALE_MS = 15 * 60 * 1000;
+    const INTERVAL_MS = 30 * 60 * 1000;
+
+    const isStale = () => {
+      const last = canvasLastSyncedAtRef.current;
+      if (!last) return true;
+      const lastMs = new Date(last).getTime();
+      return isNaN(lastMs) || Date.now() - lastMs >= STALE_MS;
+    };
+
+    const runSilentSyncIfStale = (force = false) => {
+      if (canvasSyncInFlightRef.current) return;
+      if (!force && !isStale()) return;
+      void handleSyncCanvasApiRef.current(baseUrl, accessToken, {
+        silent: true,
+      });
+    };
+
+    // Short settle delay so Supabase tasks & workspace config finish hydrating first
+    const initTimer = window.setTimeout(() => runSilentSyncIfStale(false), 2500);
+    const interval = window.setInterval(
+      () => runSilentSyncIfStale(true),
+      INTERVAL_MS
+    );
+    const onVisibilityChange = () => {
+      if (document.visibilityState === "visible") {
+        runSilentSyncIfStale(false);
+      }
+    };
+    document.addEventListener("visibilitychange", onVisibilityChange);
+
+    return () => {
+      window.clearTimeout(initTimer);
+      window.clearInterval(interval);
+      document.removeEventListener("visibilitychange", onVisibilityChange);
+    };
+  }, [
+    canAccessWorkspace,
+    workspaceConfig.canvasApi?.baseUrl,
+    workspaceConfig.canvasApi?.accessToken,
+  ]);
 
   const effectiveTab: WorkspaceTab =
     aiTemporarilyDisabled && activeTab === "chat" ? "tasks" : activeTab;
