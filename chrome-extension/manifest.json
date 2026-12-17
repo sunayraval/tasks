@@ -1,0 +1,41 @@
+{
+  "manifest_version": 3,
+  "name": "Kite Studio for Gemini",
+  "version": "1.0.0",
+  "description": "Renders interactive two-way Kite Studio widgets inline inside gemini.google.com powered by your Kite MCP server.",
+  "icons": {
+    "16": "icons/icon-16.png",
+    "48": "icons/icon-48.png",
+    "128": "icons/icon-128.png"
+  },
+  "action": {
+    "default_title": "Kite Studio for Gemini",
+    "default_popup": "popup.html",
+    "default_icon": {
+      "16": "icons/icon-16.png",
+      "48": "icons/icon-48.png",
+      "128": "icons/icon-128.png"
+    }
+  },
+  "permissions": ["storage"],
+  "host_permissions": [
+    "https://kite.sunayraval.com/*",
+    "https://gemini.google.com/*"
+  ],
+  "background": {
+    "service_worker": "background.js"
+  },
+  "content_scripts": [
+    {
+      "matches": ["https://gemini.google.com/*"],
+      "js": ["content.js"],
+      "run_at": "document_idle"
+    }
+  ],
+  "web_accessible_resources": [
+    {
+      "resources": ["studio.html", "studio.js", "studio.css"],
+      "matches": ["https://gemini.google.com/*"]
+    }
+  ]
+}
