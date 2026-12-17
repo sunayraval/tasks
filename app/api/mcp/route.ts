@@ -1208,6 +1208,55 @@ async function executeTool(
           marker: "❖🪁[stats]🪁❖",
           description: "Compact 4-tile Bento KPI strip (Open Tasks, My Day %, Canvas Avg, Study Mastery).",
         },
+        // Standalone Everyday Interactive Widgets (work in ANY Gemini chat — recipes, workouts, studying, decisions!)
+        {
+          id: "timer",
+          marker: "❖🪁[timer|minutes=10|label=Simmer sauce]🪁❖",
+          params: "minutes=<n>, seconds=<n>, label=<text>",
+          description: "Interactive countdown / recipe timer with Start/Pause/+1m/+5m/Reset and soft completion chime.",
+        },
+        {
+          id: "stopwatch",
+          marker: "❖🪁[stopwatch|label=Practice Run]🪁❖",
+          params: "label=<text>",
+          description: "Interactive stopwatch with live milliseconds and lap splits.",
+        },
+        {
+          id: "checklist",
+          marker: "❖🪁[checklist|title=Ingredients|items=Pasta;Garlic;Olive Oil;Parmesan]🪁❖",
+          params: "title=<text>, items=<semicolon-separated list>",
+          description: "Interactive ad-hoc checklist with progress bar and add-item input (great for recipes, packing, steps).",
+        },
+        {
+          id: "counter",
+          marker: "❖🪁[counter|label=Reps|target=50|step=5]🪁❖",
+          params: "label=<text>, target=<n>, step=<n>",
+          description: "Interactive tally/habit/rep counter with +/- buttons and target progress bar.",
+        },
+        {
+          id: "unit",
+          marker: "❖🪁[unit|from=cups|to=ml|value=2]🪁❖",
+          params: "from=<cups|ml|tbsp|tsp|floz|f|c|lb|kg|g|oz|mi|km|ft|m>, to=<unit>, value=<n>",
+          description: "Interactive live cooking, temperature, weight, and distance unit converter.",
+        },
+        {
+          id: "quiz",
+          marker: "❖🪁[quiz|q=What is d/dx sin(x)?|options=cos(x);-cos(x);tan(x)|answer=cos(x)|exp=The derivative of sin(x) is cos(x).]🪁❖",
+          params: "q=<question>, options=<semicolon-separated>, answer=<exact option>, exp=<explanation>",
+          description: "Interactive instant multiple-choice quiz card with immediate right/wrong feedback.",
+        },
+        {
+          id: "breathe",
+          marker: "❖🪁[breathe|seconds=4]🪁❖",
+          params: "seconds=<3..8>",
+          description: "Guided animated Box Breathing focus/calm reset widget.",
+        },
+        {
+          id: "decision",
+          marker: "❖🪁[decision|title=Option A vs Option B|a=Option A|b=Option B]🪁❖",
+          params: "title=<text>, a=<label>, b=<label>",
+          description: "Interactive side-by-side weighted decision scorer with sliders.",
+        },
       ],
     });
   }

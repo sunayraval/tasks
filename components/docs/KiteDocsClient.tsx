@@ -634,31 +634,31 @@ export function KiteDocsClient() {
       {
         id: "gemini-chrome-ext",
         group: "Integrations & Setup",
-        title: "Kite Studio Chrome Extension (Live UI on gemini.google.com)",
-        shortTitle: "Gemini Chrome Ext",
+        title: "Widgets for Gemini (Chrome Extension)",
+        shortTitle: "Widgets for Gemini",
         icon: <LayoutGrid className="w-3.5 h-3.5" />,
-        keywords: "chrome extension gemini web widget inline ui kite-ui iframe manifest v3 unpacked saved info",
+        keywords: "widgets for gemini chrome extension timer stopwatch checklist unit converter quiz breathe decision inline ui",
         summary:
-          "Consumer Gemini Pro doesn't natively mount SEP-1865 MCP App iframes yet — this lightweight Manifest V3 Chrome extension renders the full 6-tab interactive Kite Studio widget directly inline inside gemini.google.com chats and as a floating drawer.",
+          "A Manifest V3 Chrome extension that renders localized interactive widgets inline anywhere inside gemini.google.com — both two-way Kite workspace blocks AND everyday widgets like recipe timers, checklists, converters, quizzes, and breathing guides.",
         content: (
           <div className="space-y-4">
             <FeatureGrid
               items={[
                 {
-                  title: "Localized Modular UI Blocks",
-                  desc: "Gemini calls list_ui_blocks to discover all 9 widgets (flight, tasks, my_day, grades, exams, flashcards, prowrite, journey, stats) and drops ❖🪁[block]🪁❖ markers anywhere in its reply — no code fences or bulky hub needed.",
+                  title: "9 Live Two-Way Kite Blocks",
+                  desc: "flight, tasks, my_day, grades (What-If sliders), exams, flashcards (Mistake Vault), prowrite, journey, and stats — dropped anywhere inline via ❖🪁[block]🪁❖.",
                 },
                 {
-                  title: "Full Two-Way MCP Execution",
-                  desc: "Check off tasks, launch/control Focus Flights (JFK → LHR), run Smart Auto-Plan, drag What-If Final Exam sliders, flip Mistake Vault flashcards, and update your Brag Sheet — all synced directly to Kite.",
+                  title: "8 Everyday Standalone Widgets",
+                  desc: "timer (with soft chime for recipes/study), stopwatch (with laps), checklist, counter, unit converter (cooking/temp/weight/distance), quiz, breathe (box breathing), and decision scorer.",
                 },
                 {
-                  title: "Floating 🪁 Kite Studio Drawer",
-                  desc: "Adds a subtle bottom-right toggle pill on gemini.google.com so you can open Kite Studio anytime mid-chat without typing @Kite.",
+                  title: "Dynamic Discovery via list_ui_blocks",
+                  desc: "Gemini calls Kite's list_ui_blocks MCP tool to discover every widget and marker automatically — zero need to edit your Gemini rules when new widgets ship.",
                 },
                 {
-                  title: "Zero CSP Conflicts",
-                  desc: "Hosted as an extension iframe (chrome-extension://.../studio.html) backed by a stateless MV3 service worker — never blocked by Gemini's page CSP.",
+                  title: "Floating ❖ Widgets Drawer",
+                  desc: "Includes a subtle bottom-right toggle pill on gemini.google.com to pop open the full 6-tab Kite Studio anytime mid-chat.",
                 },
               ]}
             />
