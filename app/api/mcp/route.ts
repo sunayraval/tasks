@@ -546,6 +546,15 @@ const APP_CALLABLE_META = {
 function buildToolCatalog(allowWrites: boolean) {
   const readTools = [
     {
+      name: "list_ui_blocks",
+      title: "List Available Kite UI Blocks",
+      description:
+        "Returns all modular interactive Kite UI blocks you can embed inline anywhere in your reply using the exact marker format ❖🪁[block_name]🪁❖ (or with optional params like ❖🪁[tasks|filter=urgent]🪁❖). Call this whenever you want to show a localized interactive widget.",
+      inputSchema: { type: "object", properties: {} },
+      annotations: READ_ANNOTATIONS,
+      _meta: APP_CALLABLE_META,
+    },
+    {
       name: "open_kite_studio",
       title: "Open Kite Studio",
       description:
@@ -1143,6 +1152,65 @@ async function executeTool(
   const cfg = user.config;
 
   // --- READ + INTERACTIVE STUDIO TOOLS ---
+
+  if (name === "list_ui_blocks") {
+    await recordMcpActivity(user, name, "Returned modular UI block catalog", true);
+    return mcpText({
+      markerFormat: "❖🪁[block_name]🪁❖",
+      markerWithParamsFormat: "❖🪁[block_name|key=value]🪁❖",
+      usageRule:
+        "Place a marker on its own line anywhere in your reply (no code fences needed!) to render a compact, localized interactive Kite widget right at that spot. You may include multiple different blocks in one reply.",
+      blocks: [
+        {
+          id: "flight",
+          marker: "❖🪁[flight]🪁❖",
+          description: "Live Apple-style JFK→LHR Focus Flight timer with Pause/Resume/+15m/Land or quick Take Off launcher.",
+        },
+        {
+          id: "tasks",
+          marker: "❖🪁[tasks]🪁❖",
+          params: "filter=open|urgent|canvas|done (e.g. ❖🪁[tasks|filter=urgent]🪁❖)",
+          description: "Interactive task checklist with checkboxes, quick add, subtasks, and overdue batch move.",
+        },
+        {
+          id: "my_day",
+          marker: "❖🪁[my_day]🪁❖",
+          description: "Today's visual time-blocked schedule with live NOW badge, Smart Auto-Plan, ±15m shift, and block checkboxes.",
+        },
+        {
+          id: "grades",
+          marker: "❖🪁[grades]🪁❖",
+          params: "course=<code_substring> (e.g. ❖🪁[grades|course=Calc]🪁❖)",
+          description: "Live Canvas course grade cards + interactive What-If Final Exam sliders.",
+        },
+        {
+          id: "exams",
+          marker: "❖🪁[exams]🪁❖",
+          description: "Upcoming tracked exams countdown card with inline + Track Exam.",
+        },
+        {
+          id: "flashcards",
+          marker: "❖🪁[flashcards]🪁❖",
+          description: "Interactive my flo Mistake Vault spaced-repetition flashcard reviewer + quick study note input.",
+        },
+        {
+          id: "prowrite",
+          marker: "❖🪁[prowrite]🪁❖",
+          description: "ProWrite essay cards with word counts, draft preview, and inline + Brag Sheet input.",
+        },
+        {
+          id: "journey",
+          marker: "❖🪁[journey]🪁❖",
+          description: "Active my journey roadmap progress bar with clickable milestone toggles.",
+        },
+        {
+          id: "stats",
+          marker: "❖🪁[stats]🪁❖",
+          description: "Compact 4-tile Bento KPI strip (Open Tasks, My Day %, Canvas Avg, Study Mastery).",
+        },
+      ],
+    });
+  }
 
   if (name === "open_kite_studio") {
     const rawTab = String(args.tab || "overview") as StudioViewTab;
@@ -2582,7 +2650,7 @@ async function handleSingleRpc(
           },
           serverInfo: SERVER_INFO,
           instructions:
-            "Kite is the user's personal student & productivity workspace (tasks, My Day schedule, Focus Flight, Canvas grades/exams, my flo study studio, ProWrite essays & Brag Sheet, and my journey). Call open_kite_studio or get_kite_overview for an interactive dashboard, and check get_memory_and_skills before scheduling.",
+            "Kite is the user's personal student & productivity workspace (tasks, My Day schedule, Focus Flight, Canvas grades/exams, my flo study studio, ProWrite essays & Brag Sheet, and my journey). Call get_memory_and_skills before scheduling. To embed localized interactive UI widgets anywhere in your reply, call list_ui_blocks and place markers like ❖🪁[tasks]🪁❖ or ❖🪁[my_day]🪁❖ directly on their own line (no code block needed).",
         },
       },
     };

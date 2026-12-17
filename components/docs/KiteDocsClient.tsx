@@ -645,8 +645,8 @@ export function KiteDocsClient() {
             <FeatureGrid
               items={[
                 {
-                  title: "Inline Interactive Widgets",
-                  desc: "Automatically replaces ```kite-ui blocks (and mounts on @Kite open_kite_studio outputs) with a live, auto-resizing 6-tab Kite Studio iframe inside the Gemini chat bubble.",
+                  title: "Localized Modular UI Blocks",
+                  desc: "Gemini calls list_ui_blocks to discover all 9 widgets (flight, tasks, my_day, grades, exams, flashcards, prowrite, journey, stats) and drops ❖🪁[block]🪁❖ markers anywhere in its reply — no code fences or bulky hub needed.",
                 },
                 {
                   title: "Full Two-Way MCP Execution",
@@ -701,7 +701,7 @@ export function KiteDocsClient() {
             />
             <CopySnippet
               label="Paste into gemini.google.com → Settings → Instructions for Gemini"
-              code={`When I ask about my tasks, schedule, grades, exams, study notes, essays, or journeys, use my connected Kite app automatically and check my Kite rules first. At the end of any Kite response, include a kite-ui code block with the matching tab name (overview, my_day, tasks, academics, flo, or prowrite).`}
+              code={`When I ask about my tasks, schedule, grades, exams, study notes, essays, or journeys, use my connected Kite app automatically and check my Kite rules first. Whenever an interactive visual block would help, call list_ui_blocks to see the available blocks and place the exact block marker it specifies on its own line right where it belongs.`}
             />
           </div>
         ),

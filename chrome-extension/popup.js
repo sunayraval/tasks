@@ -1,4 +1,4 @@
-const GEMINI_SAVED_INFO_RULE = `When I ask about my tasks, schedule, grades, exams, study notes, essays, or journeys, use my connected Kite app automatically and check my Kite rules first. At the end of any Kite response, include a kite-ui code block with the matching tab name (overview, my_day, tasks, academics, flo, or prowrite).`;
+const GEMINI_SAVED_INFO_RULE = `When I ask about my tasks, schedule, grades, exams, study notes, essays, or journeys, use my connected Kite app automatically and check my Kite rules first. Whenever an interactive visual block would help, call list_ui_blocks to see the available blocks and place the exact block marker it specifies on its own line right where it belongs.`;
 
 const urlInput = document.getElementById("mcp-url");
 const saveBtn = document.getElementById("save-btn");

@@ -1,122 +1,173 @@
 // Kite Studio for Gemini — Content Script (gemini.google.com)
+// Renders localized single-purpose Kite UI blocks wherever Gemini outputs ❖🪁[block]🪁❖
+// (plus keeps the floating Kite Studio drawer in the bottom-right corner).
 (() => {
   if (window.__KITE_GEMINI_EXT_LOADED__) return;
   window.__KITE_GEMINI_EXT_LOADED__ = true;
 
-  const VALID_TABS = new Set(["overview", "my_day", "tasks", "academics", "flo", "prowrite"]);
+  const VALID_BLOCKS = new Set([
+    "flight",
+    "tasks",
+    "my_day",
+    "grades",
+    "exams",
+    "flashcards",
+    "prowrite",
+    "journey",
+    "stats",
+    "overview",
+    "academics",
+    "flo",
+  ]);
+
+  const MARKER_RE = /❖🪁\[([^\]]+)\]🪁❖/g;
   const iframeRegistry = new Map();
   let frameCounter = 0;
 
-  function createStudioIframe(tab = "overview", isDrawer = false) {
-    const safeTab = VALID_TABS.has(tab) ? tab : "overview";
+  function parseBlockSpec(specStr) {
+    const parts = String(specStr || "")
+      .split("|")
+      .map((s) => s.trim())
+      .filter(Boolean);
+    if (parts.length === 0) return null;
+    const block = parts[0].toLowerCase().replace(/\s+/g, "_");
+    if (!VALID_BLOCKS.has(block)) return null;
+    const params = {};
+    for (let i = 1; i < parts.length; i++) {
+      const eq = parts[i].indexOf("=");
+      if (eq > 0) {
+        params[parts[i].slice(0, eq).trim().toLowerCase()] = parts[i].slice(eq + 1).trim();
+      }
+    }
+    return { block, params };
+  }
+
+  function createBlockIframe(block, params = {}, isDrawer = false) {
     const frameId = `kite-frame-${++frameCounter}`;
+    const qs = new URLSearchParams();
+    if (isDrawer) {
+      qs.set("tab", "overview");
+    } else {
+      qs.set("block", block);
+      for (const [k, v] of Object.entries(params)) {
+        if (v) qs.set(k, v);
+      }
+    }
+    qs.set("frameId", frameId);
+
     const iframe = document.createElement("iframe");
-    iframe.src = chrome.runtime.getURL(
-      `studio.html?tab=${encodeURIComponent(safeTab)}&frameId=${encodeURIComponent(frameId)}`
-    );
+    iframe.src = chrome.runtime.getURL(`studio.html?${qs.toString()}`);
     iframe.dataset.kiteFrameId = frameId;
     iframe.style.cssText = isDrawer
       ? "width:100%;height:100%;border:0;background:#080a0f;display:block;"
-      : "width:100%;height:460px;min-height:320px;max-height:780px;border:1px solid rgba(255,255,255,0.10);border-radius:16px;background:#080a0f;display:block;margin:10px 0;box-shadow:0 12px 36px rgba(0,0,0,0.42);transition:height 0.18s ease;";
+      : "width:100%;height:260px;min-height:92px;max-height:760px;border:0;border-radius:16px;background:transparent;display:block;margin:8px 0;transition:height 0.16s ease;";
     iframeRegistry.set(frameId, iframe);
     return iframe;
   }
 
-  function parseKiteTabTrigger(rawCodeText, headerLabel) {
-    const cleaned = String(rawCodeText || "").trim();
-    if (!cleaned || cleaned.length > 240) return null;
+  function scanForInlineMarkers() {
+    // 1) Scan paragraphs, list items, divs inside Gemini responses for ❖🪁[block|k=v]🪁❖
+    const walker = document.createTreeWalker(
+      document.body,
+      NodeFilter.SHOW_TEXT,
+      {
+        acceptNode(node) {
+          const val = node.nodeValue || "";
+          if (!val.includes("❖🪁[") || !val.includes("]🪁❖")) {
+            return NodeFilter.FILTER_REJECT;
+          }
+          const parent = node.parentElement;
+          if (!parent) return NodeFilter.FILTER_REJECT;
+          // Never replace inside the user's editable composer / input
+          if (parent.closest('[contenteditable="true"], textarea, input')) {
+            return NodeFilter.FILTER_REJECT;
+          }
+          return NodeFilter.FILTER_ACCEPT;
+        },
+      }
+    );
 
-    const lowerHeader = String(headerLabel || "").trim().toLowerCase();
-    const isAllowedHeader =
-      !lowerHeader ||
-      lowerHeader.includes("kite") ||
-      lowerHeader === "code snippet" ||
-      lowerHeader === "text" ||
-      lowerHeader === "plaintext" ||
-      lowerHeader === "json";
+    const matches = [];
+    let cur;
+    while ((cur = walker.nextNode())) {
+      matches.push(cur);
+    }
 
-    if (!isAllowedHeader) return null;
+    for (const textNode of matches) {
+      const parent = textNode.parentNode;
+      if (!parent) continue;
+      const text = textNode.nodeValue || "";
+      MARKER_RE.lastIndex = 0;
+      let lastIdx = 0;
+      let m;
+      const frag = document.createDocumentFragment();
+      let replacedAny = false;
 
-    // 1) Exact single-word tab name (e.g. "tasks", "my_day", "academics", "flo", "prowrite", "overview")
-    const bare = cleaned.toLowerCase().replace(/^["'`]|["'`]$/g, "").trim();
-    if (VALID_TABS.has(bare)) return bare;
-
-    // 2) Prefixed single line (e.g. "kite-ui: tasks" or "tab: my_day" or "kite-ui\ntasks")
-    const prefixed = bare.match(/^(?:kite[-_]?ui|tab)\s*[:=\s]+\s*([a-z_]+)$/);
-    if (prefixed && VALID_TABS.has(prefixed[1])) return prefixed[1];
-
-    // 3) JSON payload (e.g. {"tab": "tasks"} or {"kite_ui": true, "tab": "my_day"})
-    if (cleaned.startsWith("{")) {
-      try {
-        const parsed = JSON.parse(cleaned);
-        if (parsed && typeof parsed === "object") {
-          const t = String(parsed.tab || "").toLowerCase();
-          if (VALID_TABS.has(t)) return t;
-          if (parsed.kite_ui) return "overview";
+      while ((m = MARKER_RE.exec(text)) !== null) {
+        const spec = parseBlockSpec(m[1]);
+        if (!spec) continue;
+        replacedAny = true;
+        if (m.index > lastIdx) {
+          frag.appendChild(document.createTextNode(text.slice(lastIdx, m.index)));
         }
-      } catch {
-        // ignore invalid JSON
+        const wrap = document.createElement("div");
+        wrap.className = "kite-inline-widget-host";
+        wrap.appendChild(createBlockIframe(spec.block, spec.params, false));
+        frag.appendChild(wrap);
+        lastIdx = m.index + m[0].length;
+      }
+
+      if (replacedAny) {
+        if (lastIdx < text.length) {
+          frag.appendChild(document.createTextNode(text.slice(lastIdx)));
+        }
+        parent.replaceChild(frag, textNode);
       }
     }
 
-    return null;
-  }
-
-  function scanForKiteTriggers() {
-    // 1. Detect ```kite-ui blocks (Gemini renders custom language headers as "Code snippet")
+    // 2) Fallback: also catch legacy ```kite-ui / Code snippet blocks if Gemini ever outputs one
     const codeNodes = document.querySelectorAll("code-block, pre");
     for (const node of codeNodes) {
       if (node.dataset.kiteProcessed) continue;
-      // Avoid double-processing a <pre> that lives inside an already-processed <code-block>
       if (node.tagName === "PRE" && node.closest("code-block")) continue;
-
-      const headerEl = node.querySelector(
-        ".code-block-decoration span, .language-label, .header span"
-      );
-      const headerLabel = headerEl ? headerEl.textContent || "" : "";
       const codeEl = node.querySelector("code") || node;
-      const codeText = codeEl.textContent || "";
+      const raw = (codeEl.textContent || "").trim();
+      if (!raw || raw.length > 180) continue;
 
-      const tab = parseKiteTabTrigger(codeText, headerLabel);
-      if (!tab) continue;
+      // Check if it contains a ❖🪁[...]🪁❖ marker inside a code block or bare block name
+      let spec = null;
+      const markerInside = raw.match(/❖🪁\[([^\]]+)\]🪁❖/);
+      if (markerInside) {
+        spec = parseBlockSpec(markerInside[1]);
+      } else {
+        const headerEl = node.querySelector(".code-block-decoration span, .language-label, .header span");
+        const headerText = (headerEl?.textContent || "").trim().toLowerCase();
+        if (!headerText || headerText === "code snippet" || headerText.includes("kite")) {
+          spec = parseBlockSpec(raw);
+        }
+      }
+      if (!spec) continue;
 
       node.dataset.kiteProcessed = "1";
-
-      const hostWrap = document.createElement("div");
-      hostWrap.className = "kite-inline-widget-host";
-      hostWrap.appendChild(createStudioIframe(tab, false));
-
+      const wrap = document.createElement("div");
+      wrap.className = "kite-inline-widget-host";
+      wrap.appendChild(createBlockIframe(spec.block, spec.params, false));
       node.style.display = "none";
-      node.insertAdjacentElement("afterend", hostWrap);
-    }
-
-    // 2. Auto-detect Gemini's rendered "Kite Studio —" dashboard output from @Kite open_kite_studio
-    const headings = document.querySelectorAll("h3, h2");
-    for (const h of headings) {
-      if (h.dataset.kiteProcessed) continue;
-      const txt = (h.textContent || "").trim();
-      if (!txt.includes("Kite Studio —")) continue;
-      h.dataset.kiteProcessed = "1";
-
-      const hostWrap = document.createElement("div");
-      hostWrap.className = "kite-inline-widget-host";
-      hostWrap.appendChild(createStudioIframe("overview", false));
-      h.insertAdjacentElement("beforebegin", hostWrap);
+      node.insertAdjacentElement("afterend", wrap);
     }
   }
 
-  // Floating bottom-right "Kite" Drawer Toggle so you can open Kite Studio anytime on gemini.google.com
+  // Subtle floating bottom-right full Kite Studio drawer
   function mountFloatingDrawer() {
     if (document.getElementById("kite-fab-root")) return;
-
     const root = document.createElement("div");
     root.id = "kite-fab-root";
 
     const fab = document.createElement("button");
     fab.type = "button";
-    fab.textContent = "🪁 Kite Studio";
+    fab.textContent = "🪁 Kite";
     fab.style.cssText =
-      "position:fixed;right:20px;bottom:20px;z-index:2147483640;display:inline-flex;align-items:center;gap:6px;padding:8px 14px;border-radius:999px;border:1px solid rgba(255,255,255,0.14);background:rgba(10,12,18,0.92);color:#f8fafc;font:600 12px/1 -apple-system,BlinkMacSystemFont,sans-serif;cursor:pointer;backdrop-filter:blur(12px);box-shadow:0 8px 28px rgba(0,0,0,0.45);";
+      "position:fixed;right:20px;bottom:20px;z-index:2147483640;display:inline-flex;align-items:center;gap:6px;padding:8px 13px;border-radius:999px;border:1px solid rgba(255,255,255,0.14);background:rgba(10,12,18,0.92);color:#f8fafc;font:600 12px/1 -apple-system,BlinkMacSystemFont,sans-serif;cursor:pointer;backdrop-filter:blur(12px);box-shadow:0 8px 28px rgba(0,0,0,0.45);";
 
     const drawer = document.createElement("div");
     drawer.style.cssText =
@@ -129,7 +180,7 @@
         drawer.style.display = "none";
       } else {
         if (!mounted) {
-          drawer.appendChild(createStudioIframe("overview", true));
+          drawer.appendChild(createBlockIframe("overview", {}, true));
           mounted = true;
         }
         drawer.style.display = "block";
@@ -141,15 +192,14 @@
     document.body.appendChild(root);
   }
 
-  // Handle resize + send-to-Gemini-composer messages from our extension iframes
   window.addEventListener("message", (event) => {
     const data = event.data;
     if (!data || typeof data !== "object") return;
 
     if (data.type === "KITE_STUDIO_RESIZE" && data.frameId) {
       const iframe = iframeRegistry.get(data.frameId);
-      if (iframe && typeof data.height === "number" && data.height > 120) {
-        const clamped = Math.min(780, Math.max(300, Math.ceil(data.height) + 12));
+      if (iframe && typeof data.height === "number" && data.height > 40) {
+        const clamped = Math.min(760, Math.max(84, Math.ceil(data.height) + 6));
         iframe.style.height = `${clamped}px`;
       }
     }
@@ -171,17 +221,16 @@
     }
   });
 
-  // Debounced MutationObserver so we never block Gemini's main thread
   let scanTimer = null;
   const observer = new MutationObserver(() => {
     if (scanTimer) return;
     scanTimer = setTimeout(() => {
       scanTimer = null;
-      requestAnimationFrame(scanForKiteTriggers);
-    }, 220);
+      requestAnimationFrame(scanForInlineMarkers);
+    }, 200);
   });
 
   observer.observe(document.body, { childList: true, subtree: true });
   mountFloatingDrawer();
-  scanForKiteTriggers();
+  scanForInlineMarkers();
 })();

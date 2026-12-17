@@ -883,3 +883,40 @@
     ::-webkit-scrollbar { width: 8px; height: 8px; }
     ::-webkit-scrollbar-thumb { background: var(--scrollbar-thumb); border-radius: 99px; }
   }
+
+  /* Localized single-block mode (no 6-tab hub chrome) */
+  body.localized-mode {
+    background: transparent;
+  }
+  body.localized-mode .shell {
+    max-width: 100%;
+    padding: 4px 2px 6px;
+    gap: 8px;
+  }
+  body.localized-mode .topbar,
+  body.localized-mode .tablist,
+  body.localized-mode #flight-slot {
+    display: none;
+  }
+  body.localized-mode.block-flight #flight-slot {
+    display: block;
+  }
+  body.localized-mode.block-flight [role="tabpanel"] {
+    display: none;
+  }
+  .localized-bar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 0 4px;
+    margin-bottom: -2px;
+  }
+  .localized-tag {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    font-size: 11px;
+    font-weight: 600;
+    color: var(--kite-muted);
+    letter-spacing: 0.01em;
+  }
