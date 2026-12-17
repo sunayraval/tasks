@@ -483,6 +483,12 @@ async function mcpUiResult(
       workspace,
       result: modelPayload,
     },
+    _meta: {
+      ui: {
+        resourceUri: KITE_STUDIO_RESOURCE_URI,
+      },
+      "ui/resourceUri": KITE_STUDIO_RESOURCE_URI,
+    },
   };
 }
 
@@ -2680,7 +2686,15 @@ async function handleSingleRpc(
               description:
                 "Interactive 6-tab Kite workspace UI (Overview, My Day, Tasks, Academics What-If, Study Flo Flashcards, ProWrite & Journeys)",
               mimeType: KITE_STUDIO_MIME_TYPE,
-              _meta: { ui: { prefersBorder: false } },
+              _meta: {
+                ui: {
+                  prefersBorder: false,
+                  csp: {
+                    connectDomains: [],
+                    resourceDomains: [],
+                  },
+                },
+              },
             },
             {
               uri: "kite://daily-brief",
@@ -2732,7 +2746,15 @@ async function handleSingleRpc(
                 uri: KITE_STUDIO_RESOURCE_URI,
                 mimeType: KITE_STUDIO_MIME_TYPE,
                 text: KITE_STUDIO_HTML,
-                _meta: { ui: { prefersBorder: false } },
+                _meta: {
+                  ui: {
+                    prefersBorder: false,
+                    csp: {
+                      connectDomains: [],
+                      resourceDomains: [],
+                    },
+                  },
+                },
               },
             ],
           },
