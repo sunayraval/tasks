@@ -1,7 +1,4 @@
-const GEMINI_SAVED_INFO_RULE = `Whenever you use @Kite tools or I ask to see my Kite dashboard, tasks, My Day schedule, Canvas grades, study vault, or ProWrite essays, append this exact fenced code block at the end of your reply (pick tab: "overview", "my_day", "tasks", "academics", "flo", or "prowrite") so my Kite Studio Chrome extension renders the live interactive widget inline:
-\`\`\`kite-ui
-{"tab": "overview"}
-\`\`\``;
+const GEMINI_SAVED_INFO_RULE = `When I ask about my tasks, schedule, grades, exams, study notes, essays, or journeys, use my connected Kite app automatically and check my Kite rules first. At the end of any Kite response, include a kite-ui code block with the matching tab name (overview, my_day, tasks, academics, flo, or prowrite).`;
 
 const urlInput = document.getElementById("mcp-url");
 const saveBtn = document.getElementById("save-btn");

@@ -701,14 +701,7 @@ export function KiteDocsClient() {
             />
             <CopySnippet
               label="Paste into gemini.google.com → Settings → Instructions for Gemini"
-              code={`I have my Kite workspace connected via the Kite MCP app and the Kite Studio Chrome extension.
-
-1. Whenever I ask about my tasks, My Day schedule, Focus Flight, Canvas grades, exams, my flo study track, Mistake Vault, ProWrite essays, Brag Sheet, or my journey — or ask you to create, edit, complete, or schedule anything — use my connected Kite MCP tools automatically (check get_memory_and_skills before scheduling so you follow my personal rules).
-2. Whenever you show my Kite data or finish updating Kite, append this exact fenced code block at the very end of your response so my Chrome extension renders the live interactive Kite Studio widget inline (choose the best matching tab from: "overview", "my_day", "tasks", "academics", "flo", or "prowrite"):
-
-\`\`\`kite-ui
-{"tab": "overview"}
-\`\`\``}
+              code={`When I ask about my tasks, schedule, grades, exams, study notes, essays, or journeys, use my connected Kite app automatically and check my Kite rules first. At the end of any Kite response, include a kite-ui code block with the matching tab name (overview, my_day, tasks, academics, flo, or prowrite).`}
             />
           </div>
         ),

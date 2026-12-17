@@ -22,41 +22,65 @@
     return iframe;
   }
 
-  function extractTabFromCodeText(rawText) {
-    const trimmed = String(rawText || "").trim();
-    if (!trimmed.startsWith("{")) return "overview";
-    try {
-      const parsed = JSON.parse(trimmed);
-      if (parsed && typeof parsed.tab === "string" && VALID_TABS.has(parsed.tab)) {
-        return parsed.tab;
+  function parseKiteTabTrigger(rawCodeText, headerLabel) {
+    const cleaned = String(rawCodeText || "").trim();
+    if (!cleaned || cleaned.length > 240) return null;
+
+    const lowerHeader = String(headerLabel || "").trim().toLowerCase();
+    const isAllowedHeader =
+      !lowerHeader ||
+      lowerHeader.includes("kite") ||
+      lowerHeader === "code snippet" ||
+      lowerHeader === "text" ||
+      lowerHeader === "plaintext" ||
+      lowerHeader === "json";
+
+    if (!isAllowedHeader) return null;
+
+    // 1) Exact single-word tab name (e.g. "tasks", "my_day", "academics", "flo", "prowrite", "overview")
+    const bare = cleaned.toLowerCase().replace(/^["'`]|["'`]$/g, "").trim();
+    if (VALID_TABS.has(bare)) return bare;
+
+    // 2) Prefixed single line (e.g. "kite-ui: tasks" or "tab: my_day" or "kite-ui\ntasks")
+    const prefixed = bare.match(/^(?:kite[-_]?ui|tab)\s*[:=\s]+\s*([a-z_]+)$/);
+    if (prefixed && VALID_TABS.has(prefixed[1])) return prefixed[1];
+
+    // 3) JSON payload (e.g. {"tab": "tasks"} or {"kite_ui": true, "tab": "my_day"})
+    if (cleaned.startsWith("{")) {
+      try {
+        const parsed = JSON.parse(cleaned);
+        if (parsed && typeof parsed === "object") {
+          const t = String(parsed.tab || "").toLowerCase();
+          if (VALID_TABS.has(t)) return t;
+          if (parsed.kite_ui) return "overview";
+        }
+      } catch {
+        // ignore invalid JSON
       }
-    } catch {
-      // fallback
     }
-    return "overview";
+
+    return null;
   }
 
   function scanForKiteTriggers() {
-    // 1. Detect ```kite-ui fenced code blocks (Angular <code-block> or plain <pre><code>)
+    // 1. Detect ```kite-ui blocks (Gemini renders custom language headers as "Code snippet")
     const codeNodes = document.querySelectorAll("code-block, pre");
     for (const node of codeNodes) {
       if (node.dataset.kiteProcessed) continue;
+      // Avoid double-processing a <pre> that lives inside an already-processed <code-block>
+      if (node.tagName === "PRE" && node.closest("code-block")) continue;
 
-      const text = (node.textContent || "").trim();
-      const isKiteLang =
-        /\bkite-ui\b/i.test(node.querySelector(".code-block-decoration, .language-label, span")?.textContent || "") ||
-        Boolean(node.querySelector("code.language-kite-ui")) ||
-        (text.startsWith("kite-ui") && text.includes("{"));
+      const headerEl = node.querySelector(
+        ".code-block-decoration span, .language-label, .header span"
+      );
+      const headerLabel = headerEl ? headerEl.textContent || "" : "";
+      const codeEl = node.querySelector("code") || node;
+      const codeText = codeEl.textContent || "";
 
-      const looksLikeKiteJson =
-        text.includes('"kite_ui"') ||
-        (isKiteLang && text.includes("{"));
-
-      if (!isKiteLang && !looksLikeKiteJson) continue;
+      const tab = parseKiteTabTrigger(codeText, headerLabel);
+      if (!tab) continue;
 
       node.dataset.kiteProcessed = "1";
-      const codeEl = node.querySelector("code") || node;
-      const tab = extractTabFromCodeText(codeEl.textContent || "");
 
       const hostWrap = document.createElement("div");
       hostWrap.className = "kite-inline-widget-host";
