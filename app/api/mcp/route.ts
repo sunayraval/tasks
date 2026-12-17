@@ -547,16 +547,16 @@ function buildToolCatalog(allowWrites: boolean) {
   const readTools = [
     {
       name: "open_kite_studio",
-      title: "Open Kite Studio UI",
+      title: "Open Kite Studio",
       description:
-        "Launch the interactive Kite Studio dashboard UI inline in chat (Overview, My Day timeline, Tasks board, Canvas Academics & What-If calculator, my flo Mistake Vault flashcards, ProWrite & Journeys).",
+        "Fetch and render the user's Kite Studio dashboard (Overview, My Day timeline, Tasks, Canvas Academics, my flo Study Studio, ProWrite & Journeys). Returns both an interactive MCP App UI (ui://kite/studio.html) for UI-capable hosts and a clean visual Markdown dashboard in content — present the dashboard cleanly to the user.",
       inputSchema: {
         type: "object",
         properties: {
           tab: {
             type: "string",
             enum: ["overview", "my_day", "tasks", "academics", "flo", "prowrite"],
-            description: "Which tab to open initially (default 'overview')",
+            description: "Which tab to focus on (default 'overview')",
           },
         },
       },
@@ -1156,18 +1156,77 @@ async function executeTool(
     ];
     const view: StudioViewTab = validTabs.includes(rawTab) ? rawTab : "overview";
     const tasks = await fetchUserTasks(user);
+    const snap = await buildStudioSnapshot(user, tasks);
     await recordMcpActivity(user, name, `Opened Kite Studio (${view})`, true);
-    return mcpUiResult(
-      user,
-      view,
-      {
-        studioOpened: true,
-        activeTab: view,
-        openTasks: tasks.filter((t) => !isTaskDoneStatus(t)).length,
-        myDayBlocks: (cfg.myDaySchedule?.blocks || []).length,
+
+    const makeBar = (pct: number) => {
+      const filled = Math.round(Math.min(100, Math.max(0, pct)) / 10);
+      return `${"█".repeat(filled)}${"░".repeat(10 - filled)} ${Math.round(pct)}%`;
+    };
+
+    const mdLines: string[] = [
+      `### 🪁 Kite Studio — ${snap.user} (${snap.today})`,
+      "",
+      `| Metric | Status |`,
+      `| :--- | :--- |`,
+      `| **Open Tasks** | ${snap.stats.openCount} open (${snap.stats.urgentCount} high/urgent${snap.stats.overdueCount > 0 ? `, ${snap.stats.overdueCount} overdue` : ""}) |`,
+      `| **My Day** | ${snap.myDay.blocks.length > 0 ? `${makeBar(snap.stats.myDayDonePct)} (${snap.myDay.blocks.length} blocks)` : "Not scheduled yet"} |`,
+      `| **Canvas Avg** | ${snap.stats.gpaAvgPct !== null ? `${snap.stats.gpaAvgPct.toFixed(1)}% across ${snap.academics.courses.length} courses` : "Not synced"} |`,
+      `| **my flo Study** | ${snap.flo.title ? `${snap.flo.title} · ${makeBar(snap.flo.progressPct)}` : "No active track"} (${snap.stats.dueMistakesCount} mistakes due) |`,
+    ];
+
+    if (snap.activeFlight && snap.activeFlight.phase === "airborne") {
+      mdLines.push(
+        "",
+        `**✈ Active Focus Flight:** \`${snap.activeFlight.originCode} ━━✈︎━━ ${snap.activeFlight.destCode}\` — ${snap.activeFlight.objective}`
+      );
+    }
+
+    if (snap.myDay.blocks.length > 0) {
+      mdLines.push("", "#### Today's Schedule");
+      for (const b of snap.myDay.blocks.slice(0, 8)) {
+        mdLines.push(
+          `- ${b.completed ? "[x]" : "[ ]"} \`${b.startTime}–${b.endTime}\` **${b.title}**`
+        );
+      }
+    }
+
+    const openTop = snap.tasks
+      .filter((t) => t.status.toLowerCase() !== "done" && t.status.toLowerCase() !== "completed")
+      .slice(0, 8);
+    if (openTop.length > 0) {
+      mdLines.push("", "#### Top Open Tasks");
+      for (const t of openTop) {
+        const meta = [t.priority, t.course, t.due_date ? `due ${t.due_date}` : null]
+          .filter(Boolean)
+          .join(" · ");
+        mdLines.push(`- [ ] **${t.title}** *(${meta})*`);
+      }
+    }
+
+    if (snap.academics.courses.some((c) => c.currentScore !== null)) {
+      mdLines.push("", "#### Live Canvas Grades");
+      for (const c of snap.academics.courses.filter((x) => x.currentScore !== null).slice(0, 6)) {
+        mdLines.push(
+          `- **${c.courseCode}**: ${Number(c.currentScore).toFixed(1)}%${c.currentGrade ? ` (${c.currentGrade})` : ""} \`${makeBar(Number(c.currentScore))}\``
+        );
+      }
+    }
+
+    mdLines.push("", `[Open Full Kite Workspace ↗](https://kite.sunayraval.com)`);
+
+    return {
+      content: [{ type: "text", text: mdLines.join("\n") }],
+      structuredContent: {
+        view,
+        workspace: snap,
+        result: { studioOpened: true, activeTab: view },
       },
-      tasks
-    );
+      _meta: {
+        ui: { resourceUri: KITE_STUDIO_RESOURCE_URI },
+        "ui/resourceUri": KITE_STUDIO_RESOURCE_URI,
+      },
+    };
   }
 
   if (name === "get_kite_overview") {
