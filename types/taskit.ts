@@ -311,6 +311,26 @@ export interface ActiveFlightSnapshot {
   updatedAt: string;
 }
 
+export interface CanvasUpcomingAssignmentSummary {
+  canvasAssignmentId: string;
+  courseId: number;
+  courseCode: string;
+  courseName?: string;
+  title: string;
+  dueDate: string | null;
+  dueAt?: string | null;
+  pointsPossible?: number | null;
+  score?: number | null;
+  submissionState?: string;
+  isSubmitted: boolean;
+  isMissing?: boolean;
+  isQuizOrExam?: boolean;
+  groupWeight?: number | null;
+  estimatedMinutes?: number;
+  priority?: "Urgent" | "High" | "Medium" | "Low";
+  htmlUrl?: string | null;
+}
+
 export interface CanvasApiSettings {
   baseUrl: string;
   accessToken: string;
@@ -318,6 +338,7 @@ export interface CanvasApiSettings {
   lastSyncedAt?: string | null;
   courses?: CanvasCourseSummary[];
   announcements?: CanvasAnnouncementItem[];
+  upcomingAssignments?: CanvasUpcomingAssignmentSummary[];
 }
 
 export interface NtfyBriefSettings {

@@ -2539,6 +2539,22 @@ export default function KiteWorkspacePage() {
             announcements: Array.isArray(data.announcements)
               ? data.announcements
               : [],
+            upcomingAssignments: syncedList.slice(0, 40).map((a) => ({
+              canvasAssignmentId: a.canvasAssignmentId,
+              courseId: Number(String(a.canvasAssignmentId).split("-")[0]) || 0,
+              courseCode: a.courseCode,
+              title: a.title,
+              dueDate: a.dueDate,
+              pointsPossible: a.pointsPossible,
+              score: a.score,
+              submissionState: a.submissionState,
+              isSubmitted: a.isSubmitted,
+              isQuizOrExam: a.isQuizOrExam,
+              groupWeight: a.groupWeight,
+              estimatedMinutes: a.estimatedMinutes,
+              priority: a.priority,
+              htmlUrl: a.htmlUrl,
+            })),
           },
         });
 

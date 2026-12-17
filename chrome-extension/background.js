@@ -5,6 +5,7 @@
 const READ_TOOLS = new Set([
   "open_kite_studio",
   "get_kite_overview",
+  "check_canvas",
   "list_tasks",
   "get_my_day",
   "get_academics",

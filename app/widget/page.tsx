@@ -814,6 +814,41 @@ function KiteWidgetInner() {
                           optimisticDone[taskItem.id] !== undefined
                             ? optimisticDone[taskItem.id]
                             : taskItem.done;
+                        const dueClean = taskItem.dueDate
+                          ? taskItem.dueDate.slice(0, 10)
+                          : null;
+                        let duePill: { label: string; cls: string } | null = null;
+                        if (dueClean && data?.todayYmd) {
+                          const d = new Date(`${dueClean}T00:00:00`);
+                          const b = new Date(`${data.todayYmd.slice(0, 10)}T00:00:00`);
+                          const diff = Math.round(
+                            (d.getTime() - b.getTime()) / 86400000
+                          );
+                          if (!isDone && diff < 0) {
+                            duePill = {
+                              label: `${Math.abs(diff)}d late`,
+                              cls: "text-rose-300 bg-rose-500/20 px-1.5 py-[1px] rounded-full",
+                            };
+                          } else if (!isDone && diff === 0) {
+                            duePill = {
+                              label: "Today",
+                              cls: "text-amber-200 bg-amber-500/20 px-1.5 py-[1px] rounded-full",
+                            };
+                          } else if (!isDone && diff === 1) {
+                            duePill = {
+                              label: "Tmrw",
+                              cls: "text-sky-300 bg-sky-500/15 px-1.5 py-[1px] rounded-full",
+                            };
+                          } else if (!Number.isNaN(d.getTime())) {
+                            duePill = {
+                              label: d.toLocaleDateString("en-US", {
+                                month: "short",
+                                day: "numeric",
+                              }),
+                              cls: "text-white/40",
+                            };
+                          }
+                        }
                         return (
                           <button
                             key={taskItem.id}
@@ -844,6 +879,13 @@ function KiteWidgetInner() {
                             {taskItem.courseCode && (
                               <span className="text-[10px] text-white/35 shrink-0">
                                 {taskItem.courseCode.slice(0, 8)}
+                              </span>
+                            )}
+                            {duePill && (
+                              <span
+                                className={`text-[9.5px] font-medium tabular-nums shrink-0 ${duePill.cls}`}
+                              >
+                                {duePill.label}
                               </span>
                             )}
                           </button>

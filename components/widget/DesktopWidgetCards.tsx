@@ -164,6 +164,41 @@ function parseHHMMToMins(hhmm: string): number {
   return (h || 0) * 60 + (m || 0);
 }
 
+function formatCompactDue(
+  dueYmd: string | null | undefined,
+  todayYmd: string | undefined,
+  isDone: boolean
+): { label: string; tone: "overdue" | "today" | "soon" | "muted" } | null {
+  if (!dueYmd) return null;
+  const clean = dueYmd.slice(0, 10);
+  const d = new Date(`${clean}T00:00:00`);
+  const months = [
+    "Jan",
+    "Feb",
+    "Mar",
+    "Apr",
+    "May",
+    "Jun",
+    "Jul",
+    "Aug",
+    "Sep",
+    "Oct",
+    "Nov",
+    "Dec",
+  ];
+  const shortCal = Number.isNaN(d.getTime())
+    ? clean
+    : `${months[d.getMonth()]} ${d.getDate()}`;
+  if (isDone || !todayYmd) return { label: shortCal, tone: "muted" };
+  const base = new Date(`${todayYmd.slice(0, 10)}T00:00:00`);
+  const diff = Math.round((d.getTime() - base.getTime()) / 86400000);
+  if (diff < 0) return { label: `${Math.abs(diff)}d late`, tone: "overdue" };
+  if (diff === 0) return { label: "Today", tone: "today" };
+  if (diff === 1) return { label: "Tmrw", tone: "soon" };
+  if (diff <= 5) return { label: `${diff}d`, tone: "soon" };
+  return { label: shortCal, tone: "muted" };
+}
+
 const RIM_SHADOW =
   "border border-white/[0.18] shadow-[inset_0_1px_0_0_rgba(255,255,255,0.34),inset_0_-0.5px_0_0_rgba(255,255,255,0.10)]";
 
@@ -548,6 +583,7 @@ export const DesktopWidgetCard: React.FC<DesktopWidgetCardProps> = ({
             tasks.slice(0, 4).map((t) => {
               const isDone =
                 optimisticDone[t.id] !== undefined ? optimisticDone[t.id] : t.done;
+              const dueMeta = formatCompactDue(t.dueDate, data?.todayYmd, isDone);
               return (
                 <button
                   key={t.id}
@@ -565,12 +601,27 @@ export const DesktopWidgetCard: React.FC<DesktopWidgetCardProps> = ({
                     <Check className="w-2 h-2" strokeWidth={3.2} />
                   </span>
                   <span
-                    className={`truncate ${
+                    className={`flex-1 truncate ${
                       isDone ? "line-through text-white/35" : "text-white/85"
                     }`}
                   >
                     {t.title}
                   </span>
+                  {dueMeta && (
+                    <span
+                      className={`shrink-0 rounded-full px-1.5 py-0.5 text-[9.5px] font-medium tabular-nums ${
+                        dueMeta.tone === "overdue"
+                          ? "bg-rose-500/20 text-rose-300"
+                          : dueMeta.tone === "today"
+                            ? "bg-amber-500/20 text-amber-200"
+                            : dueMeta.tone === "soon"
+                              ? "bg-sky-500/15 text-sky-300"
+                              : "text-white/40"
+                      }`}
+                    >
+                      {dueMeta.label}
+                    </span>
+                  )}
                 </button>
               );
             })

@@ -9,6 +9,8 @@
   const VALID_BLOCKS = new Set([
     "flight",
     "tasks",
+    "due",
+    "canvas",
     "my_day",
     "grades",
     "exams",

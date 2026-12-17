@@ -599,19 +599,19 @@ export function KiteDocsClient() {
               items={[
                 {
                   title: "Interactive MCP App UI (SEP-1865)",
-                  desc: "Renders a live 6-tab Kite Studio widget inline inside Gemini, Claude & Antigravity: live JFK→LHR Focus Flight timer, clickable task/schedule checkboxes, What-If Final Exam sliders, and flippable Mistake Vault flashcards.",
+                  desc: "Renders a live 6-tab Kite Studio widget inline inside Gemini, Claude & Antigravity: due-date countdown badges, live JFK→LHR Focus Flight timer, 1-click Canvas LMS sync, inline task/subtask property editor, expandable sub-journeys, What-If Final Exam sliders, and flippable Mistake Vault flashcards.",
                 },
                 {
-                  title: "11 Read & Analytics Tools",
-                  desc: "open_kite_studio, get_kite_overview, list_tasks, get_my_day, get_academics, calculate_grade_what_if, get_productivity_stats, get_my_journey, get_my_flo, get_prowrite, and get_memory_and_skills.",
+                  title: "13 Read & Live Canvas Inspection Tools",
+                  desc: "list_ui_blocks, open_kite_studio, get_kite_overview, check_canvas (live Canvas grades, due dates, modules & announcements), list_tasks, get_my_day, get_academics, calculate_grade_what_if, get_productivity_stats, get_my_journey, get_my_flo, get_prowrite, and get_memory_and_skills.",
                 },
                 {
-                  title: "17 Two-Way Write Tools",
-                  desc: "create_task, complete_task, update_task, delete_task, batch_tasks, manage_subtasks, auto_plan_my_day, schedule_my_day, start_focus_flight, control_focus_flight, manage_exams_and_classes, manage_journey, save_prowrite_update, append_study_notes, log_mistake, review_mistake_vault, and save_memory_note.",
+                  title: "20 Full-Handshake Two-Way Write Tools",
+                  desc: "sync_canvas (live grade sync + assignment import), create_task, complete_task, update_task (every property + custom_properties), delete_task, batch_tasks, manage_subtasks (due dates, reorder, bulk), manage_journey (journeys, milestones, sub-journeys, descriptions & checkpoints), auto_plan_my_day, schedule_my_day, start_focus_flight, control_focus_flight, manage_exams_and_classes, save_prowrite_update, manage_flo_study, append_study_notes, log_mistake, review_mistake_vault, save_memory_note, and manage_workspace_schema.",
                 },
                 {
                   title: "MCP Prompts & Live Audit Log",
-                  desc: "Built-in morning_brief, plan_my_day, exam_triage, and essay_coach prompts — plus a live Recent MCP Activity feed in Settings.",
+                  desc: "Built-in morning_brief, plan_my_day, canvas_sync_and_triage, exam_triage, and essay_coach prompts — plus a live Recent MCP Activity feed in Settings.",
                 },
               ]}
             />
@@ -637,16 +637,16 @@ export function KiteDocsClient() {
         title: "Widgets for Gemini (Chrome Extension)",
         shortTitle: "Widgets for Gemini",
         icon: <LayoutGrid className="w-3.5 h-3.5" />,
-        keywords: "widgets for gemini chrome extension timer stopwatch checklist unit converter quiz breathe decision inline ui",
+        keywords: "widgets for gemini chrome extension timer stopwatch checklist unit converter quiz breathe decision inline ui canvas due",
         summary:
-          "A Manifest V3 Chrome extension that renders localized interactive widgets inline anywhere inside gemini.google.com — both two-way Kite workspace blocks AND everyday widgets like recipe timers, checklists, converters, quizzes, and breathing guides.",
+          "A Manifest V3 Chrome extension that renders localized interactive widgets inline anywhere inside gemini.google.com — both two-way Kite workspace blocks (with due countdowns, live Canvas sync, and sub-journeys) AND everyday widgets like recipe timers, checklists, converters, quizzes, and breathing guides.",
         content: (
           <div className="space-y-4">
             <FeatureGrid
               items={[
                 {
-                  title: "9 Live Two-Way Kite Blocks",
-                  desc: "flight, tasks, my_day, grades (What-If sliders), exams, flashcards (Mistake Vault), prowrite, journey, and stats — dropped anywhere inline via ❖🪁[block]🪁❖.",
+                  title: "11 Live Two-Way Kite Blocks",
+                  desc: "tasks (with Due Soon filter & inline property editor), due, canvas (live Canvas assignments & 1-click Sync/Import), grades (What-If sliders), exams, my_day, flight, journey (with sub-journeys), flashcards, prowrite, and stats — dropped inline via ❖🪁[block]🪁❖.",
                 },
                 {
                   title: "8 Everyday Standalone Widgets",

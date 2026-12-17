@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "Widgets for Gemini",
-  "version": "1.1.0",
+  "version": "1.2.0",
   "description": "Renders interactive inline widgets inside gemini.google.com — timers, checklists, converters, quizzes, breathing guides, and two-way Kite workspace blocks.",
   "icons": {
     "16": "icons/icon-16.png",

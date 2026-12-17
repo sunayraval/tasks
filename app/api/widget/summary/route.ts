@@ -158,7 +158,7 @@ export async function GET(request: Request) {
     const todayPool = allTasks.filter((t) => {
       const ymd = t.due_date ? t.due_date.slice(0, 10) : null;
       if (t.is_canvas_assignment && ymd && ymd < todayYmd) return false;
-      if (t.section_group === "TODAY") return true;
+      if ((t.section_group || "").toUpperCase() === "TODAY") return true;
       if (ymd) return ymd <= todayYmd;
       return false;
     });

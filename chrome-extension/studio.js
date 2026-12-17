@@ -1,1 +1,3463 @@
-(()=>{var ee=(a,t,o)=>()=>{if(o)throw o[0];try{return a&&(t=a(a=0)),t}catch(i){throw o=[i],i}};var te=(a,t)=>()=>{try{return t||a((t={exports:{}}).exports,t),t.exports}catch(o){throw t=0,o}};function d(a,t,...o){let i=document.createElement(a);if(t)for(let[n,s]of Object.entries(t))s==null||s===!1||(n==="className"?i.className=String(s):n==="style"&&typeof s=="object"?Object.assign(i.style,s):n.startsWith("on")&&typeof s=="function"?i.addEventListener(n.slice(2).toLowerCase(),s):s===!0?i.setAttribute(n,""):i.setAttribute(n,String(s)));for(let n of o)n==null||n===!1||(n instanceof Node?i.appendChild(n):i.appendChild(document.createTextNode(String(n))));return i}function ae(){try{let a=window.AudioContext||window.webkitAudioContext;if(!a)return;let t=new a;[523.25,659.25,783.99].forEach((o,i)=>{let n=t.createOscillator(),s=t.createGain();n.type="sine",n.frequency.value=o,s.gain.setValueAtTime(.001,t.currentTime+i*.16),s.gain.exponentialRampToValueAtTime(.14,t.currentTime+i*.16+.04),s.gain.exponentialRampToValueAtTime(1e-4,t.currentTime+i*.16+.65),n.connect(s),s.connect(t.destination),n.start(t.currentTime+i*.16),n.stop(t.currentTime+i*.16+.7)})}catch{}}function R(a){let t=Math.max(0,Math.floor(a)),o=Math.floor(t/3600),i=Math.floor(t%3600/60),n=t%60;return o>0?`${o}:${String(i).padStart(2,"0")}:${String(n).padStart(2,"0")}`:`${String(i).padStart(2,"0")}:${String(n).padStart(2,"0")}`}function se(a,t){let o=t.get("label")||t.get("title")||"Countdown Timer",i=Number(t.get("minutes")||t.get("mins")||0),n=Number(t.get("seconds")||t.get("secs")||0),s=Math.max(5,Math.round(i*60+n)||300),c=s,l=!1,m=!1,g=null,p=d("div",{className:"big-clock"},R(c)),h=d("span",{className:"badge"},"Ready"),r=d("div",{className:"progress-fill",style:{width:"0%"}}),f=d("button",{type:"button",className:"btn-primary btn-sm"},"Start"),b=()=>{p.textContent=R(c);let T=s>0?Math.min(100,Math.round((s-c)/s*100)):0;r.style.width=`${T}%`,f.textContent=l?"Pause":m?"Restart":"Start",h.textContent=m?"Done!":l?"Running":"Paused",h.className=m||l?"badge badge-accent":"badge"},N=()=>{l=!1,g&&(clearInterval(g),g=null)};f.addEventListener("click",()=>{if(l){N(),b();return}(m||c<=0)&&(c=s,m=!1),l=!0,b(),g=setInterval(()=>{c-=1,c<=0&&(c=0,m=!0,N(),ae()),b()},1e3)});let k=T=>{s=Math.max(10,s+T),c=Math.max(0,c+T),m=!1,b()};a.appendChild(d("div",{className:"card"},d("div",{className:"card-head"},d("span",{className:"card-title"},`\u23F1 ${o}`),h),d("div",{className:"toolbar-row"},p,d("div",{className:"btn-cluster"},f,d("button",{type:"button",className:"btn-ghost btn-xs",onClick:()=>k(60)},"+1m"),d("button",{type:"button",className:"btn-ghost btn-xs",onClick:()=>k(300)},"+5m"),d("button",{type:"button",className:"btn-ghost btn-xs",onClick:()=>{N(),c=s,m=!1,b()}},"Reset"))),d("div",{className:"progress-track"},r)))}function ne(a,t){let o=t.get("label")||t.get("title")||"Stopwatch",i=0,n=!1,s=0,c=null,l=[],m=f=>{let b=Math.floor(f/10),N=b%100,k=Math.floor(b/100),T=Math.floor(k/60),X=k%60;return`${String(T).padStart(2,"0")}:${String(X).padStart(2,"0")}.${String(N).padStart(2,"0")}`},g=d("div",{className:"big-clock"},"00:00.00"),p=d("button",{type:"button",className:"btn-primary btn-sm"},"Start"),h=d("div",{className:"row-list"}),r=()=>{h.replaceChildren(),l.slice(0,6).forEach((f,b)=>{h.appendChild(d("div",{className:"list-row"},d("span",{className:"badge badge-muted"},`Lap ${l.length-b}`),d("span",{className:"mono-time"},m(f))))})};p.addEventListener("click",()=>{n?(n=!1,c&&clearInterval(c),p.textContent="Resume"):(n=!0,s=performance.now(),p.textContent="Pause",c=setInterval(()=>{let f=performance.now();i+=f-s,s=f,g.textContent=m(i)},45))}),a.appendChild(d("div",{className:"card"},d("div",{className:"card-head"},d("span",{className:"card-title"},`\u23F1 ${o}`)),d("div",{className:"toolbar-row"},g,d("div",{className:"btn-cluster"},p,d("button",{type:"button",className:"btn-ghost btn-xs",onClick:()=>{i>0&&(l.unshift(i),r())}},"Lap"),d("button",{type:"button",className:"btn-ghost btn-xs",onClick:()=>{n=!1,c&&clearInterval(c),i=0,l.length=0,g.textContent="00:00.00",p.textContent="Start",r()}},"Reset"))),h))}function le(a,t){let o=t.get("title")||t.get("label")||"Interactive Checklist",n=(t.get("items")||"").split(/[;,\n]+/).map(p=>p.trim()).filter(Boolean).map(p=>({text:p,done:!1})),s=d("span",{className:"badge"},""),c=d("div",{className:"progress-fill",style:{width:"0%"}}),l=d("div",{className:"row-list"}),m=d("input",{type:"text",className:"input-flex",placeholder:"Add item\u2026"}),g=()=>{let p=n.filter(r=>r.done).length,h=n.length>0?Math.round(p/n.length*100):0;s.textContent=`${p}/${n.length} done`,c.style.width=`${h}%`,l.replaceChildren(),n.forEach(r=>{l.appendChild(d("div",{className:r.done?"list-row row-done":"list-row"},d("button",{type:"button",className:r.done?"check-circle checked":"check-circle",onClick:()=>{r.done=!r.done,g()}}),d("span",{className:"row-title"},r.text)))})};g(),a.appendChild(d("div",{className:"card"},d("div",{className:"card-head"},d("span",{className:"card-title"},o),s),d("div",{className:"progress-track"},c),l,d("form",{className:"inline-form",onSubmit:p=>{p.preventDefault();let h=m.value.trim();h&&(n.push({text:h,done:!1}),m.value="",g())}},m,d("button",{type:"submit",className:"btn-ghost btn-xs"},"+ Add"))))}function ie(a,t){let o=t.get("label")||t.get("title")||"Counter",i=Number(t.get("target")||0),n=Math.max(1,Number(t.get("step")||1)),s=Number(t.get("value")||0),c=d("div",{className:"big-clock"},String(s)),l=d("div",{className:"progress-fill",style:{width:"0%"}}),m=d("span",{className:"badge"},i>0?`Target: ${i}`:`Step: ${n}`),g=()=>{if(c.textContent=String(s),i>0){let p=Math.min(100,Math.max(0,Math.round(s/i*100)));l.style.width=`${p}%`,m.textContent=`${s}/${i} (${p}%)`}};g(),a.appendChild(d("div",{className:"card"},d("div",{className:"card-head"},d("span",{className:"card-title"},o),m),d("div",{className:"toolbar-row"},c,d("div",{className:"btn-cluster"},d("button",{type:"button",className:"btn-ghost btn-sm",onClick:()=>{s=Math.max(0,s-n),g()}},`-${n}`),d("button",{type:"button",className:"btn-primary btn-sm",onClick:()=>{s+=n,g()}},`+${n}`),d("button",{type:"button",className:"btn-ghost btn-xs",onClick:()=>{s=0,g()}},"Reset"))),i>0?d("div",{className:"progress-track"},l):null))}function oe(a,t){let o={cups:{label:"Cups",group:"cooking",toBase:r=>r*236.588,fromBase:r=>r/236.588},ml:{label:"mL",group:"cooking",toBase:r=>r,fromBase:r=>r},tbsp:{label:"Tbsp",group:"cooking",toBase:r=>r*14.7868,fromBase:r=>r/14.7868},tsp:{label:"Tsp",group:"cooking",toBase:r=>r*4.92892,fromBase:r=>r/4.92892},floz:{label:"fl oz",group:"cooking",toBase:r=>r*29.5735,fromBase:r=>r/29.5735},f:{label:"\xB0F",group:"temp",toBase:r=>(r-32)*5/9,fromBase:r=>r*9/5+32},c:{label:"\xB0C",group:"temp",toBase:r=>r,fromBase:r=>r},lb:{label:"lb",group:"weight",toBase:r=>r*453.592,fromBase:r=>r/453.592},kg:{label:"kg",group:"weight",toBase:r=>r*1e3,fromBase:r=>r/1e3},g:{label:"g",group:"weight",toBase:r=>r,fromBase:r=>r},oz:{label:"oz",group:"weight",toBase:r=>r*28.3495,fromBase:r=>r/28.3495},mi:{label:"mi",group:"length",toBase:r=>r*1609.34,fromBase:r=>r/1609.34},km:{label:"km",group:"length",toBase:r=>r*1e3,fromBase:r=>r/1e3},ft:{label:"ft",group:"length",toBase:r=>r*.3048,fromBase:r=>r/.3048},m:{label:"m",group:"length",toBase:r=>r,fromBase:r=>r}},i=(t.get("from")||"cups").toLowerCase();o[i]||(i="cups");let n=o[i].group,s=Object.keys(o).filter(r=>o[r].group===n),c=(t.get("to")||s.find(r=>r!==i)||"ml").toLowerCase();(!o[c]||o[c].group!==n)&&(c=s[1]||s[0]);let l=d("input",{type:"number",step:"any",className:"input-compact",value:t.get("value")||"1",style:{width:"92px"}}),m=d("select",{className:"input-compact"},...s.map(r=>d("option",{value:r,selected:r===i},o[r].label))),g=d("select",{className:"input-compact"},...s.map(r=>d("option",{value:r,selected:r===c},o[r].label))),p=d("span",{className:"whatif-result text-accent"},""),h=()=>{let r=Number(l.value),f=o[m.value],b=o[g.value];if(Number.isNaN(r)||!f||!b){p.textContent="\u2014";return}let N=b.fromBase(f.toBase(r));p.textContent=`${Number(N.toFixed(2))} ${b.label}`};l.addEventListener("input",h),m.addEventListener("change",h),g.addEventListener("change",h),h(),a.appendChild(d("div",{className:"card"},d("div",{className:"card-head"},d("span",{className:"card-title"},`\u2696 Live Converter \xB7 ${n}`)),d("div",{className:"inline-form"},l,m,d("span",{className:"mono-time"},"\u2192"),g,p)))}function re(a,t){let o=t.get("q")||t.get("question")||"Quick Check",i=(t.get("options")||"Option A;Option B;Option C").split(";").map(p=>p.trim()).filter(Boolean),n=(t.get("answer")||i[0]||"").trim(),s=t.get("exp")||t.get("explanation")||"",c=null,l=d("div",{className:"row-list"}),m=d("div",{className:"timeline-notes"},""),g=()=>{l.replaceChildren(),i.forEach(p=>{let h=c===p,r=p.toLowerCase()===n.toLowerCase(),f="";c&&(r?f=" quiz-opt-ok":h&&(f=" quiz-opt-err")),l.appendChild(d("button",{type:"button",className:`quiz-opt${f}`,onClick:()=>{c=p,m.textContent=r?`\u2713 Correct! ${s}`:`\u2717 Answer: ${n}${s?` \u2014 ${s}`:""}`,m.className=r?"whatif-result text-ok":"whatif-result text-err",g()}},p))})};g(),a.appendChild(d("div",{className:"card"},d("div",{className:"card-head"},d("span",{className:"card-title"},"\u26A1 Quick Quiz")),d("div",{className:"flashcard-q"},o),l,m))}function ce(a,t){let o=Math.min(8,Math.max(3,Number(t.get("seconds")||4))),i=["Inhale","Hold","Exhale","Hold"],n=!1,s=0,c=o,l=null,m=d("div",{className:"breathe-orb"},"Ready"),g=d("button",{type:"button",className:"btn-primary btn-sm"},"Start Breathing"),p=()=>{let h=i[s];m.textContent=n?`${h} \xB7 ${c}s`:"Ready",m.className=n&&(h==="Inhale"||h==="Hold"&&s===1)?"breathe-orb breathe-expand":"breathe-orb"};g.addEventListener("click",()=>{if(n){n=!1,l&&clearInterval(l),g.textContent="Start Breathing",p();return}n=!0,s=0,c=o,g.textContent="Stop",p(),l=setInterval(()=>{c-=1,c<=0&&(s=(s+1)%i.length,c=o),p()},1e3)}),a.appendChild(d("div",{className:"card breathe-card"},d("div",{className:"card-head"},d("span",{className:"card-title"},`Box Breathing (${o}-${o}-${o}-${o})`),g),d("div",{className:"breathe-stage"},m)))}function de(a,t){let o=t.get("title")||"Decision Scorer",i=t.get("a")||"Option A",n=t.get("b")||"Option B",s=["Impact","Effort (easier = higher)","Long-term Value"],c=[7,6,8],l=[6,8,7],m=d("div",{className:"whatif-result text-accent"},""),g=d("div",{className:"row-list"}),p=()=>{let h=c.reduce((f,b)=>f+b,0),r=l.reduce((f,b)=>f+b,0);m.textContent=h===r?`Tie (${h} \u2013 ${r})`:h>r?`${i} leads (${h} vs ${r})`:`${n} leads (${r} vs ${h})`};s.forEach((h,r)=>{let f=d("span",{className:"mono-time"},String(c[r])),b=d("span",{className:"mono-time"},String(l[r]));g.appendChild(d("div",{className:"whatif-box"},d("div",{className:"whatif-header"},h),d("div",{className:"slider-row"},d("span",{className:"slider-label"},i),d("input",{type:"range",min:1,max:10,value:c[r],onInput:N=>{c[r]=Number(N.target.value),f.textContent=String(c[r]),p()}}),f),d("div",{className:"slider-row"},d("span",{className:"slider-label"},n),d("input",{type:"range",min:1,max:10,value:l[r],onInput:N=>{l[r]=Number(N.target.value),b.textContent=String(l[r]),p()}}),b)))}),p(),a.appendChild(d("div",{className:"card"},d("div",{className:"card-head"},d("span",{className:"card-title"},`\u2696 ${o}`),m),g))}function O(a,t,o){switch(t){case"timer":return se(a,o),!0;case"stopwatch":return ne(a,o),!0;case"checklist":return le(a,o),!0;case"counter":return ie(a,o),!0;case"unit":return oe(a,o),!0;case"quiz":return re(a,o),!0;case"breathe":return ce(a,o),!0;case"decision":return de(a,o),!0;default:return!1}}var F,j=ee(()=>{F=new Set(["timer","stopwatch","checklist","counter","unit","quiz","breathe","decision"])});var he=te(()=>{j();function e(a,t,...o){let i=document.createElement(a);if(t)for(let[n,s]of Object.entries(t))s==null||s===!1||(n==="className"?i.className=String(s):n==="style"&&typeof s=="object"?Object.assign(i.style,s):n.startsWith("on")&&typeof s=="function"?i.addEventListener(n.slice(2).toLowerCase(),s):s===!0?i.setAttribute(n,""):i.setAttribute(n,String(s)));for(let n of o)n==null||n===!1||(n instanceof Node?i.appendChild(n):i.appendChild(document.createTextNode(String(n))));return i}var u={activeTab:"overview",snapshot:null,busyLabel:null,toast:null,taskFilter:"open",taskSearch:"",expandedTaskIds:new Set,expandedDocIds:new Set,whatIfCourseIdx:0,whatIfTarget:90,whatIfWeight:20,mistakeIdx:0,mistakeFlipped:!1,flightDraftMins:45,flightDraftObj:"Deep Work Sprint",canSendMessage:!1,canCallTools:!0},S=new URLSearchParams(window.location.search),q=S.get("tab"),w=(S.get("block")||"").toLowerCase(),M=(S.get("filter")||"").toLowerCase(),$=(S.get("course")||"").toLowerCase(),K=S.get("frameId")||"",z={flight:"overview",stats:"overview",overview:"overview",my_day:"my_day",tasks:"tasks",grades:"academics",exams:"academics",academics:"academics",flashcards:"flo",flo:"flo",prowrite:"prowrite",journey:"prowrite"},A={async callServerTool({name:a,arguments:t}){let o=await chrome.runtime.sendMessage({type:"KITE_MCP_CALL",toolName:a,args:t});return o?.ok?o.result:{isError:!0,content:[{type:"text",text:o?.error||"Kite MCP call failed"}]}},async sendMessage({content:a}){let t=a?.[0]?.text||"";t&&window.parent.postMessage({type:"KITE_GEMINI_PROMPT",text:t},"*")}},E=null;function x(a,t=!0){u.toast={text:a,ok:t},I(),E&&clearTimeout(E),E=setTimeout(()=>{u.toast=null,I()},2600)}function L(a){if(!a||typeof a!="object")return null;let t=a;return t.workspace&&typeof t.workspace=="object"?{view:W(t.view)?t.view:void 0,workspace:t.workspace}:null}function W(a){return a==="overview"||a==="my_day"||a==="tasks"||a==="academics"||a==="flo"||a==="prowrite"}async function v(a,t,o="Syncing\u2026"){if(!u.canCallTools){x("Interactive tool calls unavailable on this host",!1);return}u.busyLabel=o,I();try{let i=await A.callServerTool({name:a,arguments:t}),n=L(i?.structuredContent);if(!n&&Array.isArray(i?.content)){let s=i.content.find(c=>c.type==="text"&&typeof c.text=="string");if(s)try{n=L(JSON.parse(s.text))}catch{}}if(i?.isError){let s=i?.content?.[0]?.text||"Action blocked (enable MCP Write Tools in Kite Settings)";x(s.slice(0,95),!1)}else if(n?.workspace)u.snapshot=n.workspace,U(),x("Synced with Kite",!0);else{let s=await A.callServerTool({name:"open_kite_studio",arguments:{tab:u.activeTab}}),c=L(s?.structuredContent);c?.workspace&&(u.snapshot=c.workspace,U()),x("Updated Kite",!0)}}catch(i){x(i instanceof Error?i.message.slice(0,80):"MCP tool call failed",!1)}finally{u.busyLabel=null,I()}}async function ue(a){if(u.canSendMessage)try{await A.sendMessage({role:"user",content:[{type:"text",text:a}]}),x("Sent to chat",!0)}catch{x("Could not message conversation",!1)}}function C(a){u.activeTab=a,document.querySelectorAll('[role="tab"]').forEach(i=>{let n=i.dataset.tab===a;i.setAttribute("aria-selected",n?"true":"false"),n&&i.scrollIntoView({block:"nearest",inline:"nearest"})}),document.querySelectorAll('[role="tabpanel"]').forEach(i=>{i.dataset.panel===a?i.removeAttribute("hidden"):i.setAttribute("hidden","")}),y()}function G(a){let t=Math.max(0,Math.floor(a)),o=Math.floor(t/60),i=t%60;return`${String(o).padStart(2,"0")}:${String(i).padStart(2,"0")}`}function V(a){if(!a||a.phase==="landed"||a.totalSeconds<=0)return{active:!1,remSec:0,pct:0};let t=a.isPaused?Math.max(0,a.pausedRemainingMs):Math.max(0,a.deadlineMs-Date.now()),o=Math.ceil(t/1e3);if(o<=0&&!a.isPaused)return{active:!1,remSec:0,pct:100};let i=Math.max(0,a.totalSeconds-o),n=Math.min(100,Math.max(2,Math.round(i/a.totalSeconds*100)));return{active:!0,remSec:o,pct:n}}function I(){let a=document.getElementById("status-slot");if(!a)return;if(a.replaceChildren(),u.busyLabel){a.appendChild(e("span",{className:"pill pill-accent"},e("span",{className:"dot dot-pulse"}),u.busyLabel));return}if(u.toast){a.appendChild(e("span",{className:u.toast.ok?"pill pill-ok":"pill pill-err"},u.toast.text));return}let t=u.snapshot;t&&a.appendChild(e("span",{className:"pill"},e("span",{className:t.allowWrites?"dot dot-ok":"dot dot-warn"}),t.allowWrites?"Two-Way Live":"Read-Only"))}function H(){let a=document.getElementById("flight-slot");if(!a)return;a.replaceChildren();let t=u.snapshot;if(!t)return;let o=t.activeFlight,i=V(o);if(o&&i.active){let n=e("div",{className:"flight-bar flight-active"},e("div",{className:"flight-top"},e("div",{className:"flight-clock-group"},e("span",{className:"flight-clock",id:"live-flight-clock"},G(i.remSec)),e("span",{className:"flight-obj"},o.isPaused?`PAUSED \xB7 ${o.objective}`:o.objective)),e("div",{className:"flight-actions"},e("button",{type:"button",className:"btn-ghost btn-xs",onClick:()=>v("control_focus_flight",{action:o.isPaused?"resume":"pause"},o.isPaused?"Resuming flight\u2026":"Pausing flight\u2026")},o.isPaused?"Resume":"Pause"),e("button",{type:"button",className:"btn-ghost btn-xs",onClick:()=>v("control_focus_flight",{action:"extend",extraMinutes:15},"Extending +15m\u2026")},"+15m"),e("button",{type:"button",className:"btn-ghost btn-xs btn-danger-text",onClick:()=>v("control_focus_flight",{action:"land"},"Landing flight\u2026")},"Land"))),e("div",{className:"flight-route"},e("span",{className:"airport-code"},o.originCode||"JFK"),e("div",{className:"route-track"},e("div",{className:"route-fill",id:"live-flight-fill",style:{width:`${i.pct}%`}}),e("div",{className:"route-dashes"}),e("div",{className:"plane-marker",id:"live-flight-plane",style:{left:`${i.pct}%`}},"\u2708")),e("span",{className:"airport-code"},o.destCode||"LHR"),e("span",{className:"flight-pct",id:"live-flight-pct"},`${i.pct}%`)));a.appendChild(n)}else if(t.allowWrites){let n=e("input",{type:"text",className:"input-compact",value:u.flightDraftObj,placeholder:"Focus objective\u2026",onInput:c=>{u.flightDraftObj=c.target.value}}),s=e("div",{className:"dur-pills"},...[25,45,60,90].map(c=>e("button",{type:"button",className:u.flightDraftMins===c?"dur-pill dur-pill-active":"dur-pill",onClick:()=>{u.flightDraftMins=c,H()}},`${c}m`)));a.appendChild(e("div",{className:"flight-bar flight-idle"},e("span",{className:"flight-idle-label"},"\u2708 Focus Flight"),s,n,e("button",{type:"button",className:"btn-primary btn-xs",onClick:()=>v("start_focus_flight",{durationMinutes:u.flightDraftMins,objective:u.flightDraftObj.trim()||"Deep Focus"},"Launching Focus Flight\u2026")},"Take Off")))}}function me(){let a=u.snapshot;if(!a?.activeFlight)return;let t=V(a.activeFlight),o=document.getElementById("live-flight-clock"),i=document.getElementById("live-flight-fill"),n=document.getElementById("live-flight-plane"),s=document.getElementById("live-flight-pct");if(!t.active){H();return}o&&(o.textContent=G(t.remSec)),i&&(i.style.width=`${t.pct}%`),n&&(n.style.left=`${t.pct}%`),s&&(s.textContent=`${t.pct}%`)}function Y(a){let t=(a||"").toLowerCase();return t==="urgent"?"badge badge-urgent":t==="high"?"badge badge-high":t==="low"?"badge badge-muted":"badge"}function pe(a,t){let o=new Date(`${a}T00:00:00`),i=new Date(`${t}T00:00:00`);return Math.round((o.getTime()-i.getTime())/864e5)}function J(a,t){let o=t.stats,i=e("div",{className:"bento-metrics"},e("button",{type:"button",className:"metric-card",onClick:()=>C("tasks")},e("span",{className:"metric-label"},"Open Tasks"),e("span",{className:"metric-value"},o.openCount),e("span",{className:o.urgentCount>0?"metric-sub text-warn":"metric-sub"},o.overdueCount>0?`${o.overdueCount} overdue \xB7 ${o.urgentCount} urgent`:`${o.urgentCount} high/urgent`)),e("button",{type:"button",className:"metric-card",onClick:()=>C("my_day")},e("span",{className:"metric-label"},"My Day"),e("span",{className:"metric-value"},t.myDay.blocks.length>0?`${o.myDayDonePct}%`:"Empty"),e("span",{className:"metric-sub"},`${t.myDay.blocks.filter(l=>l.completed).length}/${t.myDay.blocks.length} blocks done`)),e("button",{type:"button",className:"metric-card",onClick:()=>C("academics")},e("span",{className:"metric-label"},"Canvas Avg"),e("span",{className:"metric-value"},o.gpaAvgPct!==null?`${o.gpaAvgPct.toFixed(1)}%`:"\u2014"),e("span",{className:"metric-sub"},t.academics.exams[0]?`Next: ${t.academics.exams[0].title}`:`${t.academics.courses.length} courses synced`)),e("button",{type:"button",className:"metric-card",onClick:()=>C("flo")},e("span",{className:"metric-label"},"Study & Vault"),e("span",{className:"metric-value"},`${t.flo.progressPct}%`),e("span",{className:o.dueMistakesCount>0?"metric-sub text-accent":"metric-sub"},`${o.dueMistakesCount} mistakes due`)));a.appendChild(i);let n=t.tasks.filter(l=>l.status.toLowerCase()!=="done"&&l.status.toLowerCase()!=="completed").slice(0,5),s=e("div",{className:"card"},e("div",{className:"card-head"},e("span",{className:"card-title"},"Today's Schedule"),t.allowWrites?e("button",{type:"button",className:"btn-ghost btn-xs",onClick:()=>v("auto_plan_my_day",{},"Auto-planning My Day\u2026")},"\u2728 Auto-Plan"):null),t.myDay.blocks.length===0?e("div",{className:"empty-hint"},"No blocks scheduled today. Click Auto-Plan to time-block your urgent tasks around classes."):e("div",{className:"row-list"},...t.myDay.blocks.slice(0,5).map(l=>e("div",{className:l.completed?"list-row row-done":"list-row"},e("button",{type:"button",className:l.completed?"check-circle checked":"check-circle","aria-label":`Complete ${l.title}`,onClick:()=>v("schedule_my_day",{action:"complete_block",title:l.title},`Completing "${l.title}"\u2026`)}),e("span",{className:"mono-time"},`${l.startTime}\u2013${l.endTime}`),e("span",{className:"row-title"},l.title))))),c=e("div",{className:"card"},e("div",{className:"card-head"},e("span",{className:"card-title"},"Priority Queue"),e("button",{type:"button",className:"btn-ghost btn-xs",onClick:()=>C("tasks")},"View All \u2192")),n.length===0?e("div",{className:"empty-hint"},"Inbox zero \u2014 all tasks complete!"):e("div",{className:"row-list"},...n.map(l=>e("div",{className:"list-row"},e("button",{type:"button",className:"check-circle","aria-label":`Complete ${l.title}`,onClick:()=>v("complete_task",{taskId:l.id},`Completing "${l.title}"\u2026`)}),e("span",{className:"row-title"},l.title),l.course?e("span",{className:"badge badge-accent"},l.course):null,e("span",{className:Y(l.priority)},l.priority)))));a.appendChild(e("div",{className:"split-grid"},s,c)),u.canSendMessage&&a.appendChild(e("div",{className:"prompt-chips"},...[{label:"Ask AI: Optimize My Afternoon",prompt:"Review my Kite My Day schedule, open tasks, and skills.md rules, and optimize the rest of my day."},{label:"Ask AI: Exam & Grade Triage",prompt:"Check my Kite Canvas grades, upcoming exams, and Mistake Vault due items \u2014 what should I study tonight?"},{label:"Ask AI: Coach My Essay",prompt:"Pull my active ProWrite draft and Personal Brag Sheet from Kite and give me concrete edits."}].map(l=>e("button",{type:"button",className:"chip-btn",onClick:()=>ue(l.prompt)},l.label))))}function Q(a,t){let o=new Date,i=o.getHours()*60+o.getMinutes();if(t.allowWrites){let s=e("div",{className:"toolbar-row"},e("button",{type:"button",className:"btn-primary btn-sm",onClick:()=>v("auto_plan_my_day",{},"Building smart My Day schedule\u2026")},"\u2728 Smart Auto-Plan Day"),e("div",{className:"btn-cluster"},e("button",{type:"button",className:"btn-ghost btn-xs",onClick:()=>v("schedule_my_day",{action:"shift_blocks",shiftMinutes:-15},"Shifting -15m\u2026")},"-15m"),e("button",{type:"button",className:"btn-ghost btn-xs",onClick:()=>v("schedule_my_day",{action:"shift_blocks",shiftMinutes:15},"Shifting +15m\u2026")},"+15m"),e("button",{type:"button",className:"btn-ghost btn-xs",onClick:()=>v("schedule_my_day",{action:"shift_blocks",shiftMinutes:30},"Shifting +30m\u2026")},"+30m")));a.appendChild(s);let c=e("input",{type:"time",className:"input-compact",value:"15:00"}),l=e("input",{type:"time",className:"input-compact",value:"16:00"}),m=e("input",{type:"text",className:"input-flex",placeholder:"Add focus block (e.g. Calc BC Practice)\u2026"}),g=e("form",{className:"inline-form",onSubmit:p=>{p.preventDefault();let h=m.value.trim();h&&(v("schedule_my_day",{action:"add_block",title:h,startTime:c.value||"15:00",endTime:l.value||"16:00"},`Scheduling "${h}"\u2026`),m.value="")}},c,l,m,e("button",{type:"submit",className:"btn-ghost btn-sm"},"+ Add"));a.appendChild(g)}if(t.myDay.blocks.length===0){a.appendChild(e("div",{className:"card empty-hint"},"Your My Day timeline is empty. Use Smart Auto-Plan above to schedule urgent tasks around your locked recurring classes."));return}let n=e("div",{className:"timeline"});for(let s of t.myDay.blocks){let[c,l]=(s.startTime||"09:00").split(":").map(Number),[m,g]=(s.endTime||"10:00").split(":").map(Number),p=(c||0)*60+(l||0),h=(m||0)*60+(g||0),r=!s.completed&&i>=p&&i<h;n.appendChild(e("div",{className:`timeline-item${s.completed?" row-done":""}${r?" timeline-now":""}`},e("button",{type:"button",className:s.completed?"check-circle checked":"check-circle",onClick:()=>v("schedule_my_day",{action:"complete_block",title:s.title},`Completing "${s.title}"\u2026`)}),e("div",{className:"timeline-body"},e("div",{className:"timeline-top"},e("span",{className:"mono-time"},`${s.startTime} \u2013 ${s.endTime}`),r?e("span",{className:"badge badge-accent"},"NOW"):null,t.allowWrites&&!s.completed?e("button",{type:"button",className:"btn-link-xs",onClick:()=>v("start_focus_flight",{durationMinutes:s.durationMinutes||Math.max(15,h-p),objective:s.title},`Starting flight: ${s.title}\u2026`)},"\u2708 Fly"):null),e("div",{className:"timeline-title"},s.title),s.notes?e("div",{className:"timeline-notes"},s.notes):null)))}a.appendChild(n)}function Z(a,t){let o=e("input",{type:"search",className:"input-compact",placeholder:"Filter tasks\u2026",value:u.taskSearch,onInput:l=>{u.taskSearch=l.target.value,y()}}),i=[{id:"open",label:`Open (${t.stats.openCount})`},{id:"urgent",label:`High/Urgent (${t.stats.urgentCount})`},{id:"canvas",label:"Canvas"},{id:"done",label:`Done (${t.stats.completedCount})`}];if(a.appendChild(e("div",{className:"toolbar-row"},e("div",{className:"btn-cluster"},...i.map(l=>e("button",{type:"button",className:u.taskFilter===l.id?"chip-filter active":"chip-filter",onClick:()=>{u.taskFilter=l.id,y()}},l.label))),o,t.allowWrites&&t.stats.overdueCount>0?e("button",{type:"button",className:"btn-ghost btn-xs text-warn",onClick:()=>v("batch_tasks",{action:"reschedule_overdue_to_today"},"Moving overdue tasks to today\u2026")},`Move ${t.stats.overdueCount} Overdue \u2192 Today`):null)),t.allowWrites){let l=e("input",{type:"text",className:"input-flex",placeholder:"New task title\u2026"}),m=e("select",{className:"input-compact"},...["Medium","High","Urgent","Low"].map(p=>e("option",{value:p},p))),g=e("input",{type:"date",className:"input-compact",value:t.today});a.appendChild(e("form",{className:"inline-form",onSubmit:p=>{p.preventDefault();let h=l.value.trim();h&&(v("create_task",{title:h,priority:m.value,dueDate:g.value||void 0},`Creating "${h}"\u2026`),l.value="")}},l,m,g,e("button",{type:"submit",className:"btn-primary btn-sm"},"+ Task")))}let n=u.taskSearch.trim().toLowerCase(),s=t.tasks.filter(l=>{let m=l.status.toLowerCase()==="done"||l.status.toLowerCase()==="completed";return!(u.taskFilter==="open"&&m||u.taskFilter==="done"&&!m||u.taskFilter==="urgent"&&(m||l.priority!=="Urgent"&&l.priority!=="High")||u.taskFilter==="canvas"&&!l.course&&!l.is_canvas||n&&!l.title.toLowerCase().includes(n)&&!(l.course||"").toLowerCase().includes(n))}),c=e("div",{className:"card row-list"});if(s.length===0)c.appendChild(e("div",{className:"empty-hint"},"No matching tasks."));else for(let l of s.slice(0,45)){let m=l.status.toLowerCase()==="done"||l.status.toLowerCase()==="completed",g=u.expandedTaskIds.has(l.id),p=l.subtasks||[],h=e("div",{className:"task-item-wrap"});if(h.appendChild(e("div",{className:m?"list-row row-done":"list-row"},e("button",{type:"button",className:m?"check-circle checked":"check-circle",onClick:()=>m?v("update_task",{taskId:l.id,status:"To Do"},`Reopening "${l.title}"\u2026`):v("complete_task",{taskId:l.id},`Completing "${l.title}"\u2026`)}),e("button",{type:"button",className:"row-title-btn",onClick:()=>{g?u.expandedTaskIds.delete(l.id):u.expandedTaskIds.add(l.id),y()}},l.title),p.length>0?e("span",{className:"badge badge-muted"},`${p.filter(r=>r.completed).length}/${p.length}`):null,l.course?e("span",{className:"badge badge-accent"},l.course):null,l.due_date?e("span",{className:!m&&l.due_date<t.today?"badge badge-urgent":"badge badge-muted"},l.due_date):null,e("span",{className:Y(l.priority)},l.priority))),g){let r=e("div",{className:"subtask-drawer"});l.notes&&r.appendChild(e("p",{className:"task-notes"},l.notes));for(let f of p)r.appendChild(e("div",{className:f.completed?"sub-row row-done":"sub-row"},e("button",{type:"button",className:f.completed?"check-circle check-sm checked":"check-circle check-sm",onClick:()=>v("manage_subtasks",{taskId:l.id,action:"toggle",subtaskTitle:f.title},"Updating subtask\u2026")}),e("span",null,f.title)));if(t.allowWrites){let f=e("input",{type:"text",className:"input-flex input-xs",placeholder:"Add subtask\u2026"});r.appendChild(e("form",{className:"inline-form",onSubmit:b=>{b.preventDefault();let N=f.value.trim();N&&v("manage_subtasks",{taskId:l.id,action:"add",subtaskTitle:N},"Adding subtask\u2026")}},f,e("button",{type:"submit",className:"btn-ghost btn-xs"},"+ Subtask"),e("button",{type:"button",className:"btn-ghost btn-xs btn-danger-text",onClick:()=>v("delete_task",{taskId:l.id},`Deleting "${l.title}"\u2026`)},"Delete Task")))}h.appendChild(r)}c.appendChild(h)}a.appendChild(c)}function D(a,t){let o=t.academics.courses.filter(s=>s.currentScore!==null),i=e("div",{className:"card"},e("div",{className:"card-head"},e("span",{className:"card-title"},"Live Canvas Grades")));if(o.length===0)i.appendChild(e("div",{className:"empty-hint"},"No graded Canvas courses synced yet."));else{let s=e("div",{className:"grades-grid"});o.forEach((b,N)=>{let k=Number(b.currentScore||0);s.appendChild(e("button",{type:"button",className:u.whatIfCourseIdx===N?"grade-tile grade-tile-sel":"grade-tile",onClick:()=>{u.whatIfCourseIdx=N,y()}},e("div",{className:"grade-tile-top"},e("span",{className:"grade-code"},b.courseCode||b.name||"Course"),b.currentGrade?e("span",{className:"badge"},b.currentGrade):null),e("div",{className:"grade-pct"},`${k.toFixed(1)}%`),e("div",{className:"progress-track"},e("div",{className:"progress-fill",style:{width:`${Math.min(100,Math.max(0,k))}%`}}))))}),i.appendChild(s);let c=o[Math.min(u.whatIfCourseIdx,o.length-1)],l=Number(c.currentScore||0),m=u.whatIfWeight/100,g=(u.whatIfTarget-l*(1-m))/Math.max(.01,m),p=e("div",{className:g>100?"whatif-result text-err":g<=0?"whatif-result text-ok":"whatif-result text-accent"},g<=0?`Guaranteed! Even 0% keeps you \u2265 ${u.whatIfTarget}%`:`Need ${g.toFixed(1)}% on the ${c.courseCode} Final${g>100?" (requires extra credit)":""}`),h=e("span",{className:"mono-time"},`${u.whatIfTarget}%`),r=e("span",{className:"mono-time"},`${u.whatIfWeight}%`),f=()=>{let b=u.whatIfWeight/100,N=(u.whatIfTarget-l*(1-b))/Math.max(.01,b);h.textContent=`${u.whatIfTarget}%`,r.textContent=`${u.whatIfWeight}%`,p.className=N>100?"whatif-result text-err":N<=0?"whatif-result text-ok":"whatif-result text-accent",p.textContent=N<=0?`Guaranteed! Even 0% keeps you \u2265 ${u.whatIfTarget}%`:`Need ${N.toFixed(1)}% on the ${c.courseCode} Final${N>100?" (requires extra credit)":""}`};i.appendChild(e("div",{className:"whatif-box"},e("div",{className:"whatif-header"},`What-If Final Exam Calculator \xB7 ${c.courseCode} (${l.toFixed(1)}% current)`),e("div",{className:"slider-row"},e("span",{className:"slider-label"},"Target Course Grade"),e("input",{type:"range",min:70,max:100,step:1,value:u.whatIfTarget,onInput:b=>{u.whatIfTarget=Number(b.target.value),f()}}),h),e("div",{className:"slider-row"},e("span",{className:"slider-label"},"Final Exam Weight"),e("input",{type:"range",min:5,max:50,step:1,value:u.whatIfWeight,onInput:b=>{u.whatIfWeight=Number(b.target.value),f()}}),r),p))}a.appendChild(i);let n=e("div",{className:"card"},e("div",{className:"card-head"},e("span",{className:"card-title"},"Upcoming Exams")));if(t.academics.exams.length===0)n.appendChild(e("div",{className:"empty-hint"},"No upcoming exams tracked."));else{let s=e("div",{className:"row-list"});for(let c of t.academics.exams){let l=pe(c.examDateYmd,t.today);s.appendChild(e("div",{className:"list-row"},e("span",{className:"row-title"},c.title),c.courseCode?e("span",{className:"badge"},c.courseCode):null,e("span",{className:l<=3?"badge badge-urgent":"badge badge-accent"},l===0?"TODAY":l===1?"Tomorrow":`in ${l}d (${c.examDateYmd})`)))}n.appendChild(s)}if(t.allowWrites){let s=e("input",{type:"text",className:"input-flex",placeholder:"Track exam (e.g. Calc BC Midterm)\u2026"}),c=e("input",{type:"date",className:"input-compact",value:t.today});n.appendChild(e("form",{className:"inline-form",onSubmit:l=>{l.preventDefault();let m=s.value.trim();m&&(v("manage_exams_and_classes",{action:"add_exam",title:m,examDateYmd:c.value||t.today},`Tracking "${m}"\u2026`),s.value="")}},s,c,e("button",{type:"submit",className:"btn-ghost btn-sm"},"+ Exam")))}a.appendChild(n)}function P(a,t){let o=e("div",{className:"card"},e("div",{className:"card-head"},e("span",{className:"card-title"},t.flo.title||"my flo Study Studio"),e("span",{className:"badge badge-accent"},`${t.flo.progressPct}% Mastered`)),e("div",{className:"progress-track"},e("div",{className:"progress-fill",style:{width:`${t.flo.progressPct}%`}})));if(t.flo.modules.length>0){let c=e("div",{className:"module-chips"});for(let l of t.flo.modules.slice(0,5)){let m=l.subtopics.filter(g=>g.state==="mastered").length;c.appendChild(e("span",{className:"badge"},`${l.title} (${m}/${l.subtopics.length})`))}o.appendChild(c)}a.appendChild(o);let i=t.flo.mistakes.filter(c=>!c.nextReviewYmd||c.nextReviewYmd<=t.today),n=i.length>0?i:t.flo.mistakes,s=e("div",{className:"card"},e("div",{className:"card-head"},e("span",{className:"card-title"},"Mistake Vault \xB7 Spaced Repetition"),e("span",{className:"badge"},`${i.length} due today`)));if(n.length===0)s.appendChild(e("div",{className:"empty-hint"},"Mistake Vault is clear \u2014 zero missed items pending!"));else{let c=(u.mistakeIdx%n.length+n.length)%n.length,l=n[c],m=e("button",{type:"button",className:"flashcard",onClick:()=>{u.mistakeFlipped=!u.mistakeFlipped,y()}},e("div",{className:"flashcard-meta"},`${l.topic}${l.subtopic?` \xB7 ${l.subtopic}`:""} (${c+1}/${n.length}) \u2014 Click to flip`),e("div",{className:"flashcard-q"},u.mistakeFlipped?`Answer: ${l.correctAnswer}`:l.question),u.mistakeFlipped&&l.explanation?e("div",{className:"flashcard-exp"},l.explanation):null);s.appendChild(m),s.appendChild(e("div",{className:"toolbar-row"},e("div",{className:"btn-cluster"},e("button",{type:"button",className:"btn-ghost btn-xs",onClick:()=>{u.mistakeIdx=c-1,u.mistakeFlipped=!1,y()}},"\u2190 Prev"),e("button",{type:"button",className:"btn-ghost btn-xs",onClick:()=>{u.mistakeIdx=c+1,u.mistakeFlipped=!1,y()}},"Next \u2192")),t.allowWrites?e("div",{className:"btn-cluster"},e("button",{type:"button",className:"btn-ghost btn-xs btn-danger-text",onClick:()=>{u.mistakeFlipped=!1,v("review_mistake_vault",{mistakeId:l.id,rating:"again"},"Resetting interval to 1d\u2026")}},"Again (1d)"),e("button",{type:"button",className:"btn-primary btn-xs",onClick:()=>{u.mistakeFlipped=!1,v("review_mistake_vault",{mistakeId:l.id,rating:"good"},"Advancing spaced repetition\u2026")}},`Got It (${Math.min(30,Math.max(3,l.intervalDays*2))}d) \u2713`)):null))}if(a.appendChild(s),t.allowWrites&&t.flo.title){let c=e("input",{type:"text",className:"input-flex",placeholder:`Append bullet note to "${t.flo.title}" notesheet\u2026`});a.appendChild(e("form",{className:"inline-form",onSubmit:l=>{l.preventDefault();let m=c.value.trim();m&&(v("append_study_notes",{markdown:m.startsWith("-")?m:`- ${m}`},"Saving to my flo notesheet\u2026"),c.value="")}},c,e("button",{type:"submit",className:"btn-ghost btn-sm"},"+ Note")))}}function B(a,t){let o=e("div",{className:"card"},e("div",{className:"card-head"},e("span",{className:"card-title"},t.journey?.title||"my journey Roadmap"),t.journey?e("span",{className:"badge badge-accent"},`${t.journey.progressPct}%`):null));if(!t.journey)o.appendChild(e("div",{className:"empty-hint"},"No active Journey configured."));else{o.appendChild(e("div",{className:"progress-track"},e("div",{className:"progress-fill",style:{width:`${t.journey.progressPct}%`}})));let n=e("div",{className:"row-list"});for(let s of t.journey.milestones.slice(0,6)){let c=s.status==="completed";n.appendChild(e("div",{className:c?"list-row row-done":"list-row"},e("button",{type:"button",className:c?"check-circle checked":"check-circle",onClick:()=>v("manage_journey",{action:"complete_milestone",milestoneTitle:s.title},`Completing "${s.title}"\u2026`)}),e("span",{className:"row-title"},s.title),e("span",{className:"badge badge-muted"},s.timeframe)))}o.appendChild(n)}a.appendChild(o);let i=e("div",{className:"card"},e("div",{className:"card-head"},e("span",{className:"card-title"},"ProWrite Writing Studio"),e("span",{className:"badge"},t.prowrite.hasBragSheet?"Brag Sheet Active":"No Brag Sheet")));if(t.prowrite.documents.length===0)i.appendChild(e("div",{className:"empty-hint"},"No saved ProWrite essays yet."));else{let n=e("div",{className:"row-list"});for(let s of t.prowrite.documents){let c=u.expandedDocIds.has(s.id),l=s.targetWordCount?Math.min(100,Math.round(s.wordCount/s.targetWordCount*100)):null,m=e("div",{className:"task-item-wrap"});m.appendChild(e("div",{className:"list-row"},e("button",{type:"button",className:"row-title-btn",onClick:()=>{c?u.expandedDocIds.delete(s.id):u.expandedDocIds.add(s.id),y()}},s.title),e("span",{className:"badge badge-accent"},s.stage),e("span",{className:"badge badge-muted"},s.targetWordCount?`${s.wordCount}/${s.targetWordCount}w (${l}%)`:`${s.wordCount}w`))),c&&s.previewText&&m.appendChild(e("div",{className:"subtask-drawer essay-preview"},s.previewText)),n.appendChild(m)}i.appendChild(n)}if(t.allowWrites){let n=e("input",{type:"text",className:"input-flex",placeholder:"Add experience or detail to Personal Brag Sheet\u2026"});i.appendChild(e("form",{className:"inline-form",onSubmit:s=>{s.preventDefault();let c=n.value.trim();c&&(v("save_prowrite_update",{action:"append_brag_sheet",bragSheetEntry:c},"Saving to Personal Brag Sheet\u2026"),n.value="")}},n,e("button",{type:"submit",className:"btn-ghost btn-sm"},"+ Brag Sheet")))}a.appendChild(i)}function ge(a,t,o){if(o!=="flight"){if(o==="stats"){let i=t.stats;a.appendChild(e("div",{className:"bento-metrics"},e("div",{className:"metric-card"},e("span",{className:"metric-label"},"Open Tasks"),e("span",{className:"metric-value"},i.openCount),e("span",{className:i.urgentCount>0?"metric-sub text-warn":"metric-sub"},i.overdueCount>0?`${i.overdueCount} overdue \xB7 ${i.urgentCount} urgent`:`${i.urgentCount} high/urgent`)),e("div",{className:"metric-card"},e("span",{className:"metric-label"},"My Day"),e("span",{className:"metric-value"},t.myDay.blocks.length>0?`${i.myDayDonePct}%`:"Empty"),e("span",{className:"metric-sub"},`${t.myDay.blocks.filter(n=>n.completed).length}/${t.myDay.blocks.length} blocks`)),e("div",{className:"metric-card"},e("span",{className:"metric-label"},"Canvas Avg"),e("span",{className:"metric-value"},i.gpaAvgPct!==null?`${i.gpaAvgPct.toFixed(1)}%`:"\u2014"),e("span",{className:"metric-sub"},`${t.academics.courses.length} courses`)),e("div",{className:"metric-card"},e("span",{className:"metric-label"},"Study Vault"),e("span",{className:"metric-value"},`${t.flo.progressPct}%`),e("span",{className:i.dueMistakesCount>0?"metric-sub text-accent":"metric-sub"},`${i.dueMistakesCount} due`))));return}if(o==="grades"||o==="exams"){let i=e("div",null);D(i,t);let n=Array.from(i.children);o==="grades"&&n[0]?a.appendChild(n[0]):o==="exams"&&n[1]?a.appendChild(n[1]):n.forEach(s=>a.appendChild(s));return}if(o==="journey"||o==="prowrite"){let i=e("div",null);B(i,t);let n=Array.from(i.children);o==="journey"&&n[0]?a.appendChild(n[0]):o==="prowrite"&&n[1]?a.appendChild(n[1]):n.forEach(s=>a.appendChild(s));return}if(o==="flashcards"){let i=e("div",null);P(i,t);let n=Array.from(i.children);n.length>=2?n.slice(1).forEach(s=>a.appendChild(s)):n.forEach(s=>a.appendChild(s));return}switch(z[o]||"overview"){case"my_day":Q(a,t);break;case"tasks":Z(a,t);break;case"academics":D(a,t);break;case"flo":P(a,t);break;case"prowrite":B(a,t);break;default:J(a,t);break}}}function y(){let a=document.querySelector(`[role="tabpanel"][data-panel="${u.activeTab}"] > .panel-inner`);if(!a)return;a.replaceChildren();let t=u.snapshot;if(!t){a.appendChild(e("div",{className:"skeleton-box"},e("div",{className:"skeleton-line"}),e("div",{className:"skeleton-line short"})));return}if(w){if($&&t.academics.courses.length>0){let i=t.academics.courses.filter(n=>n.currentScore!==null).findIndex(n=>(n.courseCode||"").toLowerCase().includes($)||(n.name||"").toLowerCase().includes($));i>=0&&(u.whatIfCourseIdx=i)}ge(a,t,w);return}switch(u.activeTab){case"overview":J(a,t);break;case"my_day":Q(a,t);break;case"tasks":Z(a,t);break;case"academics":D(a,t);break;case"flo":P(a,t);break;case"prowrite":B(a,t);break}}function U(){I(),H(),y()}document.querySelectorAll('[role="tab"]').forEach(a=>{a.addEventListener("click",()=>{let t=a.dataset.tab;W(t)&&C(t)})});document.getElementById("refresh-btn")?.addEventListener("click",()=>{v("open_kite_studio",{tab:u.activeTab},"Refreshing Kite\u2026")});setInterval(me,1e3);u.canSendMessage=!0;u.canCallTools=!0;(M==="open"||M==="urgent"||M==="canvas"||M==="done")&&(u.taskFilter=M);if(w){document.body.classList.add("localized-mode"),w==="flight"&&document.body.classList.add("block-flight");let a=z[w]||"overview";C(a)}else W(q)&&C(q);var _=document.querySelector(".shell");_&&typeof ResizeObserver<"u"&&K&&new ResizeObserver(()=>{window.parent.postMessage({type:"KITE_STUDIO_RESIZE",frameId:K,height:_.scrollHeight},"*")}).observe(_);if(w&&F.has(w)){let a=document.querySelector(`[role="tabpanel"][data-panel="${u.activeTab}"] > .panel-inner`);a&&(a.replaceChildren(),O(a,w,S))}else v("open_kite_studio",{tab:u.activeTab},"Loading Kite\u2026")});he();})();
+// Widgets for Gemini — Interactive Studio & Localized Block Renderer (v4.0)
+// Renders full due-date countdowns, live Canvas sync & due assignments, full task &
+// subtask property controls, sub-journeys, ProWrite, Flo flashcards, and everyday widgets.
+
+(() => {
+  function el(tag, props, ...children) {
+    const node = document.createElement(tag);
+    if (props) {
+      for (const [k, v] of Object.entries(props)) {
+        if (v == null || v === false) continue;
+        if (k === "className") {
+          node.className = String(v);
+        } else if (k === "style" && typeof v === "object") {
+          Object.assign(node.style, v);
+        } else if (k.startsWith("on") && typeof v === "function") {
+          node.addEventListener(k.slice(2).toLowerCase(), v);
+        } else if (v === true) {
+          node.setAttribute(k, "");
+        } else {
+          node.setAttribute(k, String(v));
+        }
+      }
+    }
+    for (const child of children) {
+      if (child == null || child === false) continue;
+      if (Array.isArray(child)) {
+        for (const nested of child) {
+          if (nested == null || nested === false) continue;
+          node.appendChild(
+            nested instanceof Node
+              ? nested
+              : document.createTextNode(String(nested))
+          );
+        }
+      } else {
+        node.appendChild(
+          child instanceof Node ? child : document.createTextNode(String(child))
+        );
+      }
+    }
+    return node;
+  }
+
+  function playChime() {
+    try {
+      const Ctx = window.AudioContext || window.webkitAudioContext;
+      if (!Ctx) return;
+      const ctx = new Ctx();
+      [523.25, 659.25, 783.99].forEach((freq, i) => {
+        const osc = ctx.createOscillator();
+        const gain = ctx.createGain();
+        osc.type = "sine";
+        osc.frequency.value = freq;
+        gain.gain.setValueAtTime(0.001, ctx.currentTime + i * 0.16);
+        gain.gain.exponentialRampToValueAtTime(
+          0.14,
+          ctx.currentTime + i * 0.16 + 0.04
+        );
+        gain.gain.exponentialRampToValueAtTime(
+          0.0001,
+          ctx.currentTime + i * 0.16 + 0.65
+        );
+        osc.connect(gain);
+        gain.connect(ctx.destination);
+        osc.start(ctx.currentTime + i * 0.16);
+        osc.stop(ctx.currentTime + i * 0.16 + 0.7);
+      });
+    } catch {
+      // ignore audio restrictions
+    }
+  }
+
+  function fmtClock(sec) {
+    const s = Math.max(0, Math.floor(sec));
+    const h = Math.floor(s / 3600);
+    const m = Math.floor((s % 3600) / 60);
+    const r = s % 60;
+    return h > 0
+      ? `${h}:${String(m).padStart(2, "0")}:${String(r).padStart(2, "0")}`
+      : `${String(m).padStart(2, "0")}:${String(r).padStart(2, "0")}`;
+  }
+
+  const MONTHS_SHORT = [
+    "Jan",
+    "Feb",
+    "Mar",
+    "Apr",
+    "May",
+    "Jun",
+    "Jul",
+    "Aug",
+    "Sep",
+    "Oct",
+    "Nov",
+    "Dec",
+  ];
+  const WEEKDAYS_SHORT = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
+
+  function diffDaysYmd(targetYmd, todayYmd) {
+    if (!targetYmd || !todayYmd) return null;
+    const t = new Date(`${targetYmd.slice(0, 10)}T00:00:00`);
+    const b = new Date(`${todayYmd.slice(0, 10)}T00:00:00`);
+    if (Number.isNaN(t.getTime()) || Number.isNaN(b.getTime())) return null;
+    return Math.round((t.getTime() - b.getTime()) / 86400000);
+  }
+
+  function formatShortCal(ymd) {
+    if (!ymd || ymd.length < 10) return ymd || "";
+    const d = new Date(`${ymd.slice(0, 10)}T00:00:00`);
+    if (Number.isNaN(d.getTime())) return ymd;
+    return `${MONTHS_SHORT[d.getMonth()]} ${d.getDate()}`;
+  }
+
+  function formatDueBadge(dueYmd, todayYmd, isDone = false) {
+    if (!dueYmd) return null;
+    const clean = String(dueYmd).slice(0, 10);
+    const shortCal = formatShortCal(clean);
+    const diff = diffDaysYmd(clean, todayYmd);
+    if (isDone) {
+      return el("span", { className: "badge badge-muted" }, `Due ${shortCal}`);
+    }
+    if (diff === null) {
+      return el("span", { className: "badge badge-muted" }, `Due ${clean}`);
+    }
+    if (diff < 0) {
+      const daysOver = Math.abs(diff);
+      return el(
+        "span",
+        {
+          className: "badge badge-urgent",
+          title: `Due ${clean} (${daysOver} day${daysOver === 1 ? "" : "s"} overdue)`,
+        },
+        `${daysOver}d overdue · ${shortCal}`
+      );
+    }
+    if (diff === 0) {
+      return el(
+        "span",
+        { className: "badge badge-due-today", title: `Due today (${clean})` },
+        `Due Today · ${shortCal}`
+      );
+    }
+    if (diff === 1) {
+      return el(
+        "span",
+        { className: "badge badge-high", title: `Due tomorrow (${clean})` },
+        `Due Tomorrow · ${shortCal}`
+      );
+    }
+    if (diff <= 6) {
+      const d = new Date(`${clean}T00:00:00`);
+      const wd = WEEKDAYS_SHORT[d.getDay()] || "";
+      return el(
+        "span",
+        { className: "badge badge-accent", title: `Due ${clean}` },
+        `Due ${wd} · in ${diff}d`
+      );
+    }
+    return el(
+      "span",
+      { className: "badge badge-muted", title: `Due ${clean}` },
+      `Due ${shortCal} · ${diff}d`
+    );
+  }
+
+  function formatEstMins(mins) {
+    const n = Number(mins || 0);
+    if (!n || n <= 0) return null;
+    if (n < 60) return `~${n}m`;
+    const h = Math.floor(n / 60);
+    const rem = n % 60;
+    return rem > 0 ? `~${h}h ${rem}m` : `~${h}h`;
+  }
+
+  function formatRelativeSync(isoStr) {
+    if (!isoStr) return "Never synced";
+    const ms = new Date(isoStr).getTime();
+    if (Number.isNaN(ms)) return "Synced";
+    const mins = Math.max(0, Math.round((Date.now() - ms) / 60000));
+    if (mins < 1) return "Synced just now";
+    if (mins < 60) return `Synced ${mins}m ago`;
+    const hrs = Math.round(mins / 60);
+    if (hrs < 24) return `Synced ${hrs}h ago`;
+    return `Synced ${Math.round(hrs / 24)}d ago`;
+  }
+
+  // --- STANDALONE EVERYDAY INTERACTIVE WIDGETS ---
+  const STANDALONE_WIDGETS = new Set([
+    "timer",
+    "stopwatch",
+    "checklist",
+    "counter",
+    "unit",
+    "quiz",
+    "breathe",
+    "decision",
+  ]);
+
+  function renderStandaloneWidget(container, block, qs) {
+    if (block === "timer") {
+      const label = qs.get("label") || qs.get("title") || "Countdown Timer";
+      const mins = Number(qs.get("minutes") || qs.get("mins") || 0);
+      const secs = Number(qs.get("seconds") || qs.get("secs") || 0);
+      let total = Math.max(5, Math.round(mins * 60 + secs) || 300);
+      let rem = total;
+      let running = false;
+      let finished = false;
+      let timerId = null;
+
+      const clock = el("div", { className: "big-clock" }, fmtClock(rem));
+      const badge = el("span", { className: "badge" }, "Ready");
+      const fill = el("div", {
+        className: "progress-fill",
+        style: { width: "0%" },
+      });
+      const startBtn = el(
+        "button",
+        { type: "button", className: "btn-primary btn-sm" },
+        "Start"
+      );
+
+      const syncUi = () => {
+        clock.textContent = fmtClock(rem);
+        const pct =
+          total > 0 ? Math.min(100, Math.round(((total - rem) / total) * 100)) : 0;
+        fill.style.width = `${pct}%`;
+        startBtn.textContent = running ? "Pause" : finished ? "Restart" : "Start";
+        badge.textContent = finished ? "Done!" : running ? "Running" : "Paused";
+        badge.className = finished || running ? "badge badge-accent" : "badge";
+      };
+      const stop = () => {
+        running = false;
+        if (timerId) {
+          clearInterval(timerId);
+          timerId = null;
+        }
+      };
+      startBtn.addEventListener("click", () => {
+        if (running) {
+          stop();
+          syncUi();
+          return;
+        }
+        if (finished || rem <= 0) {
+          rem = total;
+          finished = false;
+        }
+        running = true;
+        syncUi();
+        timerId = setInterval(() => {
+          rem -= 1;
+          if (rem <= 0) {
+            rem = 0;
+            finished = true;
+            stop();
+            playChime();
+          }
+          syncUi();
+        }, 1000);
+      });
+      const addSec = (delta) => {
+        total = Math.max(10, total + delta);
+        rem = Math.max(0, rem + delta);
+        finished = false;
+        syncUi();
+      };
+
+      container.appendChild(
+        el(
+          "div",
+          { className: "card" },
+          el(
+            "div",
+            { className: "card-head" },
+            el("span", { className: "card-title" }, `⏱ ${label}`),
+            badge
+          ),
+          el(
+            "div",
+            { className: "toolbar-row" },
+            clock,
+            el(
+              "div",
+              { className: "btn-cluster" },
+              startBtn,
+              el(
+                "button",
+                {
+                  type: "button",
+                  className: "btn-ghost btn-xs",
+                  onClick: () => addSec(60),
+                },
+                "+1m"
+              ),
+              el(
+                "button",
+                {
+                  type: "button",
+                  className: "btn-ghost btn-xs",
+                  onClick: () => addSec(300),
+                },
+                "+5m"
+              ),
+              el(
+                "button",
+                {
+                  type: "button",
+                  className: "btn-ghost btn-xs",
+                  onClick: () => {
+                    stop();
+                    rem = total;
+                    finished = false;
+                    syncUi();
+                  },
+                },
+                "Reset"
+              )
+            )
+          ),
+          el("div", { className: "progress-track" }, fill)
+        )
+      );
+      return true;
+    }
+
+    if (block === "stopwatch") {
+      const label = qs.get("label") || qs.get("title") || "Stopwatch";
+      let elapsed = 0;
+      let running = false;
+      let lastTs = 0;
+      let timerId = null;
+      const laps = [];
+      const fmtMs = (ms) => {
+        const cs = Math.floor(ms / 10);
+        const c = cs % 100;
+        const totS = Math.floor(cs / 100);
+        const m = Math.floor(totS / 60);
+        const s = totS % 60;
+        return `${String(m).padStart(2, "0")}:${String(s).padStart(2, "0")}.${String(c).padStart(2, "0")}`;
+      };
+      const clock = el("div", { className: "big-clock" }, "00:00.00");
+      const btn = el(
+        "button",
+        { type: "button", className: "btn-primary btn-sm" },
+        "Start"
+      );
+      const lapList = el("div", { className: "row-list" });
+      const renderLaps = () => {
+        lapList.replaceChildren();
+        laps.slice(0, 6).forEach((val, idx) => {
+          lapList.appendChild(
+            el(
+              "div",
+              { className: "list-row" },
+              el("span", { className: "badge badge-muted" }, `Lap ${laps.length - idx}`),
+              el("span", { className: "mono-time" }, fmtMs(val))
+            )
+          );
+        });
+      };
+      btn.addEventListener("click", () => {
+        if (running) {
+          running = false;
+          if (timerId) clearInterval(timerId);
+          btn.textContent = "Resume";
+        } else {
+          running = true;
+          lastTs = performance.now();
+          btn.textContent = "Pause";
+          timerId = setInterval(() => {
+            const now = performance.now();
+            elapsed += now - lastTs;
+            lastTs = now;
+            clock.textContent = fmtMs(elapsed);
+          }, 45);
+        }
+      });
+      container.appendChild(
+        el(
+          "div",
+          { className: "card" },
+          el("div", { className: "card-head" }, el("span", { className: "card-title" }, `⏱ ${label}`)),
+          el(
+            "div",
+            { className: "toolbar-row" },
+            clock,
+            el(
+              "div",
+              { className: "btn-cluster" },
+              btn,
+              el(
+                "button",
+                {
+                  type: "button",
+                  className: "btn-ghost btn-xs",
+                  onClick: () => {
+                    if (elapsed > 0) {
+                      laps.unshift(elapsed);
+                      renderLaps();
+                    }
+                  },
+                },
+                "Lap"
+              ),
+              el(
+                "button",
+                {
+                  type: "button",
+                  className: "btn-ghost btn-xs",
+                  onClick: () => {
+                    running = false;
+                    if (timerId) clearInterval(timerId);
+                    elapsed = 0;
+                    laps.length = 0;
+                    clock.textContent = "00:00.00";
+                    btn.textContent = "Start";
+                    renderLaps();
+                  },
+                },
+                "Reset"
+              )
+            )
+          ),
+          lapList
+        )
+      );
+      return true;
+    }
+
+    if (block === "checklist") {
+      const title = qs.get("title") || qs.get("label") || "Interactive Checklist";
+      const items = (qs.get("items") || "")
+        .split(/[;,\n]+/)
+        .map((s) => s.trim())
+        .filter(Boolean)
+        .map((text) => ({ text, done: false }));
+      const badge = el("span", { className: "badge" }, "");
+      const fill = el("div", { className: "progress-fill", style: { width: "0%" } });
+      const list = el("div", { className: "row-list" });
+      const input = el("input", {
+        type: "text",
+        className: "input-flex",
+        placeholder: "Add item…",
+      });
+      const paint = () => {
+        const doneCount = items.filter((i) => i.done).length;
+        const pct = items.length > 0 ? Math.round((doneCount / items.length) * 100) : 0;
+        badge.textContent = `${doneCount}/${items.length} done`;
+        fill.style.width = `${pct}%`;
+        list.replaceChildren();
+        items.forEach((it) => {
+          list.appendChild(
+            el(
+              "div",
+              { className: it.done ? "list-row row-done" : "list-row" },
+              el("button", {
+                type: "button",
+                className: it.done ? "check-circle checked" : "check-circle",
+                onClick: () => {
+                  it.done = !it.done;
+                  paint();
+                },
+              }),
+              el("span", { className: "row-title" }, it.text)
+            )
+          );
+        });
+      };
+      paint();
+      container.appendChild(
+        el(
+          "div",
+          { className: "card" },
+          el("div", { className: "card-head" }, el("span", { className: "card-title" }, title), badge),
+          el("div", { className: "progress-track" }, fill),
+          list,
+          el(
+            "form",
+            {
+              className: "inline-form",
+              onSubmit: (ev) => {
+                ev.preventDefault();
+                const v = input.value.trim();
+                if (v) {
+                  items.push({ text: v, done: false });
+                  input.value = "";
+                  paint();
+                }
+              },
+            },
+            input,
+            el("button", { type: "submit", className: "btn-ghost btn-xs" }, "+ Add")
+          )
+        )
+      );
+      return true;
+    }
+
+    if (block === "counter") {
+      const label = qs.get("label") || qs.get("title") || "Counter";
+      const target = Number(qs.get("target") || 0);
+      const step = Math.max(1, Number(qs.get("step") || 1));
+      let val = Number(qs.get("value") || 0);
+      const clock = el("div", { className: "big-clock" }, String(val));
+      const fill = el("div", { className: "progress-fill", style: { width: "0%" } });
+      const badge = el(
+        "span",
+        { className: "badge" },
+        target > 0 ? `Target: ${target}` : `Step: ${step}`
+      );
+      const paint = () => {
+        clock.textContent = String(val);
+        if (target > 0) {
+          const pct = Math.min(100, Math.max(0, Math.round((val / target) * 100)));
+          fill.style.width = `${pct}%`;
+          badge.textContent = `${val}/${target} (${pct}%)`;
+        }
+      };
+      paint();
+      container.appendChild(
+        el(
+          "div",
+          { className: "card" },
+          el("div", { className: "card-head" }, el("span", { className: "card-title" }, label), badge),
+          el(
+            "div",
+            { className: "toolbar-row" },
+            clock,
+            el(
+              "div",
+              { className: "btn-cluster" },
+              el(
+                "button",
+                {
+                  type: "button",
+                  className: "btn-ghost btn-sm",
+                  onClick: () => {
+                    val = Math.max(0, val - step);
+                    paint();
+                  },
+                },
+                `-${step}`
+              ),
+              el(
+                "button",
+                {
+                  type: "button",
+                  className: "btn-primary btn-sm",
+                  onClick: () => {
+                    val += step;
+                    paint();
+                  },
+                },
+                `+${step}`
+              ),
+              el(
+                "button",
+                {
+                  type: "button",
+                  className: "btn-ghost btn-xs",
+                  onClick: () => {
+                    val = 0;
+                    paint();
+                  },
+                },
+                "Reset"
+              )
+            )
+          ),
+          target > 0 ? el("div", { className: "progress-track" }, fill) : null
+        )
+      );
+      return true;
+    }
+
+    if (block === "unit") {
+      const units = {
+        cups: { label: "Cups", group: "cooking", toBase: (x) => x * 236.588, fromBase: (x) => x / 236.588 },
+        ml: { label: "mL", group: "cooking", toBase: (x) => x, fromBase: (x) => x },
+        tbsp: { label: "Tbsp", group: "cooking", toBase: (x) => x * 14.7868, fromBase: (x) => x / 14.7868 },
+        tsp: { label: "Tsp", group: "cooking", toBase: (x) => x * 4.92892, fromBase: (x) => x / 4.92892 },
+        floz: { label: "fl oz", group: "cooking", toBase: (x) => x * 29.5735, fromBase: (x) => x / 29.5735 },
+        f: { label: "°F", group: "temp", toBase: (x) => ((x - 32) * 5) / 9, fromBase: (x) => (x * 9) / 5 + 32 },
+        c: { label: "°C", group: "temp", toBase: (x) => x, fromBase: (x) => x },
+        lb: { label: "lb", group: "weight", toBase: (x) => x * 453.592, fromBase: (x) => x / 453.592 },
+        kg: { label: "kg", group: "weight", toBase: (x) => x * 1000, fromBase: (x) => x / 1000 },
+        g: { label: "g", group: "weight", toBase: (x) => x, fromBase: (x) => x },
+        oz: { label: "oz", group: "weight", toBase: (x) => x * 28.3495, fromBase: (x) => x / 28.3495 },
+        mi: { label: "mi", group: "length", toBase: (x) => x * 1609.34, fromBase: (x) => x / 1609.34 },
+        km: { label: "km", group: "length", toBase: (x) => x * 1000, fromBase: (x) => x / 1000 },
+        ft: { label: "ft", group: "length", toBase: (x) => x * 0.3048, fromBase: (x) => x / 0.3048 },
+        m: { label: "m", group: "length", toBase: (x) => x, fromBase: (x) => x },
+      };
+      let fromKey = (qs.get("from") || "cups").toLowerCase();
+      if (!units[fromKey]) fromKey = "cups";
+      const grp = units[fromKey].group;
+      const sameGrp = Object.keys(units).filter((k) => units[k].group === grp);
+      let toKey = (qs.get("to") || sameGrp.find((k) => k !== fromKey) || "ml").toLowerCase();
+      if (!units[toKey] || units[toKey].group !== grp) toKey = sameGrp[1] || sameGrp[0];
+
+      const numIn = el("input", {
+        type: "number",
+        step: "any",
+        className: "input-compact",
+        value: qs.get("value") || "1",
+        style: { width: "92px" },
+      });
+      const selFrom = el(
+        "select",
+        { className: "input-compact" },
+        ...sameGrp.map((k) => el("option", { value: k, selected: k === fromKey }, units[k].label))
+      );
+      const selTo = el(
+        "select",
+        { className: "input-compact" },
+        ...sameGrp.map((k) => el("option", { value: k, selected: k === toKey }, units[k].label))
+      );
+      const out = el("span", { className: "whatif-result text-accent" }, "");
+      const calc = () => {
+        const v = Number(numIn.value);
+        const u1 = units[selFrom.value];
+        const u2 = units[selTo.value];
+        if (Number.isNaN(v) || !u1 || !u2) {
+          out.textContent = "—";
+          return;
+        }
+        out.textContent = `${Number(u2.fromBase(u1.toBase(v)).toFixed(2))} ${u2.label}`;
+      };
+      numIn.addEventListener("input", calc);
+      selFrom.addEventListener("change", calc);
+      selTo.addEventListener("change", calc);
+      calc();
+      container.appendChild(
+        el(
+          "div",
+          { className: "card" },
+          el("div", { className: "card-head" }, el("span", { className: "card-title" }, `⚖ Live Converter · ${grp}`)),
+          el("div", { className: "inline-form" }, numIn, selFrom, el("span", { className: "mono-time" }, "→"), selTo, out)
+        )
+      );
+      return true;
+    }
+
+    if (block === "quiz") {
+      const q = qs.get("q") || qs.get("question") || "Quick Check";
+      const opts = (qs.get("options") || "Option A;Option B;Option C")
+        .split(";")
+        .map((s) => s.trim())
+        .filter(Boolean);
+      const ans = (qs.get("answer") || opts[0] || "").trim();
+      const exp = qs.get("exp") || qs.get("explanation") || "";
+      let picked = null;
+      const list = el("div", { className: "row-list" });
+      const feedback = el("div", { className: "timeline-notes" }, "");
+      const paint = () => {
+        list.replaceChildren();
+        opts.forEach((opt) => {
+          const isPicked = picked === opt;
+          const isRight = opt.toLowerCase() === ans.toLowerCase();
+          let cls = "";
+          if (picked) {
+            if (isRight) cls = " quiz-opt-ok";
+            else if (isPicked) cls = " quiz-opt-err";
+          }
+          list.appendChild(
+            el(
+              "button",
+              {
+                type: "button",
+                className: `quiz-opt${cls}`,
+                onClick: () => {
+                  picked = opt;
+                  feedback.textContent = isRight
+                    ? `✓ Correct! ${exp}`
+                    : `✗ Answer: ${ans}${exp ? ` — ${exp}` : ""}`;
+                  feedback.className = isRight
+                    ? "whatif-result text-ok"
+                    : "whatif-result text-err";
+                  paint();
+                },
+              },
+              opt
+            )
+          );
+        });
+      };
+      paint();
+      container.appendChild(
+        el(
+          "div",
+          { className: "card" },
+          el("div", { className: "card-head" }, el("span", { className: "card-title" }, "⚡ Quick Quiz")),
+          el("div", { className: "flashcard-q" }, q),
+          list,
+          feedback
+        )
+      );
+      return true;
+    }
+
+    if (block === "breathe") {
+      const secs = Math.min(8, Math.max(3, Number(qs.get("seconds") || 4)));
+      const phases = ["Inhale", "Hold", "Exhale", "Hold"];
+      let active = false;
+      let pIdx = 0;
+      let rem = secs;
+      let timerId = null;
+      const orb = el("div", { className: "breathe-orb" }, "Ready");
+      const btn = el("button", { type: "button", className: "btn-primary btn-sm" }, "Start Breathing");
+      const paint = () => {
+        const ph = phases[pIdx];
+        orb.textContent = active ? `${ph} · ${rem}s` : "Ready";
+        orb.className =
+          active && (ph === "Inhale" || (ph === "Hold" && pIdx === 1))
+            ? "breathe-orb breathe-expand"
+            : "breathe-orb";
+      };
+      btn.addEventListener("click", () => {
+        if (active) {
+          active = false;
+          if (timerId) clearInterval(timerId);
+          btn.textContent = "Start Breathing";
+          paint();
+          return;
+        }
+        active = true;
+        pIdx = 0;
+        rem = secs;
+        btn.textContent = "Stop";
+        paint();
+        timerId = setInterval(() => {
+          rem -= 1;
+          if (rem <= 0) {
+            pIdx = (pIdx + 1) % phases.length;
+            rem = secs;
+          }
+          paint();
+        }, 1000);
+      });
+      container.appendChild(
+        el(
+          "div",
+          { className: "card breathe-card" },
+          el("div", { className: "card-head" }, el("span", { className: "card-title" }, `Box Breathing (${secs}-${secs}-${secs}-${secs})`), btn),
+          el("div", { className: "breathe-stage" }, orb)
+        )
+      );
+      return true;
+    }
+
+    if (block === "decision") {
+      const title = qs.get("title") || "Decision Scorer";
+      const optA = qs.get("a") || "Option A";
+      const optB = qs.get("b") || "Option B";
+      const criteria = ["Impact", "Effort (easier = higher)", "Long-term Value"];
+      const scoresA = [7, 6, 8];
+      const scoresB = [6, 8, 7];
+      const verdict = el("div", { className: "whatif-result text-accent" }, "");
+      const rows = el("div", { className: "row-list" });
+      const update = () => {
+        const sumA = scoresA.reduce((a, b) => a + b, 0);
+        const sumB = scoresB.reduce((a, b) => a + b, 0);
+        verdict.textContent =
+          sumA === sumB
+            ? `Tie (${sumA} – ${sumB})`
+            : sumA > sumB
+              ? `${optA} leads (${sumA} vs ${sumB})`
+              : `${optB} leads (${sumB} vs ${sumA})`;
+      };
+      criteria.forEach((crit, i) => {
+        const lblA = el("span", { className: "mono-time" }, String(scoresA[i]));
+        const lblB = el("span", { className: "mono-time" }, String(scoresB[i]));
+        rows.appendChild(
+          el(
+            "div",
+            { className: "whatif-box" },
+            el("div", { className: "whatif-header" }, crit),
+            el(
+              "div",
+              { className: "slider-row" },
+              el("span", { className: "slider-label" }, optA),
+              el("input", {
+                type: "range",
+                min: 1,
+                max: 10,
+                value: scoresA[i],
+                onInput: (ev) => {
+                  scoresA[i] = Number(ev.target.value);
+                  lblA.textContent = String(scoresA[i]);
+                  update();
+                },
+              }),
+              lblA
+            ),
+            el(
+              "div",
+              { className: "slider-row" },
+              el("span", { className: "slider-label" }, optB),
+              el("input", {
+                type: "range",
+                min: 1,
+                max: 10,
+                value: scoresB[i],
+                onInput: (ev) => {
+                  scoresB[i] = Number(ev.target.value);
+                  lblB.textContent = String(scoresB[i]);
+                  update();
+                },
+              }),
+              lblB
+            )
+          )
+        );
+      });
+      update();
+      container.appendChild(
+        el(
+          "div",
+          { className: "card" },
+          el("div", { className: "card-head" }, el("span", { className: "card-title" }, `⚖ ${title}`), verdict),
+          rows
+        )
+      );
+      return true;
+    }
+
+    return false;
+  }
+
+  // --- KITE STUDIO & LOCALIZED KITE BLOCKS ---
+  const state = {
+    activeTab: "overview",
+    snapshot: null,
+    busyLabel: null,
+    toast: null,
+    taskFilter: "open",
+    taskSearch: "",
+    expandedTaskIds: new Set(),
+    expandedDocIds: new Set(),
+    expandedMilestoneIds: new Set(),
+    whatIfCourseIdx: 0,
+    whatIfTarget: 90,
+    whatIfWeight: 20,
+    mistakeIdx: 0,
+    mistakeFlipped: false,
+    flightDraftMins: 45,
+    flightDraftObj: "Deep Work Sprint",
+    canSendMessage: true,
+    canCallTools: true,
+  };
+
+  const qs = new URLSearchParams(window.location.search);
+  const tabParam = qs.get("tab");
+  const rawBlock = (qs.get("block") || "").toLowerCase();
+  const blockParam = rawBlock === "due" ? "tasks" : rawBlock;
+  const filterParam = (
+    rawBlock === "due" ? "due_soon" : qs.get("filter") || ""
+  ).toLowerCase();
+  const courseParam = (qs.get("course") || "").toLowerCase();
+  const frameId = qs.get("frameId") || "";
+
+  const BLOCK_TO_TAB = {
+    flight: "overview",
+    stats: "overview",
+    overview: "overview",
+    my_day: "my_day",
+    tasks: "tasks",
+    canvas: "academics",
+    grades: "academics",
+    exams: "academics",
+    academics: "academics",
+    flashcards: "flo",
+    flo: "flo",
+    prowrite: "prowrite",
+    journey: "prowrite",
+  };
+
+  function isValidTab(t) {
+    return (
+      t === "overview" ||
+      t === "my_day" ||
+      t === "tasks" ||
+      t === "academics" ||
+      t === "flo" ||
+      t === "prowrite"
+    );
+  }
+
+  const bridge = {
+    async callServerTool({ name, arguments: args }) {
+      const resp = await chrome.runtime.sendMessage({
+        type: "KITE_MCP_CALL",
+        toolName: name,
+        args,
+      });
+      return resp?.ok
+        ? resp.result
+        : {
+            isError: true,
+            content: [
+              { type: "text", text: resp?.error || "Kite MCP call failed" },
+            ],
+          };
+    },
+    async sendMessage({ content }) {
+      const text = content?.[0]?.text || "";
+      if (text) {
+        window.parent.postMessage({ type: "KITE_GEMINI_PROMPT", text }, "*");
+      }
+    },
+  };
+
+  let toastTimer = null;
+  function showToast(text, ok = true) {
+    state.toast = { text, ok };
+    renderStatus();
+    if (toastTimer) clearTimeout(toastTimer);
+    toastTimer = setTimeout(() => {
+      state.toast = null;
+      renderStatus();
+    }, 2600);
+  }
+
+  function extractStructured(sc) {
+    if (!sc || typeof sc !== "object") return null;
+    if (sc.workspace && typeof sc.workspace === "object") {
+      return {
+        view: isValidTab(sc.view) ? sc.view : undefined,
+        workspace: sc.workspace,
+      };
+    }
+    return null;
+  }
+
+  async function callTool(name, args, busyText = "Syncing…") {
+    if (!state.canCallTools) {
+      showToast("Interactive tool calls unavailable", false);
+      return;
+    }
+    state.busyLabel = busyText;
+    renderStatus();
+    try {
+      const res = await bridge.callServerTool({ name, arguments: args });
+      let parsed = extractStructured(res?.structuredContent);
+      if (!parsed && Array.isArray(res?.content)) {
+        const txt = res.content.find(
+          (c) => c.type === "text" && typeof c.text === "string"
+        );
+        if (txt) {
+          try {
+            parsed = extractStructured(JSON.parse(txt.text));
+          } catch {
+            // plain text payload
+          }
+        }
+      }
+      if (res?.isError) {
+        const msg =
+          res?.content?.[0]?.text ||
+          "Action blocked (enable MCP Write Tools in Kite Settings)";
+        showToast(msg.slice(0, 100), false);
+      } else if (parsed?.workspace) {
+        state.snapshot = parsed.workspace;
+        renderAll();
+        showToast("Synced with Kite", true);
+      } else {
+        const refresh = await bridge.callServerTool({
+          name: "open_kite_studio",
+          arguments: { tab: state.activeTab },
+        });
+        const snap = extractStructured(refresh?.structuredContent);
+        if (snap?.workspace) {
+          state.snapshot = snap.workspace;
+          renderAll();
+        }
+        showToast("Updated Kite", true);
+      }
+    } catch (err) {
+      showToast(
+        err instanceof Error ? err.message.slice(0, 85) : "MCP tool call failed",
+        false
+      );
+    } finally {
+      state.busyLabel = null;
+      renderStatus();
+    }
+  }
+
+  async function sendChatPrompt(prompt) {
+    if (!state.canSendMessage) return;
+    try {
+      await bridge.sendMessage({
+        role: "user",
+        content: [{ type: "text", text: prompt }],
+      });
+      showToast("Sent to chat", true);
+    } catch {
+      showToast("Could not message conversation", false);
+    }
+  }
+
+  function switchTab(tab) {
+    state.activeTab = tab;
+    document.querySelectorAll('[role="tab"]').forEach((btn) => {
+      const sel = btn.dataset.tab === tab;
+      btn.setAttribute("aria-selected", sel ? "true" : "false");
+      if (sel) btn.scrollIntoView({ block: "nearest", inline: "nearest" });
+    });
+    document.querySelectorAll('[role="tabpanel"]').forEach((panel) => {
+      if (panel.dataset.panel === tab) panel.removeAttribute("hidden");
+      else panel.setAttribute("hidden", "");
+    });
+    renderActivePanel();
+  }
+
+  function fmtMMSS(sec) {
+    const s = Math.max(0, Math.floor(sec));
+    const m = Math.floor(s / 60);
+    const r = s % 60;
+    return `${String(m).padStart(2, "0")}:${String(r).padStart(2, "0")}`;
+  }
+
+  function calcFlight(flight) {
+    if (!flight || flight.phase === "landed" || flight.totalSeconds <= 0) {
+      return { active: false, remSec: 0, pct: 0 };
+    }
+    const remMs = flight.isPaused
+      ? Math.max(0, flight.pausedRemainingMs)
+      : Math.max(0, flight.deadlineMs - Date.now());
+    const remSec = Math.ceil(remMs / 1000);
+    if (remSec <= 0 && !flight.isPaused) {
+      return { active: false, remSec: 0, pct: 100 };
+    }
+    const elapsed = Math.max(0, flight.totalSeconds - remSec);
+    const pct = Math.min(
+      100,
+      Math.max(2, Math.round((elapsed / flight.totalSeconds) * 100))
+    );
+    return { active: true, remSec, pct };
+  }
+
+  function renderStatus() {
+    const slot = document.getElementById("status-slot");
+    if (!slot) return;
+    slot.replaceChildren();
+    if (state.busyLabel) {
+      slot.appendChild(
+        el(
+          "span",
+          { className: "pill pill-accent" },
+          el("span", { className: "dot dot-pulse" }),
+          state.busyLabel
+        )
+      );
+      return;
+    }
+    if (state.toast) {
+      slot.appendChild(
+        el(
+          "span",
+          { className: state.toast.ok ? "pill pill-ok" : "pill pill-err" },
+          state.toast.text
+        )
+      );
+      return;
+    }
+    const snap = state.snapshot;
+    if (snap) {
+      slot.appendChild(
+        el(
+          "span",
+          { className: "pill" },
+          el("span", {
+            className: snap.allowWrites ? "dot dot-ok" : "dot dot-warn",
+          }),
+          snap.allowWrites ? "Full Handshake" : "Read-Only"
+        )
+      );
+    }
+  }
+
+  function renderFlightBar() {
+    const slot = document.getElementById("flight-slot");
+    if (!slot) return;
+    slot.replaceChildren();
+    const snap = state.snapshot;
+    if (!snap) return;
+    const fl = snap.activeFlight;
+    const m = calcFlight(fl);
+    if (fl && m.active) {
+      slot.appendChild(
+        el(
+          "div",
+          { className: "flight-bar flight-active" },
+          el(
+            "div",
+            { className: "flight-top" },
+            el(
+              "div",
+              { className: "flight-clock-group" },
+              el(
+                "span",
+                { className: "flight-clock", id: "live-flight-clock" },
+                fmtMMSS(m.remSec)
+              ),
+              el(
+                "span",
+                { className: "flight-obj" },
+                fl.isPaused ? `PAUSED · ${fl.objective}` : fl.objective
+              )
+            ),
+            el(
+              "div",
+              { className: "flight-actions" },
+              el(
+                "button",
+                {
+                  type: "button",
+                  className: "btn-ghost btn-xs",
+                  onClick: () =>
+                    callTool(
+                      "control_focus_flight",
+                      { action: fl.isPaused ? "resume" : "pause" },
+                      fl.isPaused ? "Resuming flight…" : "Pausing flight…"
+                    ),
+                },
+                fl.isPaused ? "Resume" : "Pause"
+              ),
+              el(
+                "button",
+                {
+                  type: "button",
+                  className: "btn-ghost btn-xs",
+                  onClick: () =>
+                    callTool(
+                      "control_focus_flight",
+                      { action: "extend", extraMinutes: 15 },
+                      "Extending +15m…"
+                    ),
+                },
+                "+15m"
+              ),
+              el(
+                "button",
+                {
+                  type: "button",
+                  className: "btn-ghost btn-xs btn-danger-text",
+                  onClick: () =>
+                    callTool(
+                      "control_focus_flight",
+                      { action: "land" },
+                      "Landing flight…"
+                    ),
+                },
+                "Land"
+              )
+            )
+          ),
+          el(
+            "div",
+            { className: "flight-route" },
+            el("span", { className: "airport-code" }, fl.originCode || "JFK"),
+            el(
+              "div",
+              { className: "route-track" },
+              el("div", {
+                className: "route-fill",
+                id: "live-flight-fill",
+                style: { width: `${m.pct}%` },
+              }),
+              el("div", { className: "route-dashes" }),
+              el(
+                "div",
+                {
+                  className: "plane-marker",
+                  id: "live-flight-plane",
+                  style: { left: `${m.pct}%` },
+                },
+                "✈"
+              )
+            ),
+            el("span", { className: "airport-code" }, fl.destCode || "LHR"),
+            el(
+              "span",
+              { className: "flight-pct", id: "live-flight-pct" },
+              `${m.pct}%`
+            )
+          )
+        )
+      );
+    } else if (snap.allowWrites) {
+      const objIn = el("input", {
+        type: "text",
+        className: "input-compact",
+        value: state.flightDraftObj,
+        placeholder: "Focus objective…",
+        onInput: (ev) => {
+          state.flightDraftObj = ev.target.value;
+        },
+      });
+      const pills = el(
+        "div",
+        { className: "dur-pills" },
+        ...[25, 45, 60, 90].map((mins) =>
+          el(
+            "button",
+            {
+              type: "button",
+              className:
+                state.flightDraftMins === mins
+                  ? "dur-pill dur-pill-active"
+                  : "dur-pill",
+              onClick: () => {
+                state.flightDraftMins = mins;
+                renderFlightBar();
+              },
+            },
+            `${mins}m`
+          )
+        )
+      );
+      slot.appendChild(
+        el(
+          "div",
+          { className: "flight-bar flight-idle" },
+          el("span", { className: "flight-idle-label" }, "✈ Focus Flight"),
+          pills,
+          objIn,
+          el(
+            "button",
+            {
+              type: "button",
+              className: "btn-primary btn-xs",
+              onClick: () =>
+                callTool(
+                  "start_focus_flight",
+                  {
+                    durationMinutes: state.flightDraftMins,
+                    objective: state.flightDraftObj.trim() || "Deep Focus",
+                  },
+                  "Launching Focus Flight…"
+                ),
+            },
+            "Take Off"
+          )
+        )
+      );
+    }
+  }
+
+  function tickFlightClock() {
+    const snap = state.snapshot;
+    if (!snap?.activeFlight) return;
+    const m = calcFlight(snap.activeFlight);
+    if (!m.active) {
+      renderFlightBar();
+      return;
+    }
+    const c = document.getElementById("live-flight-clock");
+    const f = document.getElementById("live-flight-fill");
+    const p = document.getElementById("live-flight-plane");
+    const pct = document.getElementById("live-flight-pct");
+    if (c) c.textContent = fmtMMSS(m.remSec);
+    if (f) f.style.width = `${m.pct}%`;
+    if (p) p.style.left = `${m.pct}%`;
+    if (pct) pct.textContent = `${m.pct}%`;
+  }
+
+  function priorityBadgeClass(prio) {
+    const p = (prio || "").toLowerCase();
+    return p === "urgent"
+      ? "badge badge-urgent"
+      : p === "high"
+        ? "badge badge-high"
+        : p === "low"
+          ? "badge badge-muted"
+          : "badge";
+  }
+
+  // 1. OVERVIEW PANEL
+  function renderOverview(container, snap) {
+    const st = snap.stats;
+    const dueSub =
+      st.overdueCount > 0
+        ? `${st.overdueCount} overdue · ${st.dueTodayCount || 0} due today`
+        : (st.dueTodayCount || 0) > 0
+          ? `${st.dueTodayCount} due today · ${st.urgentCount} high/urgent`
+          : `${st.urgentCount} high/urgent`;
+
+    container.appendChild(
+      el(
+        "div",
+        { className: "bento-metrics" },
+        el(
+          "button",
+          {
+            type: "button",
+            className: "metric-card",
+            onClick: () => switchTab("tasks"),
+          },
+          el("span", { className: "metric-label" }, "Open Tasks"),
+          el("span", { className: "metric-value" }, st.openCount),
+          el(
+            "span",
+            {
+              className:
+                st.overdueCount > 0 || (st.dueTodayCount || 0) > 0
+                  ? "metric-sub text-warn"
+                  : "metric-sub",
+            },
+            dueSub
+          )
+        ),
+        el(
+          "button",
+          {
+            type: "button",
+            className: "metric-card",
+            onClick: () => switchTab("my_day"),
+          },
+          el("span", { className: "metric-label" }, "My Day"),
+          el(
+            "span",
+            { className: "metric-value" },
+            snap.myDay.blocks.length > 0 ? `${st.myDayDonePct}%` : "Empty"
+          ),
+          el(
+            "span",
+            { className: "metric-sub" },
+            `${snap.myDay.blocks.filter((b) => b.completed).length}/${snap.myDay.blocks.length} blocks done`
+          )
+        ),
+        el(
+          "button",
+          {
+            type: "button",
+            className: "metric-card",
+            onClick: () => switchTab("academics"),
+          },
+          el("span", { className: "metric-label" }, "Canvas Avg"),
+          el(
+            "span",
+            { className: "metric-value" },
+            st.gpaAvgPct !== null ? `${st.gpaAvgPct.toFixed(1)}%` : "—"
+          ),
+          el(
+            "span",
+            { className: "metric-sub" },
+            snap.academics.exams[0]
+              ? `Next: ${snap.academics.exams[0].title}`
+              : `${snap.academics.courses.length} courses synced`
+          )
+        ),
+        el(
+          "button",
+          {
+            type: "button",
+            className: "metric-card",
+            onClick: () => switchTab("flo"),
+          },
+          el("span", { className: "metric-label" }, "Study & Vault"),
+          el("span", { className: "metric-value" }, `${snap.flo.progressPct}%`),
+          el(
+            "span",
+            {
+              className:
+                st.dueMistakesCount > 0
+                  ? "metric-sub text-accent"
+                  : "metric-sub",
+            },
+            `${st.dueMistakesCount} mistakes due`
+          )
+        )
+      )
+    );
+
+    const openTop = snap.tasks
+      .filter(
+        (t) =>
+          t.status.toLowerCase() !== "done" &&
+          t.status.toLowerCase() !== "completed"
+      )
+      .slice(0, 6);
+
+    const schedCard = el(
+      "div",
+      { className: "card" },
+      el(
+        "div",
+        { className: "card-head" },
+        el("span", { className: "card-title" }, "Today's Schedule"),
+        snap.allowWrites
+          ? el(
+              "button",
+              {
+                type: "button",
+                className: "btn-ghost btn-xs",
+                onClick: () =>
+                  callTool("auto_plan_my_day", {}, "Auto-planning My Day…"),
+              },
+              "✨ Auto-Plan"
+            )
+          : null
+      ),
+      snap.myDay.blocks.length === 0
+        ? el(
+            "div",
+            { className: "empty-hint" },
+            "No blocks scheduled today. Click Auto-Plan to time-block your due & urgent tasks around classes."
+          )
+        : el(
+            "div",
+            { className: "row-list" },
+            ...snap.myDay.blocks.slice(0, 6).map((b) =>
+              el(
+                "div",
+                { className: b.completed ? "list-row row-done" : "list-row" },
+                el("button", {
+                  type: "button",
+                  className: b.completed
+                    ? "check-circle checked"
+                    : "check-circle",
+                  onClick: () =>
+                    callTool(
+                      "schedule_my_day",
+                      { action: "complete_block", blockId: b.id, title: b.title },
+                      `Completing "${b.title}"…`
+                    ),
+                }),
+                el(
+                  "span",
+                  { className: "mono-time" },
+                  `${b.startTime}–${b.endTime}`
+                ),
+                el("span", { className: "row-title" }, b.title),
+                b.dueDate
+                  ? formatDueBadge(b.dueDate, snap.today, b.completed)
+                  : null
+              )
+            )
+          )
+    );
+
+    const prioCard = el(
+      "div",
+      { className: "card" },
+      el(
+        "div",
+        { className: "card-head" },
+        el("span", { className: "card-title" }, "Priority & Due Queue"),
+        el(
+          "button",
+          {
+            type: "button",
+            className: "btn-ghost btn-xs",
+            onClick: () => switchTab("tasks"),
+          },
+          "View All →"
+        )
+      ),
+      openTop.length === 0
+        ? el("div", { className: "empty-hint" }, "Inbox zero — all tasks complete!")
+        : el(
+            "div",
+            { className: "row-list" },
+            ...openTop.map((t) => {
+              const est = formatEstMins(t.estimated_minutes);
+              return el(
+                "div",
+                { className: "list-row" },
+                el("button", {
+                  type: "button",
+                  className: "check-circle",
+                  onClick: () =>
+                    callTool(
+                      "complete_task",
+                      { taskId: t.id },
+                      `Completing "${t.title}"…`
+                    ),
+                }),
+                el("span", { className: "row-title" }, t.title),
+                el(
+                  "span",
+                  { className: "row-meta-cluster" },
+                  t.course
+                    ? el("span", { className: "badge badge-accent" }, t.course)
+                    : null,
+                  est ? el("span", { className: "mono-time" }, est) : null,
+                  t.due_date
+                    ? formatDueBadge(t.due_date, snap.today, false)
+                    : el("span", { className: "badge badge-muted" }, "No date"),
+                  el("span", { className: priorityBadgeClass(t.priority) }, t.priority)
+                )
+              );
+            })
+          )
+    );
+
+    container.appendChild(el("div", { className: "split-grid" }, schedCard, prioCard));
+
+    if (state.canSendMessage) {
+      container.appendChild(
+        el(
+          "div",
+          { className: "prompt-chips" },
+          ...[
+            {
+              label: "Ask AI: Sync Canvas & Triage Due Dates",
+              prompt:
+                "Sync my Canvas LMS via Kite MCP, check all upcoming due dates across Canvas and Kite tasks, and tell me what to tackle first.",
+            },
+            {
+              label: "Ask AI: Optimize My Afternoon",
+              prompt:
+                "Review my Kite My Day schedule, open tasks, due dates, and skills.md rules, and optimize the rest of my day.",
+            },
+            {
+              label: "Ask AI: Update My Journey",
+              prompt:
+                "Inspect my active Kite Journey, milestones, and sub-journeys, and suggest next checkpoints.",
+            },
+          ].map((item) =>
+            el(
+              "button",
+              {
+                type: "button",
+                className: "chip-btn",
+                onClick: () => sendChatPrompt(item.prompt),
+              },
+              item.label
+            )
+          )
+        )
+      );
+    }
+  }
+
+  // 2. MY DAY PANEL
+  function renderMyDay(container, snap) {
+    const now = new Date();
+    const nowMin = now.getHours() * 60 + now.getMinutes();
+
+    if (snap.allowWrites) {
+      container.appendChild(
+        el(
+          "div",
+          { className: "toolbar-row" },
+          el(
+            "button",
+            {
+              type: "button",
+              className: "btn-primary btn-sm",
+              onClick: () =>
+                callTool(
+                  "auto_plan_my_day",
+                  {},
+                  "Building smart My Day schedule…"
+                ),
+            },
+            "✨ Smart Auto-Plan Day"
+          ),
+          el(
+            "div",
+            { className: "btn-cluster" },
+            el(
+              "button",
+              {
+                type: "button",
+                className: "btn-ghost btn-xs",
+                onClick: () =>
+                  callTool(
+                    "schedule_my_day",
+                    { action: "shift_blocks", shiftMinutes: -15 },
+                    "Shifting -15m…"
+                  ),
+              },
+              "-15m"
+            ),
+            el(
+              "button",
+              {
+                type: "button",
+                className: "btn-ghost btn-xs",
+                onClick: () =>
+                  callTool(
+                    "schedule_my_day",
+                    { action: "shift_blocks", shiftMinutes: 15 },
+                    "Shifting +15m…"
+                  ),
+              },
+              "+15m"
+            ),
+            el(
+              "button",
+              {
+                type: "button",
+                className: "btn-ghost btn-xs",
+                onClick: () =>
+                  callTool(
+                    "schedule_my_day",
+                    { action: "shift_blocks", shiftMinutes: 30 },
+                    "Shifting +30m…"
+                  ),
+              },
+              "+30m"
+            )
+          )
+        )
+      );
+
+      const startIn = el("input", {
+        type: "time",
+        className: "input-compact",
+        value: "15:00",
+      });
+      const endIn = el("input", {
+        type: "time",
+        className: "input-compact",
+        value: "16:00",
+      });
+      const titleIn = el("input", {
+        type: "text",
+        className: "input-flex",
+        placeholder: "Add focus block (e.g. Calc BC Practice)…",
+      });
+      container.appendChild(
+        el(
+          "form",
+          {
+            className: "inline-form",
+            onSubmit: (ev) => {
+              ev.preventDefault();
+              const v = titleIn.value.trim();
+              if (v) {
+                callTool(
+                  "schedule_my_day",
+                  {
+                    action: "add_block",
+                    title: v,
+                    startTime: startIn.value || "15:00",
+                    endTime: endIn.value || "16:00",
+                  },
+                  `Scheduling "${v}"…`
+                );
+                titleIn.value = "";
+              }
+            },
+          },
+          startIn,
+          endIn,
+          titleIn,
+          el("button", { type: "submit", className: "btn-ghost btn-sm" }, "+ Add")
+        )
+      );
+    }
+
+    if (snap.myDay.blocks.length === 0) {
+      container.appendChild(
+        el(
+          "div",
+          { className: "card empty-hint" },
+          "Your My Day timeline is empty. Use Smart Auto-Plan above to schedule due & urgent tasks around your locked recurring classes."
+        )
+      );
+      return;
+    }
+
+    const timeline = el("div", { className: "timeline" });
+    for (const b of snap.myDay.blocks) {
+      const [sh, sm] = (b.startTime || "09:00").split(":").map(Number);
+      const [eh, em] = (b.endTime || "10:00").split(":").map(Number);
+      const sMin = (sh || 0) * 60 + (sm || 0);
+      const eMin = (eh || 0) * 60 + (em || 0);
+      const isNow = !b.completed && nowMin >= sMin && nowMin < eMin;
+
+      timeline.appendChild(
+        el(
+          "div",
+          {
+            className: `timeline-item${b.completed ? " row-done" : ""}${isNow ? " timeline-now" : ""}`,
+          },
+          el("button", {
+            type: "button",
+            className: b.completed ? "check-circle checked" : "check-circle",
+            onClick: () =>
+              callTool(
+                "schedule_my_day",
+                { action: "complete_block", blockId: b.id, title: b.title },
+                `Updating "${b.title}"…`
+              ),
+          }),
+          el(
+            "div",
+            { className: "timeline-body" },
+            el(
+              "div",
+              { className: "timeline-top" },
+              el(
+                "span",
+                { className: "mono-time" },
+                `${b.startTime} – ${b.endTime}`
+              ),
+              isNow
+                ? el("span", { className: "badge badge-accent" }, "NOW")
+                : null,
+              b.course
+                ? el("span", { className: "badge badge-accent" }, b.course)
+                : null,
+              b.dueDate
+                ? formatDueBadge(b.dueDate, snap.today, b.completed)
+                : null,
+              snap.allowWrites && !b.completed
+                ? el(
+                    "button",
+                    {
+                      type: "button",
+                      className: "btn-link-xs",
+                      onClick: () =>
+                        callTool(
+                          "start_focus_flight",
+                          {
+                            durationMinutes:
+                              b.durationMinutes || Math.max(15, eMin - sMin),
+                            objective: b.title,
+                          },
+                          `Starting flight: ${b.title}…`
+                        ),
+                    },
+                    "✈ Fly"
+                  )
+                : null
+            ),
+            el("div", { className: "timeline-title" }, b.title),
+            b.notes ? el("div", { className: "timeline-notes" }, b.notes) : null
+          )
+        )
+      );
+    }
+    container.appendChild(timeline);
+  }
+
+  // 3. TASKS PANEL (Full due countdowns + subtask due dates + inline property editor)
+  function renderTasks(container, snap) {
+    const searchIn = el("input", {
+      type: "search",
+      className: "input-compact",
+      placeholder: "Filter tasks…",
+      value: state.taskSearch,
+      onInput: (ev) => {
+        state.taskSearch = ev.target.value;
+        renderActivePanel();
+      },
+    });
+
+    const filters = [
+      { id: "open", label: `Open (${snap.stats.openCount})` },
+      {
+        id: "due_soon",
+        label: `Due Soon (${snap.stats.dueSoonCount ?? snap.stats.overdueCount})`,
+      },
+      { id: "urgent", label: `High/Urgent (${snap.stats.urgentCount})` },
+      { id: "canvas", label: "Canvas" },
+      { id: "done", label: `Done (${snap.stats.completedCount})` },
+    ];
+
+    container.appendChild(
+      el(
+        "div",
+        { className: "toolbar-row" },
+        el(
+          "div",
+          { className: "btn-cluster" },
+          ...filters.map((f) =>
+            el(
+              "button",
+              {
+                type: "button",
+                className:
+                  state.taskFilter === f.id
+                    ? "chip-filter active"
+                    : "chip-filter",
+                onClick: () => {
+                  state.taskFilter = f.id;
+                  renderActivePanel();
+                },
+              },
+              f.label
+            )
+          )
+        ),
+        searchIn,
+        snap.allowWrites && snap.stats.overdueCount > 0
+          ? el(
+              "button",
+              {
+                type: "button",
+                className: "btn-ghost btn-xs text-warn",
+                onClick: () =>
+                  callTool(
+                    "batch_tasks",
+                    { action: "reschedule_overdue_to_today" },
+                    "Moving overdue tasks to today…"
+                  ),
+              },
+              `Move ${snap.stats.overdueCount} Overdue → Today`
+            )
+          : null
+      )
+    );
+
+    if (snap.allowWrites) {
+      const titleIn = el("input", {
+        type: "text",
+        className: "input-flex",
+        placeholder: "New task title…",
+      });
+      const prioSel = el(
+        "select",
+        { className: "input-compact" },
+        ...["Medium", "High", "Urgent", "Low"].map((p) =>
+          el("option", { value: p }, p)
+        )
+      );
+      const dueIn = el("input", {
+        type: "date",
+        className: "input-compact",
+        value: snap.today,
+      });
+      const estIn = el("input", {
+        type: "number",
+        className: "input-compact",
+        value: "30",
+        min: "5",
+        step: "5",
+        style: { width: "68px" },
+        title: "Estimated minutes",
+      });
+      container.appendChild(
+        el(
+          "form",
+          {
+            className: "inline-form",
+            onSubmit: (ev) => {
+              ev.preventDefault();
+              const v = titleIn.value.trim();
+              if (v) {
+                callTool(
+                  "create_task",
+                  {
+                    title: v,
+                    priority: prioSel.value,
+                    dueDate: dueIn.value || undefined,
+                    estimatedMinutes: Number(estIn.value) || 30,
+                  },
+                  `Creating "${v}"…`
+                );
+                titleIn.value = "";
+              }
+            },
+          },
+          titleIn,
+          prioSel,
+          dueIn,
+          estIn,
+          el("button", { type: "submit", className: "btn-primary btn-sm" }, "+ Task")
+        )
+      );
+    }
+
+    const q = state.taskSearch.trim().toLowerCase();
+    const filtered = snap.tasks.filter((t) => {
+      const isDone =
+        t.status.toLowerCase() === "done" ||
+        t.status.toLowerCase() === "completed";
+      if (state.taskFilter === "open" && isDone) return false;
+      if (state.taskFilter === "done" && !isDone) return false;
+      if (state.taskFilter === "due_soon") {
+        if (isDone || !t.due_date) return false;
+        const diff = diffDaysYmd(t.due_date, snap.today);
+        if (diff === null || diff > 3) return false;
+      }
+      if (
+        state.taskFilter === "urgent" &&
+        (isDone || (t.priority !== "Urgent" && t.priority !== "High"))
+      ) {
+        return false;
+      }
+      if (state.taskFilter === "canvas" && !t.course && !t.is_canvas) {
+        return false;
+      }
+      if (
+        q &&
+        !t.title.toLowerCase().includes(q) &&
+        !(t.course || "").toLowerCase().includes(q) &&
+        !(t.notes || "").toLowerCase().includes(q)
+      ) {
+        return false;
+      }
+      return true;
+    });
+
+    const listCard = el("div", { className: "card row-list" });
+    if (filtered.length === 0) {
+      listCard.appendChild(
+        el("div", { className: "empty-hint" }, "No matching tasks.")
+      );
+    } else {
+      const sectionOptions =
+        snap.schema?.sections?.length > 0
+          ? snap.schema.sections
+          : [
+              { id: "today", label: "Today" },
+              { id: "soon", label: "Soon" },
+              { id: "this_week", label: "This Week" },
+              { id: "upcoming", label: "Upcoming" },
+            ];
+
+      for (const t of filtered.slice(0, 50)) {
+        const isDone =
+          t.status.toLowerCase() === "done" ||
+          t.status.toLowerCase() === "completed";
+        const isExpanded = state.expandedTaskIds.has(t.id);
+        const subs = t.subtasks || [];
+        const est = formatEstMins(t.estimated_minutes);
+        const wrap = el("div", { className: "task-item-wrap" });
+
+        wrap.appendChild(
+          el(
+            "div",
+            { className: isDone ? "list-row row-done" : "list-row" },
+            el("button", {
+              type: "button",
+              className: isDone ? "check-circle checked" : "check-circle",
+              onClick: () =>
+                isDone
+                  ? callTool(
+                      "update_task",
+                      { taskId: t.id, status: "To Do" },
+                      `Reopening "${t.title}"…`
+                    )
+                  : callTool(
+                      "complete_task",
+                      { taskId: t.id },
+                      `Completing "${t.title}"…`
+                    ),
+            }),
+            el(
+              "button",
+              {
+                type: "button",
+                className: "row-title-btn",
+                title: "Click to view/edit properties & subtasks",
+                onClick: () => {
+                  if (isExpanded) state.expandedTaskIds.delete(t.id);
+                  else state.expandedTaskIds.add(t.id);
+                  renderActivePanel();
+                },
+              },
+              t.title
+            ),
+            el(
+              "span",
+              { className: "row-meta-cluster" },
+              subs.length > 0
+                ? el(
+                    "span",
+                    { className: "badge badge-muted" },
+                    `${subs.filter((s) => s.completed).length}/${subs.length}`
+                  )
+                : null,
+              t.course
+                ? el("span", { className: "badge badge-accent" }, t.course)
+                : null,
+              t.section
+                ? el(
+                    "span",
+                    { className: "badge badge-muted" },
+                    String(t.section).toUpperCase()
+                  )
+                : null,
+              est ? el("span", { className: "mono-time" }, est) : null,
+              t.due_date
+                ? formatDueBadge(t.due_date, snap.today, isDone)
+                : el("span", { className: "badge badge-muted" }, "No due date"),
+              el("span", { className: priorityBadgeClass(t.priority) }, t.priority)
+            )
+          )
+        );
+
+        if (isExpanded) {
+          const drawer = el("div", { className: "subtask-drawer" });
+          if (t.content) {
+            drawer.appendChild(el("p", { className: "task-notes" }, t.content));
+          }
+          if (t.notes && t.notes !== t.content) {
+            drawer.appendChild(el("p", { className: "task-notes" }, t.notes));
+          }
+          if (Array.isArray(t.tags) && t.tags.length > 0) {
+            drawer.appendChild(
+              el(
+                "div",
+                { className: "btn-cluster" },
+                ...t.tags.map((tg) =>
+                  el("span", { className: "badge badge-accent" }, `#${tg}`)
+                )
+              )
+            );
+          }
+
+          // Inline Task Property Editor
+          if (snap.allowWrites) {
+            const editDue = el("input", {
+              type: "date",
+              className: "input-compact input-xs",
+              value: t.due_date || "",
+            });
+            const editPrio = el(
+              "select",
+              { className: "input-compact input-xs" },
+              ...["Urgent", "High", "Medium", "Low"].map((p) =>
+                el("option", { value: p, selected: t.priority === p }, p)
+              )
+            );
+            const editSec = el(
+              "select",
+              { className: "input-compact input-xs" },
+              ...sectionOptions.map((sec) =>
+                el(
+                  "option",
+                  { value: sec.id, selected: t.section === sec.id },
+                  sec.label
+                )
+              )
+            );
+            const editEst = el("input", {
+              type: "number",
+              className: "input-compact input-xs",
+              min: "5",
+              step: "5",
+              value: String(t.estimated_minutes || 30),
+            });
+            const editNotes = el("input", {
+              type: "text",
+              className: "input-flex input-xs",
+              value: t.notes || "",
+              placeholder: "Notes / description…",
+            });
+
+            drawer.appendChild(
+              el(
+                "div",
+                { className: "prop-grid" },
+                el(
+                  "label",
+                  { className: "prop-field" },
+                  el("span", { className: "prop-label" }, "Due Date"),
+                  editDue
+                ),
+                el(
+                  "label",
+                  { className: "prop-field" },
+                  el("span", { className: "prop-label" }, "Priority"),
+                  editPrio
+                ),
+                el(
+                  "label",
+                  { className: "prop-field" },
+                  el("span", { className: "prop-label" }, "Section"),
+                  editSec
+                ),
+                el(
+                  "label",
+                  { className: "prop-field" },
+                  el("span", { className: "prop-label" }, "Est. Mins"),
+                  editEst
+                )
+              )
+            );
+            drawer.appendChild(
+              el(
+                "div",
+                { className: "inline-form" },
+                editNotes,
+                el(
+                  "button",
+                  {
+                    type: "button",
+                    className: "btn-primary btn-xs",
+                    onClick: () =>
+                      callTool(
+                        "update_task",
+                        {
+                          taskId: t.id,
+                          dueDate: editDue.value || "",
+                          priority: editPrio.value,
+                          section: editSec.value,
+                          estimatedMinutes: Number(editEst.value) || 30,
+                          notes: editNotes.value,
+                        },
+                        `Saving "${t.title}"…`
+                      ),
+                  },
+                  "Save Properties"
+                ),
+                el(
+                  "button",
+                  {
+                    type: "button",
+                    className: "btn-ghost btn-xs btn-danger-text",
+                    onClick: () =>
+                      callTool(
+                        "delete_task",
+                        { taskId: t.id },
+                        `Deleting "${t.title}"…`
+                      ),
+                  },
+                  "Delete"
+                )
+              )
+            );
+          }
+
+          // Subtasks with due dates
+          for (const s of subs) {
+            drawer.appendChild(
+              el(
+                "div",
+                { className: s.completed ? "sub-row row-done" : "sub-row" },
+                el("button", {
+                  type: "button",
+                  className: s.completed
+                    ? "check-circle check-sm checked"
+                    : "check-circle check-sm",
+                  onClick: () =>
+                    callTool(
+                      "manage_subtasks",
+                      {
+                        taskId: t.id,
+                        action: "toggle",
+                        subtaskId: s.id,
+                        subtaskTitle: s.title,
+                      },
+                      "Updating subtask…"
+                    ),
+                }),
+                el("span", { className: "row-title" }, s.title),
+                s.due_date
+                  ? formatDueBadge(s.due_date, snap.today, s.completed)
+                  : null,
+                snap.allowWrites
+                  ? el(
+                      "button",
+                      {
+                        type: "button",
+                        className: "btn-ghost btn-xs btn-danger-text",
+                        onClick: () =>
+                          callTool(
+                            "manage_subtasks",
+                            {
+                              taskId: t.id,
+                              action: "delete",
+                              subtaskId: s.id,
+                              subtaskTitle: s.title,
+                            },
+                            "Removing subtask…"
+                          ),
+                      },
+                      "×"
+                    )
+                  : null
+              )
+            );
+          }
+
+          if (snap.allowWrites) {
+            const subIn = el("input", {
+              type: "text",
+              className: "input-flex input-xs",
+              placeholder: "Add subtask…",
+            });
+            const subDueIn = el("input", {
+              type: "date",
+              className: "input-compact input-xs",
+              title: "Optional subtask due date",
+            });
+            drawer.appendChild(
+              el(
+                "form",
+                {
+                  className: "inline-form",
+                  onSubmit: (ev) => {
+                    ev.preventDefault();
+                    const sv = subIn.value.trim();
+                    if (sv) {
+                      callTool(
+                        "manage_subtasks",
+                        {
+                          taskId: t.id,
+                          action: "add",
+                          subtaskTitle: sv,
+                          dueDate: subDueIn.value || undefined,
+                        },
+                        "Adding subtask…"
+                      );
+                    }
+                  },
+                },
+                subIn,
+                subDueIn,
+                el(
+                  "button",
+                  { type: "submit", className: "btn-ghost btn-xs" },
+                  "+ Subtask"
+                )
+              )
+            );
+          }
+
+          wrap.appendChild(drawer);
+        }
+        listCard.appendChild(wrap);
+      }
+    }
+    container.appendChild(listCard);
+  }
+
+  // 4. ACADEMICS / CANVAS PANEL (Grades + Live Canvas Sync + Canvas Assignments Due + Exams)
+  function buildCanvasAssignmentsCard(snap) {
+    const items = (snap.academics.canvasAssignments || []).filter((a) =>
+      courseParam
+        ? (a.courseCode || "").toLowerCase().includes(courseParam) ||
+          (a.title || "").toLowerCase().includes(courseParam)
+        : true
+    );
+    const unsubmittedNotInTasks = items.filter((a) => !a.isSubmitted && !a.inTasks);
+
+    const headRight = el(
+      "div",
+      { className: "btn-cluster" },
+      el(
+        "span",
+        { className: "mono-time" },
+        formatRelativeSync(snap.academics.lastSyncedAt)
+      ),
+      snap.allowWrites && snap.academics.canvasConfigured
+        ? el(
+            "button",
+            {
+              type: "button",
+              className: "btn-ghost btn-xs",
+              onClick: () =>
+                callTool(
+                  "sync_canvas",
+                  { includeOverdue: true },
+                  "Syncing live Canvas LMS…"
+                ),
+            },
+            "↻ Sync Canvas"
+          )
+        : !snap.allowWrites && snap.academics.canvasConfigured
+          ? el(
+              "button",
+              {
+                type: "button",
+                className: "btn-ghost btn-xs",
+                onClick: () =>
+                  callTool(
+                    "check_canvas",
+                    { refreshLive: true, includeOverdue: true },
+                    "Checking live Canvas LMS…"
+                  ),
+              },
+              "↻ Check Live"
+            )
+          : null,
+      snap.allowWrites && unsubmittedNotInTasks.length > 0
+        ? el(
+            "button",
+            {
+              type: "button",
+              className: "btn-primary btn-xs",
+              onClick: () =>
+                callTool(
+                  "sync_canvas",
+                  {
+                    importUnsubmitted: true,
+                    courseMatch: courseParam || undefined,
+                  },
+                  "Importing due Canvas assignments…"
+                ),
+            },
+            `+ Import ${unsubmittedNotInTasks.length} Due`
+          )
+        : null
+    );
+
+    const card = el(
+      "div",
+      { className: "card" },
+      el(
+        "div",
+        { className: "card-head" },
+        el("span", { className: "card-title" }, "Canvas Assignments & Due Dates"),
+        headRight
+      )
+    );
+
+    if (items.length === 0) {
+      card.appendChild(
+        el(
+          "div",
+          { className: "empty-hint" },
+          snap.academics.canvasConfigured
+            ? "No upcoming Canvas assignments cached yet — click ↻ Sync Canvas to pull live due dates from Canvas."
+            : "Configure Canvas URL & Token in Kite Settings → Sync & Alerts to sync live assignments."
+        )
+      );
+      return card;
+    }
+
+    const list = el("div", { className: "row-list" });
+    for (const a of items.slice(0, 18)) {
+      list.appendChild(
+        el(
+          "div",
+          { className: a.isSubmitted ? "list-row row-done" : "list-row" },
+          el("span", { className: "row-title" }, a.title),
+          el(
+            "span",
+            { className: "row-meta-cluster" },
+            el("span", { className: "badge badge-accent" }, a.courseCode),
+            a.pointsPossible != null
+              ? el("span", { className: "mono-time" }, `${a.pointsPossible} pts`)
+              : null,
+            a.isMissing && !a.isSubmitted
+              ? el("span", { className: "badge badge-urgent" }, "MISSING")
+              : null,
+            a.dueDate
+              ? formatDueBadge(a.dueDate, snap.today, a.isSubmitted)
+              : el("span", { className: "badge badge-muted" }, "No due date"),
+            a.isSubmitted
+              ? el("span", { className: "badge badge-ok" }, "Submitted")
+              : a.inTasks
+                ? el("span", { className: "badge badge-muted" }, "In Tasks")
+                : snap.allowWrites
+                  ? el(
+                      "button",
+                      {
+                        type: "button",
+                        className: "btn-ghost btn-xs",
+                        onClick: () =>
+                          callTool(
+                            "sync_canvas",
+                            { importAssignmentIds: [a.canvasAssignmentId] },
+                            `Importing "${a.title}"…`
+                          ),
+                      },
+                      "+ To Tasks"
+                    )
+                  : null
+          )
+        )
+      );
+    }
+    card.appendChild(list);
+    return card;
+  }
+
+  function renderAcademics(container, snap) {
+    const graded = snap.academics.courses.filter((c) => c.currentScore !== null);
+    const gradesCard = el(
+      "div",
+      { className: "card" },
+      el(
+        "div",
+        { className: "card-head" },
+        el("span", { className: "card-title" }, "Live Canvas Grades"),
+        el(
+          "div",
+          { className: "btn-cluster" },
+          el(
+            "span",
+            { className: "mono-time" },
+            formatRelativeSync(snap.academics.lastSyncedAt)
+          ),
+          snap.academics.canvasConfigured
+            ? el(
+                "button",
+                {
+                  type: "button",
+                  className: "btn-ghost btn-xs",
+                  onClick: () =>
+                    callTool(
+                      snap.allowWrites ? "sync_canvas" : "check_canvas",
+                      snap.allowWrites ? {} : { refreshLive: true },
+                      "Syncing Canvas grades…"
+                    ),
+                },
+                "↻ Sync Canvas"
+              )
+            : null
+        )
+      )
+    );
+
+    if (graded.length === 0) {
+      gradesCard.appendChild(
+        el("div", { className: "empty-hint" }, "No graded Canvas courses synced yet.")
+      );
+    } else {
+      const grid = el("div", { className: "grades-grid" });
+      graded.forEach((c, idx) => {
+        const score = Number(c.currentScore || 0);
+        grid.appendChild(
+          el(
+            "button",
+            {
+              type: "button",
+              className:
+                state.whatIfCourseIdx === idx
+                  ? "grade-tile grade-tile-sel"
+                  : "grade-tile",
+              onClick: () => {
+                state.whatIfCourseIdx = idx;
+                renderActivePanel();
+              },
+            },
+            el(
+              "div",
+              { className: "grade-tile-top" },
+              el("span", { className: "grade-code" }, c.courseCode || c.name || "Course"),
+              c.currentGrade ? el("span", { className: "badge" }, c.currentGrade) : null
+            ),
+            el("div", { className: "grade-pct" }, `${score.toFixed(1)}%`),
+            el(
+              "div",
+              { className: "progress-track" },
+              el("div", {
+                className: "progress-fill",
+                style: { width: `${Math.min(100, Math.max(0, score))}%` },
+              })
+            )
+          )
+        );
+      });
+      gradesCard.appendChild(grid);
+
+      const sel = graded[Math.min(state.whatIfCourseIdx, graded.length - 1)];
+      const curScore = Number(sel.currentScore || 0);
+      const w0 = state.whatIfWeight / 100;
+      const req0 = (state.whatIfTarget - curScore * (1 - w0)) / Math.max(0.01, w0);
+      const verdict = el(
+        "div",
+        {
+          className:
+            req0 > 100
+              ? "whatif-result text-err"
+              : req0 <= 0
+                ? "whatif-result text-ok"
+                : "whatif-result text-accent",
+        },
+        req0 <= 0
+          ? `Guaranteed! Even 0% keeps you ≥ ${state.whatIfTarget}%`
+          : `Need ${req0.toFixed(1)}% on the ${sel.courseCode} Final${req0 > 100 ? " (requires extra credit)" : ""}`
+      );
+      const tLbl = el("span", { className: "mono-time" }, `${state.whatIfTarget}%`);
+      const wLbl = el("span", { className: "mono-time" }, `${state.whatIfWeight}%`);
+      const recalc = () => {
+        const w = state.whatIfWeight / 100;
+        const req = (state.whatIfTarget - curScore * (1 - w)) / Math.max(0.01, w);
+        tLbl.textContent = `${state.whatIfTarget}%`;
+        wLbl.textContent = `${state.whatIfWeight}%`;
+        verdict.className =
+          req > 100
+            ? "whatif-result text-err"
+            : req <= 0
+              ? "whatif-result text-ok"
+              : "whatif-result text-accent";
+        verdict.textContent =
+          req <= 0
+            ? `Guaranteed! Even 0% keeps you ≥ ${state.whatIfTarget}%`
+            : `Need ${req.toFixed(1)}% on the ${sel.courseCode} Final${req > 100 ? " (requires extra credit)" : ""}`;
+      };
+
+      gradesCard.appendChild(
+        el(
+          "div",
+          { className: "whatif-box" },
+          el(
+            "div",
+            { className: "whatif-header" },
+            `What-If Final Exam Calculator · ${sel.courseCode} (${curScore.toFixed(1)}% current)`
+          ),
+          el(
+            "div",
+            { className: "slider-row" },
+            el("span", { className: "slider-label" }, "Target Course Grade"),
+            el("input", {
+              type: "range",
+              min: 70,
+              max: 100,
+              step: 1,
+              value: state.whatIfTarget,
+              onInput: (ev) => {
+                state.whatIfTarget = Number(ev.target.value);
+                recalc();
+              },
+            }),
+            tLbl
+          ),
+          el(
+            "div",
+            { className: "slider-row" },
+            el("span", { className: "slider-label" }, "Final Exam Weight"),
+            el("input", {
+              type: "range",
+              min: 5,
+              max: 50,
+              step: 1,
+              value: state.whatIfWeight,
+              onInput: (ev) => {
+                state.whatIfWeight = Number(ev.target.value);
+                recalc();
+              },
+            }),
+            wLbl
+          ),
+          verdict
+        )
+      );
+    }
+    container.appendChild(gradesCard);
+
+    // Card 2: Canvas Assignments & Due Dates
+    container.appendChild(buildCanvasAssignmentsCard(snap));
+
+    // Card 3: Upcoming Tracked Exams
+    const examsCard = el(
+      "div",
+      { className: "card" },
+      el("div", { className: "card-head" }, el("span", { className: "card-title" }, "Upcoming Exams"))
+    );
+    if (snap.academics.exams.length === 0) {
+      examsCard.appendChild(
+        el("div", { className: "empty-hint" }, "No upcoming exams tracked.")
+      );
+    } else {
+      const list = el("div", { className: "row-list" });
+      for (const ex of snap.academics.exams) {
+        const diff = diffDaysYmd(ex.examDateYmd, snap.today) ?? 0;
+        list.appendChild(
+          el(
+            "div",
+            { className: "list-row" },
+            el("span", { className: "row-title" }, ex.title),
+            ex.courseCode ? el("span", { className: "badge" }, ex.courseCode) : null,
+            el(
+              "span",
+              { className: diff <= 3 ? "badge badge-urgent" : "badge badge-accent" },
+              diff === 0
+                ? "TODAY"
+                : diff === 1
+                  ? `Tomorrow · ${formatShortCal(ex.examDateYmd)}`
+                  : `in ${diff}d · ${formatShortCal(ex.examDateYmd)}`
+            )
+          )
+        );
+      }
+      examsCard.appendChild(list);
+    }
+    if (snap.allowWrites) {
+      const exIn = el("input", {
+        type: "text",
+        className: "input-flex",
+        placeholder: "Track exam (e.g. Calc BC Midterm)…",
+      });
+      const dtIn = el("input", {
+        type: "date",
+        className: "input-compact",
+        value: snap.today,
+      });
+      examsCard.appendChild(
+        el(
+          "form",
+          {
+            className: "inline-form",
+            onSubmit: (ev) => {
+              ev.preventDefault();
+              const v = exIn.value.trim();
+              if (v) {
+                callTool(
+                  "manage_exams_and_classes",
+                  {
+                    action: "add_exam",
+                    title: v,
+                    examDateYmd: dtIn.value || snap.today,
+                  },
+                  `Tracking "${v}"…`
+                );
+                exIn.value = "";
+              }
+            },
+          },
+          exIn,
+          dtIn,
+          el("button", { type: "submit", className: "btn-ghost btn-sm" }, "+ Exam")
+        )
+      );
+    }
+    container.appendChild(examsCard);
+  }
+
+  // 5. STUDY (FLO) PANEL
+  function renderFlo(container, snap) {
+    const examOrDue = snap.flo.examDate || snap.flo.dueDate || null;
+    const floCard = el(
+      "div",
+      { className: "card" },
+      el(
+        "div",
+        { className: "card-head" },
+        el("span", { className: "card-title" }, snap.flo.title || "my flo Study Studio"),
+        el(
+          "div",
+          { className: "btn-cluster" },
+          examOrDue ? formatDueBadge(examOrDue, snap.today, false) : null,
+          el("span", { className: "badge badge-accent" }, `${snap.flo.progressPct}% Mastered`)
+        )
+      ),
+      el(
+        "div",
+        { className: "progress-track" },
+        el("div", {
+          className: "progress-fill",
+          style: { width: `${snap.flo.progressPct}%` },
+        })
+      )
+    );
+    if (snap.flo.modules.length > 0) {
+      const chips = el("div", { className: "module-chips" });
+      for (const mod of snap.flo.modules.slice(0, 6)) {
+        const done = mod.subtopics.filter((s) => s.state === "mastered").length;
+        chips.appendChild(
+          el("span", { className: "badge" }, `${mod.title} (${done}/${mod.subtopics.length})`)
+        );
+      }
+      floCard.appendChild(chips);
+    }
+    container.appendChild(floCard);
+
+    const dueList = snap.flo.mistakes.filter(
+      (m) => !m.nextReviewYmd || m.nextReviewYmd <= snap.today
+    );
+    const pool = dueList.length > 0 ? dueList : snap.flo.mistakes;
+    const vaultCard = el(
+      "div",
+      { className: "card" },
+      el(
+        "div",
+        { className: "card-head" },
+        el("span", { className: "card-title" }, "Mistake Vault · Spaced Repetition"),
+        el(
+          "span",
+          { className: dueList.length > 0 ? "badge badge-due-today" : "badge" },
+          `${dueList.length} due today`
+        )
+      )
+    );
+
+    if (pool.length === 0) {
+      vaultCard.appendChild(
+        el("div", { className: "empty-hint" }, "Mistake Vault is clear — zero missed items pending!")
+      );
+    } else {
+      const idx = ((state.mistakeIdx % pool.length) + pool.length) % pool.length;
+      const item = pool[idx];
+      const dueBadge = item.nextReviewYmd
+        ? formatDueBadge(item.nextReviewYmd, snap.today, false)
+        : el("span", { className: "badge badge-due-today" }, "Due Today");
+
+      vaultCard.appendChild(
+        el(
+          "button",
+          {
+            type: "button",
+            className: "flashcard",
+            onClick: () => {
+              state.mistakeFlipped = !state.mistakeFlipped;
+              renderActivePanel();
+            },
+          },
+          el(
+            "div",
+            { className: "toolbar-row" },
+            el(
+              "span",
+              { className: "flashcard-meta" },
+              `${item.topic}${item.subtopic ? ` · ${item.subtopic}` : ""} (${idx + 1}/${pool.length}) — Click to flip`
+            ),
+            dueBadge
+          ),
+          el(
+            "div",
+            { className: "flashcard-q" },
+            state.mistakeFlipped ? `Answer: ${item.correctAnswer}` : item.question
+          ),
+          state.mistakeFlipped && item.explanation
+            ? el("div", { className: "flashcard-exp" }, item.explanation)
+            : null
+        )
+      );
+
+      vaultCard.appendChild(
+        el(
+          "div",
+          { className: "toolbar-row" },
+          el(
+            "div",
+            { className: "btn-cluster" },
+            el(
+              "button",
+              {
+                type: "button",
+                className: "btn-ghost btn-xs",
+                onClick: () => {
+                  state.mistakeIdx = idx - 1;
+                  state.mistakeFlipped = false;
+                  renderActivePanel();
+                },
+              },
+              "← Prev"
+            ),
+            el(
+              "button",
+              {
+                type: "button",
+                className: "btn-ghost btn-xs",
+                onClick: () => {
+                  state.mistakeIdx = idx + 1;
+                  state.mistakeFlipped = false;
+                  renderActivePanel();
+                },
+              },
+              "Next →"
+            )
+          ),
+          snap.allowWrites
+            ? el(
+                "div",
+                { className: "btn-cluster" },
+                el(
+                  "button",
+                  {
+                    type: "button",
+                    className: "btn-ghost btn-xs btn-danger-text",
+                    onClick: () => {
+                      state.mistakeFlipped = false;
+                      callTool(
+                        "review_mistake_vault",
+                        { mistakeId: item.id, rating: "again" },
+                        "Resetting interval to 1d…"
+                      );
+                    },
+                  },
+                  "Again (1d)"
+                ),
+                el(
+                  "button",
+                  {
+                    type: "button",
+                    className: "btn-primary btn-xs",
+                    onClick: () => {
+                      state.mistakeFlipped = false;
+                      callTool(
+                        "review_mistake_vault",
+                        { mistakeId: item.id, rating: "good" },
+                        "Advancing spaced repetition…"
+                      );
+                    },
+                  },
+                  `Got It (${Math.min(30, Math.max(3, (item.intervalDays || 1) * 2))}d) ✓`
+                )
+              )
+            : null
+        )
+      );
+    }
+    container.appendChild(vaultCard);
+
+    if (snap.allowWrites && snap.flo.title) {
+      const noteIn = el("input", {
+        type: "text",
+        className: "input-flex",
+        placeholder: `Append bullet note to "${snap.flo.title}" notesheet…`,
+      });
+      container.appendChild(
+        el(
+          "form",
+          {
+            className: "inline-form",
+            onSubmit: (ev) => {
+              ev.preventDefault();
+              const v = noteIn.value.trim();
+              if (v) {
+                callTool(
+                  "append_study_notes",
+                  { markdown: v.startsWith("-") ? v : `- ${v}` },
+                  "Saving to my flo notesheet…"
+                );
+                noteIn.value = "";
+              }
+            },
+          },
+          noteIn,
+          el("button", { type: "submit", className: "btn-ghost btn-sm" }, "+ Note")
+        )
+      );
+    }
+  }
+
+  // 6. JOURNEY (WITH SUB-JOURNEYS & DESCRIPTIONS) + PROWRITE PANEL
+  function renderJourneyAndProWrite(container, snap) {
+    const j = snap.journey;
+    const jCard = el(
+      "div",
+      { className: "card" },
+      el(
+        "div",
+        { className: "card-head" },
+        el("span", { className: "card-title" }, j?.title || "my journey Roadmap"),
+        j ? el("span", { className: "badge badge-accent" }, `${j.progressPct}%`) : null
+      )
+    );
+
+    if (!j) {
+      jCard.appendChild(
+        el("div", { className: "empty-hint" }, "No active Journey configured.")
+      );
+    } else {
+      if (j.vision) {
+        jCard.appendChild(el("p", { className: "journey-vision" }, j.vision));
+      }
+      if (Array.isArray(j.allJourneys) && j.allJourneys.length > 1 && snap.allowWrites) {
+        jCard.appendChild(
+          el(
+            "div",
+            { className: "btn-cluster" },
+            ...j.allJourneys.map((item) =>
+              el(
+                "button",
+                {
+                  type: "button",
+                  className: item.active ? "chip-filter active" : "chip-filter",
+                  onClick: () =>
+                    !item.active &&
+                    callTool(
+                      "manage_journey",
+                      { action: "switch_active_journey", journeyId: item.id },
+                      `Switching to "${item.title}"…`
+                    ),
+                },
+                item.title
+              )
+            )
+          )
+        );
+      }
+
+      jCard.appendChild(
+        el(
+          "div",
+          { className: "progress-track" },
+          el("div", {
+            className: "progress-fill",
+            style: { width: `${j.progressPct}%` },
+          })
+        )
+      );
+
+      const mList = el("div", { className: "row-list" });
+      for (const m of j.milestones.slice(0, 10)) {
+        const isDone = m.status === "completed";
+        const isExp = state.expandedMilestoneIds.has(m.id);
+        const subJourneys = m.subMilestones || [];
+        const cps = m.checkpoints || [];
+        const wrap = el("div", { className: "task-item-wrap" });
+
+        wrap.appendChild(
+          el(
+            "div",
+            { className: isDone ? "list-row row-done" : "list-row" },
+            el("button", {
+              type: "button",
+              className: isDone ? "check-circle checked" : "check-circle",
+              onClick: () =>
+                callTool(
+                  "manage_journey",
+                  {
+                    action: "complete_milestone",
+                    milestoneId: m.id,
+                    milestoneTitle: m.title,
+                  },
+                  `Updating "${m.title}"…`
+                ),
+            }),
+            el(
+              "button",
+              {
+                type: "button",
+                className: "row-title-btn",
+                onClick: () => {
+                  if (isExp) state.expandedMilestoneIds.delete(m.id);
+                  else state.expandedMilestoneIds.add(m.id);
+                  renderActivePanel();
+                },
+              },
+              m.title
+            ),
+            el(
+              "span",
+              { className: "row-meta-cluster" },
+              subJourneys.length > 0
+                ? el(
+                    "span",
+                    { className: "badge badge-accent" },
+                    `${subJourneys.filter((s) => s.status === "completed").length}/${subJourneys.length} sub`
+                  )
+                : null,
+              cps.length > 0
+                ? el(
+                    "span",
+                    { className: "badge badge-muted" },
+                    `${cps.filter((c) => c.completed).length}/${cps.length}`
+                  )
+                : null,
+              el("span", { className: "badge badge-muted" }, m.timeframe || "Target")
+            )
+          )
+        );
+
+        if (isExp) {
+          const drawer = el("div", { className: "subtask-drawer" });
+          if (m.description) {
+            drawer.appendChild(el("p", { className: "task-notes" }, m.description));
+          }
+
+          // Render Sub-Journeys (subMilestones)
+          for (const sm of subJourneys) {
+            const smDone = sm.status === "completed";
+            const smBox = el(
+              "div",
+              { className: "subjourney-box" },
+              el(
+                "div",
+                { className: smDone ? "sub-row row-done" : "sub-row" },
+                el("button", {
+                  type: "button",
+                  className: smDone
+                    ? "check-circle check-sm checked"
+                    : "check-circle check-sm",
+                  onClick: () =>
+                    callTool(
+                      "manage_journey",
+                      {
+                        action: "update_subjourney",
+                        milestoneId: m.id,
+                        subId: sm.id,
+                        subTitle: sm.title,
+                        status: smDone ? "in_progress" : "completed",
+                      },
+                      `Updating sub-journey "${sm.title}"…`
+                    ),
+                }),
+                el(
+                  "span",
+                  { className: "row-title", style: { fontWeight: "600" } },
+                  sm.title
+                ),
+                sm.timeframe
+                  ? el("span", { className: "badge badge-muted" }, sm.timeframe)
+                  : null
+              ),
+              sm.description
+                ? el("p", { className: "task-notes" }, sm.description)
+                : null
+            );
+            for (const scp of sm.checkpoints || []) {
+              smBox.appendChild(
+                el(
+                  "div",
+                  { className: scp.completed ? "sub-row row-done" : "sub-row" },
+                  el("button", {
+                    type: "button",
+                    className: scp.completed
+                      ? "check-circle check-sm checked"
+                      : "check-circle check-sm",
+                    onClick: () =>
+                      callTool(
+                        "manage_journey",
+                        {
+                          action: "toggle_checkpoint",
+                          milestoneId: m.id,
+                          subId: sm.id,
+                          checkpointTitle: scp.title,
+                        },
+                        "Toggling checkpoint…"
+                      ),
+                  }),
+                  el("span", null, scp.title)
+                )
+              );
+            }
+            drawer.appendChild(smBox);
+          }
+
+          // Milestone Checkpoints
+          for (const cp of cps) {
+            drawer.appendChild(
+              el(
+                "div",
+                { className: cp.completed ? "sub-row row-done" : "sub-row" },
+                el("button", {
+                  type: "button",
+                  className: cp.completed
+                    ? "check-circle check-sm checked"
+                    : "check-circle check-sm",
+                  onClick: () =>
+                    callTool(
+                      "manage_journey",
+                      {
+                        action: "toggle_checkpoint",
+                        milestoneId: m.id,
+                        checkpointTitle: cp.title,
+                      },
+                      "Toggling checkpoint…"
+                    ),
+                }),
+                el("span", null, cp.title)
+              )
+            );
+          }
+
+          if (snap.allowWrites) {
+            const subIn = el("input", {
+              type: "text",
+              className: "input-flex input-xs",
+              placeholder: "Add sub-journey or checkpoint…",
+            });
+            const modeSel = el(
+              "select",
+              { className: "input-compact input-xs" },
+              el("option", { value: "subjourney" }, "Sub-Journey"),
+              el("option", { value: "checkpoint" }, "Checkpoint")
+            );
+            drawer.appendChild(
+              el(
+                "form",
+                {
+                  className: "inline-form",
+                  onSubmit: (ev) => {
+                    ev.preventDefault();
+                    const v = subIn.value.trim();
+                    if (!v) return;
+                    if (modeSel.value === "subjourney") {
+                      callTool(
+                        "manage_journey",
+                        {
+                          action: "add_subjourney",
+                          milestoneId: m.id,
+                          subTitle: v,
+                        },
+                        `Adding sub-journey "${v}"…`
+                      );
+                    } else {
+                      callTool(
+                        "manage_journey",
+                        {
+                          action: "add_checkpoint",
+                          milestoneId: m.id,
+                          checkpointTitle: v,
+                        },
+                        `Adding checkpoint "${v}"…`
+                      );
+                    }
+                  },
+                },
+                subIn,
+                modeSel,
+                el("button", { type: "submit", className: "btn-ghost btn-xs" }, "+ Add")
+              )
+            );
+          }
+
+          wrap.appendChild(drawer);
+        }
+        mList.appendChild(wrap);
+      }
+      jCard.appendChild(mList);
+    }
+    container.appendChild(jCard);
+
+    // ProWrite Card
+    const pwCard = el(
+      "div",
+      { className: "card" },
+      el(
+        "div",
+        { className: "card-head" },
+        el("span", { className: "card-title" }, "ProWrite Writing Studio"),
+        el(
+          "span",
+          { className: "badge" },
+          snap.prowrite.hasBragSheet ? "Brag Sheet Active" : "No Brag Sheet"
+        )
+      )
+    );
+    if (snap.prowrite.documents.length === 0) {
+      pwCard.appendChild(
+        el("div", { className: "empty-hint" }, "No saved ProWrite essays yet.")
+      );
+    } else {
+      const list = el("div", { className: "row-list" });
+      for (const doc of snap.prowrite.documents) {
+        const isExp = state.expandedDocIds.has(doc.id);
+        const pct = doc.targetWordCount
+          ? Math.min(100, Math.round((doc.wordCount / doc.targetWordCount) * 100))
+          : null;
+        const wrap = el("div", { className: "task-item-wrap" });
+        wrap.appendChild(
+          el(
+            "div",
+            { className: "list-row" },
+            el(
+              "button",
+              {
+                type: "button",
+                className: "row-title-btn",
+                onClick: () => {
+                  if (isExp) state.expandedDocIds.delete(doc.id);
+                  else state.expandedDocIds.add(doc.id);
+                  renderActivePanel();
+                },
+              },
+              doc.title
+            ),
+            el("span", { className: "badge badge-accent" }, doc.stage),
+            el(
+              "span",
+              { className: "badge badge-muted" },
+              doc.targetWordCount
+                ? `${doc.wordCount}/${doc.targetWordCount}w (${pct}%)`
+                : `${doc.wordCount}w`
+            )
+          )
+        );
+        if (isExp && doc.previewText) {
+          wrap.appendChild(
+            el("div", { className: "subtask-drawer essay-preview" }, doc.previewText)
+          );
+        }
+        list.appendChild(wrap);
+      }
+      pwCard.appendChild(list);
+    }
+    if (snap.allowWrites) {
+      const bragIn = el("input", {
+        type: "text",
+        className: "input-flex",
+        placeholder: "Add experience or detail to Personal Brag Sheet…",
+      });
+      pwCard.appendChild(
+        el(
+          "form",
+          {
+            className: "inline-form",
+            onSubmit: (ev) => {
+              ev.preventDefault();
+              const v = bragIn.value.trim();
+              if (v) {
+                callTool(
+                  "save_prowrite_update",
+                  { action: "append_brag_sheet", bragSheetEntry: v },
+                  "Saving to Personal Brag Sheet…"
+                );
+                bragIn.value = "";
+              }
+            },
+          },
+          bragIn,
+          el("button", { type: "submit", className: "btn-ghost btn-sm" }, "+ Brag Sheet")
+        )
+      );
+    }
+    container.appendChild(pwCard);
+  }
+
+  // Localized single-block router
+  function renderLocalizedBlock(container, snap, block) {
+    if (block === "flight") return;
+    if (block === "stats") {
+      const st = snap.stats;
+      container.appendChild(
+        el(
+          "div",
+          { className: "bento-metrics" },
+          el(
+            "div",
+            { className: "metric-card" },
+            el("span", { className: "metric-label" }, "Open Tasks"),
+            el("span", { className: "metric-value" }, st.openCount),
+            el(
+              "span",
+              {
+                className:
+                  st.overdueCount > 0 || (st.dueTodayCount || 0) > 0
+                    ? "metric-sub text-warn"
+                    : "metric-sub",
+              },
+              st.overdueCount > 0
+                ? `${st.overdueCount} overdue · ${st.dueTodayCount || 0} today`
+                : `${st.dueTodayCount || 0} due today`
+            )
+          ),
+          el(
+            "div",
+            { className: "metric-card" },
+            el("span", { className: "metric-label" }, "My Day"),
+            el(
+              "span",
+              { className: "metric-value" },
+              snap.myDay.blocks.length > 0 ? `${st.myDayDonePct}%` : "Empty"
+            ),
+            el(
+              "span",
+              { className: "metric-sub" },
+              `${snap.myDay.blocks.filter((b) => b.completed).length}/${snap.myDay.blocks.length} blocks`
+            )
+          ),
+          el(
+            "div",
+            { className: "metric-card" },
+            el("span", { className: "metric-label" }, "Canvas Avg"),
+            el(
+              "span",
+              { className: "metric-value" },
+              st.gpaAvgPct !== null ? `${st.gpaAvgPct.toFixed(1)}%` : "—"
+            ),
+            el(
+              "span",
+              { className: "metric-sub" },
+              `${snap.academics.courses.length} courses`
+            )
+          ),
+          el(
+            "div",
+            { className: "metric-card" },
+            el("span", { className: "metric-label" }, "Study Vault"),
+            el("span", { className: "metric-value" }, `${snap.flo.progressPct}%`),
+            el(
+              "span",
+              {
+                className:
+                  st.dueMistakesCount > 0
+                    ? "metric-sub text-accent"
+                    : "metric-sub",
+              },
+              `${st.dueMistakesCount} due`
+            )
+          )
+        )
+      );
+      return;
+    }
+
+    if (block === "canvas") {
+      container.appendChild(buildCanvasAssignmentsCard(snap));
+      return;
+    }
+
+    if (block === "grades" || block === "exams") {
+      const tmp = el("div", null);
+      renderAcademics(tmp, snap);
+      const cards = Array.from(tmp.children);
+      if (block === "grades" && cards[0]) {
+        container.appendChild(cards[0]);
+      } else if (block === "exams" && cards[2]) {
+        container.appendChild(cards[2]);
+      } else {
+        cards.forEach((c) => container.appendChild(c));
+      }
+      return;
+    }
+
+    if (block === "journey" || block === "prowrite") {
+      const tmp = el("div", null);
+      renderJourneyAndProWrite(tmp, snap);
+      const cards = Array.from(tmp.children);
+      if (block === "journey" && cards[0]) container.appendChild(cards[0]);
+      else if (block === "prowrite" && cards[1]) container.appendChild(cards[1]);
+      else cards.forEach((c) => container.appendChild(c));
+      return;
+    }
+
+    if (block === "flashcards") {
+      const tmp = el("div", null);
+      renderFlo(tmp, snap);
+      const cards = Array.from(tmp.children);
+      if (cards.length >= 2) {
+        cards.slice(1).forEach((c) => container.appendChild(c));
+      } else {
+        cards.forEach((c) => container.appendChild(c));
+      }
+      return;
+    }
+
+    switch (BLOCK_TO_TAB[block] || "overview") {
+      case "my_day":
+        renderMyDay(container, snap);
+        break;
+      case "tasks":
+        renderTasks(container, snap);
+        break;
+      case "academics":
+        renderAcademics(container, snap);
+        break;
+      case "flo":
+        renderFlo(container, snap);
+        break;
+      case "prowrite":
+        renderJourneyAndProWrite(container, snap);
+        break;
+      default:
+        renderOverview(container, snap);
+        break;
+    }
+  }
+
+  function renderActivePanel() {
+    const panel = document.querySelector(
+      `[role="tabpanel"][data-panel="${state.activeTab}"] > .panel-inner`
+    );
+    if (!panel) return;
+    panel.replaceChildren();
+    const snap = state.snapshot;
+    if (!snap) {
+      panel.appendChild(
+        el(
+          "div",
+          { className: "skeleton-box" },
+          el("div", { className: "skeleton-line" }),
+          el("div", { className: "skeleton-line short" })
+        )
+      );
+      return;
+    }
+
+    if (blockParam) {
+      if (courseParam && snap.academics.courses.length > 0) {
+        const idx = snap.academics.courses
+          .filter((c) => c.currentScore !== null)
+          .findIndex(
+            (c) =>
+              (c.courseCode || "").toLowerCase().includes(courseParam) ||
+              (c.name || "").toLowerCase().includes(courseParam)
+          );
+        if (idx >= 0) state.whatIfCourseIdx = idx;
+      }
+      renderLocalizedBlock(panel, snap, blockParam);
+      return;
+    }
+
+    switch (state.activeTab) {
+      case "overview":
+        renderOverview(panel, snap);
+        break;
+      case "my_day":
+        renderMyDay(panel, snap);
+        break;
+      case "tasks":
+        renderTasks(panel, snap);
+        break;
+      case "academics":
+        renderAcademics(panel, snap);
+        break;
+      case "flo":
+        renderFlo(panel, snap);
+        break;
+      case "prowrite":
+        renderJourneyAndProWrite(panel, snap);
+        break;
+    }
+  }
+
+  function renderAll() {
+    renderStatus();
+    renderFlightBar();
+    renderActivePanel();
+  }
+
+  document.querySelectorAll('[role="tab"]').forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const t = btn.dataset.tab;
+      if (isValidTab(t)) switchTab(t);
+    });
+  });
+
+  document.getElementById("refresh-btn")?.addEventListener("click", () => {
+    callTool(
+      "open_kite_studio",
+      { tab: state.activeTab },
+      "Refreshing Kite…"
+    );
+  });
+
+  setInterval(tickFlightClock, 1000);
+
+  if (
+    filterParam === "open" ||
+    filterParam === "due_soon" ||
+    filterParam === "urgent" ||
+    filterParam === "canvas" ||
+    filterParam === "done"
+  ) {
+    state.taskFilter = filterParam;
+  }
+
+  if (blockParam) {
+    document.body.classList.add("localized-mode");
+    if (blockParam === "flight") document.body.classList.add("block-flight");
+    switchTab(BLOCK_TO_TAB[blockParam] || "overview");
+  } else if (isValidTab(tabParam)) {
+    switchTab(tabParam);
+  }
+
+  const shell = document.querySelector(".shell");
+  if (shell && typeof ResizeObserver !== "undefined" && frameId) {
+    new ResizeObserver(() => {
+      window.parent.postMessage(
+        {
+          type: "KITE_STUDIO_RESIZE",
+          frameId,
+          height: shell.scrollHeight,
+        },
+        "*"
+      );
+    }).observe(shell);
+  }
+
+  if (blockParam && STANDALONE_WIDGETS.has(blockParam)) {
+    const panel = document.querySelector(
+      `[role="tabpanel"][data-panel="${state.activeTab}"] > .panel-inner`
+    );
+    if (panel) {
+      panel.replaceChildren();
+      renderStandaloneWidget(panel, blockParam, qs);
+    }
+  } else if (blockParam === "canvas") {
+    // For the dedicated Canvas block, immediately pull/check live Canvas assignments if stale!
+    callTool("check_canvas", {}, "Checking Canvas LMS…");
+  } else {
+    callTool("open_kite_studio", { tab: state.activeTab }, "Loading Kite…");
+  }
+})();

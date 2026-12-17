@@ -974,3 +974,60 @@
   .breathe-expand {
     transform: scale(1.32);
   }
+
+  /* Rich due metadata, inline property editor & sub-journeys */
+  .row-meta-cluster {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    flex-wrap: wrap;
+    justify-content: flex-end;
+    flex: none;
+  }
+  .badge-due-today {
+    color: #fbbf24;
+    border-color: rgba(251, 191, 36, 0.42);
+    background: rgba(251, 191, 36, 0.14);
+    font-weight: 650;
+  }
+  .badge-ok {
+    color: var(--ok-color);
+    border-color: rgba(52, 211, 153, 0.36);
+    background: rgba(52, 211, 153, 0.12);
+  }
+  .prop-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(120px, 1fr));
+    gap: 6px;
+    padding: 6px 0 2px;
+  }
+  .prop-field {
+    display: flex;
+    flex-direction: column;
+    gap: 3px;
+  }
+  .prop-label {
+    font-size: 10px;
+    text-transform: uppercase;
+    letter-spacing: 0.04em;
+    color: var(--kite-muted);
+  }
+  .input-xs {
+    padding: 4px 8px;
+    font-size: 11.5px;
+  }
+  .subjourney-box {
+    border: 1px solid var(--kite-border);
+    background: color-mix(in srgb, var(--kite-elev) 45%, transparent);
+    border-radius: 10px;
+    padding: 7px 9px;
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+  }
+  .journey-vision {
+    font-size: 11.5px;
+    color: var(--kite-muted);
+    margin: -2px 0 2px;
+    line-height: 1.4;
+  }
