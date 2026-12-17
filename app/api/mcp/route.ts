@@ -2428,7 +2428,24 @@ export async function OPTIONS() {
   return new NextResponse(null, { status: 204, headers: CORS_HEADERS });
 }
 
-export async function GET() {
+export async function DELETE() {
+  return new NextResponse(null, { status: 204, headers: CORS_HEADERS });
+}
+
+export async function GET(request: Request) {
+  const accept = (request.headers.get("accept") || "").toLowerCase();
+  // Per MCP StreamableHTTP spec: stateless servers that don't open a GET SSE stream
+  // must return 405 when a client (like ChatGPT) probes GET with Accept: text/event-stream.
+  if (accept.includes("text/event-stream")) {
+    return new NextResponse("Method Not Allowed", {
+      status: 405,
+      headers: {
+        ...CORS_HEADERS,
+        Allow: "POST, DELETE, OPTIONS",
+      },
+    });
+  }
+
   return NextResponse.json(
     {
       name: SERVER_INFO.name,
@@ -2440,6 +2457,333 @@ export async function GET() {
     },
     { headers: CORS_HEADERS }
   );
+}
+
+const SUPPORTED_PROTOCOL_VERSIONS = new Set([
+  "2024-11-05",
+  "2025-03-26",
+  "2025-06-18",
+]);
+
+interface JsonRpcReq {
+  jsonrpc?: string;
+  id?: unknown;
+  method?: string;
+  params?: Record<string, unknown>;
+}
+
+async function handleSingleRpc(
+  authUser: AuthenticatedKiteUser,
+  msg: JsonRpcReq
+): Promise<{ isNotification: boolean; payload: unknown }> {
+  const { id, method, params = {} } = msg;
+  const hasId = id !== undefined && id !== null;
+
+  if (!method || typeof method !== "string") {
+    return {
+      isNotification: false,
+      payload: {
+        jsonrpc: "2.0",
+        id: id ?? null,
+        error: { code: -32600, message: "Invalid Request: missing method" },
+      },
+    };
+  }
+
+  if (method.startsWith("notifications/") || !hasId) {
+    return { isNotification: true, payload: null };
+  }
+
+  if (method === "initialize") {
+    const reqVer =
+      typeof params.protocolVersion === "string" ? params.protocolVersion : "";
+    const negotiatedVersion = SUPPORTED_PROTOCOL_VERSIONS.has(reqVer)
+      ? reqVer
+      : MCP_PROTOCOL_VERSION;
+    return {
+      isNotification: false,
+      payload: {
+        jsonrpc: "2.0",
+        id,
+        result: {
+          protocolVersion: negotiatedVersion,
+          capabilities: {
+            tools: { listChanged: false },
+            resources: { listChanged: false },
+            prompts: { listChanged: false },
+            extensions: {
+              "io.modelcontextprotocol/ui": {
+                mimeTypes: [KITE_STUDIO_MIME_TYPE],
+              },
+            },
+          },
+          serverInfo: SERVER_INFO,
+        },
+      },
+    };
+  }
+
+  if (method === "ping") {
+    return { isNotification: false, payload: { jsonrpc: "2.0", id, result: {} } };
+  }
+
+  if (method === "roots/list") {
+    return {
+      isNotification: false,
+      payload: { jsonrpc: "2.0", id, result: { roots: [] } },
+    };
+  }
+
+  if (method === "logging/setLevel") {
+    return { isNotification: false, payload: { jsonrpc: "2.0", id, result: {} } };
+  }
+
+  if (method === "tools/list") {
+    return {
+      isNotification: false,
+      payload: {
+        jsonrpc: "2.0",
+        id,
+        result: { tools: buildToolCatalog(authUser.allowWrites) },
+      },
+    };
+  }
+
+  if (method === "tools/call") {
+    const toolName = String(params.name || "").trim();
+    const toolArgs =
+      params.arguments && typeof params.arguments === "object"
+        ? (params.arguments as Record<string, unknown>)
+        : {};
+    const result = await executeTool(authUser, toolName, toolArgs);
+    return { isNotification: false, payload: { jsonrpc: "2.0", id, result } };
+  }
+
+  if (method === "prompts/list") {
+    return {
+      isNotification: false,
+      payload: { jsonrpc: "2.0", id, result: { prompts: MCP_PROMPTS } },
+    };
+  }
+
+  if (method === "prompts/get") {
+    const promptName = String(params.name || "").trim();
+    const pArgs = (params.arguments || {}) as Record<string, string>;
+
+    if (promptName === "morning_brief") {
+      return {
+        isNotification: false,
+        payload: {
+          jsonrpc: "2.0",
+          id,
+          result: {
+            description: "Interactive Kite Studio morning briefing",
+            messages: [
+              {
+                role: "user",
+                content: {
+                  type: "text",
+                  text: "Call `open_kite_studio` (tab: 'overview') and `get_memory_and_skills`, then give me a sharp morning brief alongside the interactive Kite Studio card.",
+                },
+              },
+            ],
+          },
+        },
+      };
+    }
+    if (promptName === "plan_my_day") {
+      const startHint = pArgs.start_time ? ` starting at ${pArgs.start_time}` : "";
+      return {
+        isNotification: false,
+        payload: {
+          jsonrpc: "2.0",
+          id,
+          result: {
+            description: "Smart Auto-Plan My Day schedule",
+            messages: [
+              {
+                role: "user",
+                content: {
+                  type: "text",
+                  text: `Check \`get_memory_and_skills\`, then build a balanced My Day schedule${startHint} using \`auto_plan_my_day\` (or \`schedule_my_day\`) so I can interact with the timeline card.`,
+                },
+              },
+            ],
+          },
+        },
+      };
+    }
+    if (promptName === "exam_triage") {
+      return {
+        isNotification: false,
+        payload: {
+          jsonrpc: "2.0",
+          id,
+          result: {
+            description: "Exam, What-If calculator & Mistake Vault triage",
+            messages: [
+              {
+                role: "user",
+                content: {
+                  type: "text",
+                  text: "Call `calculate_grade_what_if` and `get_my_flo`, then give me a prioritized study plan based on my Canvas grades, upcoming exams, and Mistake Vault.",
+                },
+              },
+            ],
+          },
+        },
+      };
+    }
+    if (promptName === "essay_coach") {
+      const essayHint = pArgs.essay_title ? ` focusing on "${pArgs.essay_title}"` : "";
+      return {
+        isNotification: false,
+        payload: {
+          jsonrpc: "2.0",
+          id,
+          result: {
+            description: "ProWrite essay coaching session",
+            messages: [
+              {
+                role: "user",
+                content: {
+                  type: "text",
+                  text: `Call \`get_prowrite\` (with includeBragSheet: true)${essayHint}, review my draft and Personal Brag Sheet, and suggest high-impact edits.`,
+                },
+              },
+            ],
+          },
+        },
+      };
+    }
+    return {
+      isNotification: false,
+      payload: {
+        jsonrpc: "2.0",
+        id,
+        error: { code: -32602, message: `Unknown prompt: ${promptName}` },
+      },
+    };
+  }
+
+  if (method === "resources/list") {
+    return {
+      isNotification: false,
+      payload: {
+        jsonrpc: "2.0",
+        id,
+        result: {
+          resources: [
+            {
+              uri: KITE_STUDIO_RESOURCE_URI,
+              name: "Kite Studio Interactive MCP App",
+              description:
+                "Interactive 6-tab Kite workspace UI (Overview, My Day, Tasks, Academics What-If, Study Flo Flashcards, ProWrite & Journeys)",
+              mimeType: KITE_STUDIO_MIME_TYPE,
+              _meta: { ui: { prefersBorder: false } },
+            },
+            {
+              uri: "kite://daily-brief",
+              name: "Kite Daily Overview",
+              description: "Full snapshot of tasks, my day, Canvas, Journey, Flo, and ProWrite",
+              mimeType: "application/json",
+            },
+            {
+              uri: "kite://tasks",
+              name: "Open Kite Tasks",
+              description: "All open tasks in Kite my tasks",
+              mimeType: "application/json",
+            },
+            {
+              uri: "kite://my-day",
+              name: "Today's my day Schedule",
+              description: "Time-blocked schedule and active Focus Flight",
+              mimeType: "application/json",
+            },
+            {
+              uri: "kite://prowrite-memory",
+              name: "ProWrite Brag Sheet & Writings",
+              description: "Personal Brag Sheet, voice notes, and saved essays",
+              mimeType: "application/json",
+            },
+            {
+              uri: "kite://skills-and-memory",
+              name: "Personal Agent Rules (skills.md) & Memory",
+              description: "User's Kite personal rules and Life Context memory notes",
+              mimeType: "application/json",
+            },
+          ],
+        },
+      },
+    };
+  }
+
+  if (method === "resources/read") {
+    const uri = String(params.uri || "").trim();
+    if (uri === KITE_STUDIO_RESOURCE_URI) {
+      return {
+        isNotification: false,
+        payload: {
+          jsonrpc: "2.0",
+          id,
+          result: {
+            contents: [
+              {
+                uri: KITE_STUDIO_RESOURCE_URI,
+                mimeType: KITE_STUDIO_MIME_TYPE,
+                text: KITE_STUDIO_HTML,
+                _meta: { ui: { prefersBorder: false } },
+              },
+            ],
+          },
+        },
+      };
+    }
+
+    let resText = "{}";
+    if (uri === "kite://daily-brief") {
+      const r = await executeTool(authUser, "get_kite_overview", {});
+      resText = r.content[0]?.text || "{}";
+    } else if (uri === "kite://tasks") {
+      const r = await executeTool(authUser, "list_tasks", { status: "open" });
+      resText = r.content[0]?.text || "{}";
+    } else if (uri === "kite://my-day") {
+      const r = await executeTool(authUser, "get_my_day", {});
+      resText = r.content[0]?.text || "{}";
+    } else if (uri === "kite://prowrite-memory") {
+      const r = await executeTool(authUser, "get_prowrite", { includeBragSheet: true });
+      resText = r.content[0]?.text || "{}";
+    } else if (uri === "kite://skills-and-memory") {
+      const r = await executeTool(authUser, "get_memory_and_skills", {});
+      resText = r.content[0]?.text || "{}";
+    } else {
+      return {
+        isNotification: false,
+        payload: {
+          jsonrpc: "2.0",
+          id,
+          error: { code: -32602, message: `Unknown resource URI: ${uri}` },
+        },
+      };
+    }
+    return {
+      isNotification: false,
+      payload: {
+        jsonrpc: "2.0",
+        id,
+        result: { contents: [{ uri, mimeType: "application/json", text: resText }] },
+      },
+    };
+  }
+
+  return {
+    isNotification: false,
+    payload: {
+      jsonrpc: "2.0",
+      id,
+      error: { code: -32601, message: `Method not found: ${method}` },
+    },
+  };
 }
 
 export async function POST(request: Request) {
@@ -2462,224 +2806,43 @@ export async function POST(request: Request) {
     );
   }
 
-  let body: {
-    jsonrpc?: string;
-    id?: unknown;
-    method?: string;
-    params?: Record<string, unknown>;
-  };
+  let body: unknown;
   try {
     body = await request.json();
   } catch {
     return jsonRpcError(null, -32700, "Parse error: invalid JSON body", 400);
   }
 
-  const { id, method, params = {} } = body;
+  const incomingSessionId = request.headers.get("mcp-session-id");
+  const sessionId = incomingSessionId || crypto.randomUUID();
+  const responseHeaders: Record<string, string> = {
+    ...CORS_HEADERS,
+    "Mcp-Session-Id": sessionId,
+  };
 
-  if (method === "initialize") {
-    return jsonRpcResult(id, {
-      protocolVersion: MCP_PROTOCOL_VERSION,
-      capabilities: {
-        tools: { listChanged: false },
-        resources: { listChanged: false },
-        prompts: { listChanged: false },
-        extensions: {
-          "io.modelcontextprotocol/ui": {
-            mimeTypes: [KITE_STUDIO_MIME_TYPE],
-          },
-        },
-      },
-      serverInfo: SERVER_INFO,
-    });
-  }
-
-  if (method === "notifications/initialized") {
-    return new NextResponse(null, { status: 202, headers: CORS_HEADERS });
-  }
-
-  if (method === "ping") {
-    return jsonRpcResult(id, {});
-  }
-
-  if (method === "tools/list") {
-    return jsonRpcResult(id, {
-      tools: buildToolCatalog(auth.user.allowWrites),
-    });
-  }
-
-  if (method === "tools/call") {
-    const toolName = String(params.name || "").trim();
-    const toolArgs =
-      params.arguments && typeof params.arguments === "object"
-        ? (params.arguments as Record<string, unknown>)
-        : {};
-    const result = await executeTool(auth.user, toolName, toolArgs);
-    return jsonRpcResult(id, result);
-  }
-
-  if (method === "prompts/list") {
-    return jsonRpcResult(id, { prompts: MCP_PROMPTS });
-  }
-
-  if (method === "prompts/get") {
-    const promptName = String(params.name || "").trim();
-    const pArgs = (params.arguments || {}) as Record<string, string>;
-
-    if (promptName === "morning_brief") {
-      return jsonRpcResult(id, {
-        description: "Interactive Kite Studio morning briefing",
-        messages: [
-          {
-            role: "user",
-            content: {
-              type: "text",
-              text: "Call `open_kite_studio` (tab: 'overview') and `get_memory_and_skills`, then give me a sharp morning brief alongside the interactive Kite Studio card.",
-            },
-          },
-        ],
-      });
+  if (Array.isArray(body)) {
+    const results = [];
+    for (const item of body) {
+      if (item && typeof item === "object") {
+        const res = await handleSingleRpc(auth.user, item as JsonRpcReq);
+        if (!res.isNotification && res.payload !== null) {
+          results.push(res.payload);
+        }
+      }
     }
-    if (promptName === "plan_my_day") {
-      const startHint = pArgs.start_time ? ` starting at ${pArgs.start_time}` : "";
-      return jsonRpcResult(id, {
-        description: "Smart Auto-Plan My Day schedule",
-        messages: [
-          {
-            role: "user",
-            content: {
-              type: "text",
-              text: `Check \`get_memory_and_skills\`, then build a balanced My Day schedule${startHint} using \`auto_plan_my_day\` (or \`schedule_my_day\`) so I can interact with the timeline card.`,
-            },
-          },
-        ],
-      });
+    if (results.length === 0) {
+      return new NextResponse(null, { status: 202, headers: responseHeaders });
     }
-    if (promptName === "exam_triage") {
-      return jsonRpcResult(id, {
-        description: "Exam, What-If calculator & Mistake Vault triage",
-        messages: [
-          {
-            role: "user",
-            content: {
-              type: "text",
-              text: "Call `calculate_grade_what_if` and `get_my_flo`, then give me a prioritized study plan based on my Canvas grades, upcoming exams, and Mistake Vault.",
-            },
-          },
-        ],
-      });
-    }
-    if (promptName === "essay_coach") {
-      const essayHint = pArgs.essay_title ? ` focusing on "${pArgs.essay_title}"` : "";
-      return jsonRpcResult(id, {
-        description: "ProWrite essay coaching session",
-        messages: [
-          {
-            role: "user",
-            content: {
-              type: "text",
-              text: `Call \`get_prowrite\` (with includeBragSheet: true)${essayHint}, review my draft and Personal Brag Sheet, and suggest high-impact edits.`,
-            },
-          },
-        ],
-      });
-    }
-    return jsonRpcError(id, -32602, `Unknown prompt: ${promptName}`);
+    return NextResponse.json(results, { headers: responseHeaders });
   }
 
-  if (method === "resources/list") {
-    return jsonRpcResult(id, {
-      resources: [
-        {
-          uri: KITE_STUDIO_RESOURCE_URI,
-          name: "Kite Studio Interactive MCP App",
-          description:
-            "Interactive 6-tab Kite workspace UI (Overview, My Day, Tasks, Academics What-If, Study Flo Flashcards, ProWrite & Journeys)",
-          mimeType: KITE_STUDIO_MIME_TYPE,
-          _meta: {
-            ui: {
-              prefersBorder: false,
-            },
-          },
-        },
-        {
-          uri: "kite://daily-brief",
-          name: "Kite Daily Overview",
-          description: "Full snapshot of tasks, my day, Canvas, Journey, Flo, and ProWrite",
-          mimeType: "application/json",
-        },
-        {
-          uri: "kite://tasks",
-          name: "Open Kite Tasks",
-          description: "All open tasks in Kite my tasks",
-          mimeType: "application/json",
-        },
-        {
-          uri: "kite://my-day",
-          name: "Today's my day Schedule",
-          description: "Time-blocked schedule and active Focus Flight",
-          mimeType: "application/json",
-        },
-        {
-          uri: "kite://prowrite-memory",
-          name: "ProWrite Brag Sheet & Writings",
-          description: "Personal Brag Sheet, voice notes, and saved essays",
-          mimeType: "application/json",
-        },
-        {
-          uri: "kite://skills-and-memory",
-          name: "Personal Agent Rules (skills.md) & Memory",
-          description: "User's Kite personal rules and Life Context memory notes",
-          mimeType: "application/json",
-        },
-      ],
-    });
+  if (!body || typeof body !== "object") {
+    return jsonRpcError(null, -32600, "Invalid JSON-RPC request", 400);
   }
 
-  if (method === "resources/read") {
-    const uri = String(params.uri || "").trim();
-
-    if (uri === KITE_STUDIO_RESOURCE_URI) {
-      return jsonRpcResult(id, {
-        contents: [
-          {
-            uri: KITE_STUDIO_RESOURCE_URI,
-            mimeType: KITE_STUDIO_MIME_TYPE,
-            text: KITE_STUDIO_HTML,
-            _meta: {
-              ui: {
-                prefersBorder: false,
-              },
-            },
-          },
-        ],
-      });
-    }
-
-    let resText = "{}";
-    if (uri === "kite://daily-brief") {
-      const r = await executeTool(auth.user, "get_kite_overview", {});
-      resText = r.content[0]?.text || "{}";
-    } else if (uri === "kite://tasks") {
-      const r = await executeTool(auth.user, "list_tasks", { status: "open" });
-      resText = r.content[0]?.text || "{}";
-    } else if (uri === "kite://my-day") {
-      const r = await executeTool(auth.user, "get_my_day", {});
-      resText = r.content[0]?.text || "{}";
-    } else if (uri === "kite://prowrite-memory") {
-      const r = await executeTool(auth.user, "get_prowrite", {
-        includeBragSheet: true,
-      });
-      resText = r.content[0]?.text || "{}";
-    } else if (uri === "kite://skills-and-memory") {
-      const r = await executeTool(auth.user, "get_memory_and_skills", {});
-      resText = r.content[0]?.text || "{}";
-    } else {
-      return jsonRpcError(id, -32602, `Unknown resource URI: ${uri}`);
-    }
-    return jsonRpcResult(id, {
-      contents: [{ uri, mimeType: "application/json", text: resText }],
-    });
+  const res = await handleSingleRpc(auth.user, body as JsonRpcReq);
+  if (res.isNotification || res.payload === null) {
+    return new NextResponse(null, { status: 202, headers: responseHeaders });
   }
-
-  return jsonRpcError(id, -32601, `Method not found: ${method}`);
+  return NextResponse.json(res.payload, { headers: responseHeaders });
 }
